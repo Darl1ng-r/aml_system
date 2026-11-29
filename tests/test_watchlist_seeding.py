@@ -1,7 +1,6 @@
 import pytest
 from unittest.mock import patch, AsyncMock
 from services.watchlist_sync import WatchlistSyncEngine
-from config import SANCTIONS_INDEX, PEP_INDEX
 
 
 @pytest.mark.anyio

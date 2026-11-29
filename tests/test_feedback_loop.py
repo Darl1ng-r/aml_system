@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import patch, AsyncMock
 from fastapi import BackgroundTasks
 from routers.ml_feedback import retrain_model_now
 from services.feedback_loop import ActiveLearningFeedbackService

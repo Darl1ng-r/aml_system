@@ -32,7 +32,6 @@ from observability.logging import setup_json_logging
 from repositories.transaction_repo import ConcurrentAccountBlockError, DuplicateTransactionIdempotencyError
 from services.behavioral import calculate_customer_baseline, get_customer_baseline
 from services.dynamic_scorer import compute_dynamic_risk
-from services.fx_rates import convert_to_base_currency_exact
 from services.isolation_forest import get_iforest_score
 from services.ml_model import anomaly_model
 from services.rules import RulesEngine

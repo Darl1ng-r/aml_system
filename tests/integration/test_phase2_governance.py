@@ -5,7 +5,7 @@ Integration test for Phase 2: Governance, RBAC, Dual-Control & Machine Auth
 
 import pytest
 import uuid
-from services.auth import RoleChecker, PermissionChecker, ROLE_HIERARCHY
+from services.auth import PermissionChecker
 from services.api_keys import generate_api_key, verify_api_key
 from services.masking import mask_pii_data
 from database.postgres import get_async_db_conn

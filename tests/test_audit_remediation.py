@@ -18,7 +18,7 @@ from fastapi import Request
 from services.trusted_proxy import get_trusted_client_ip
 from routers.alerts import sanitize_csv_cell
 from services.ml_model import AMLAnomalyModel
-from observability.prometheus import record_http_request, record_audit_event, generate_metrics_text
+from observability.prometheus import record_http_request, record_audit_event
 
 
 def test_csv_formula_injection_sanitization():

@@ -13,7 +13,6 @@ import pytest
 from database.outbox import (
     record_outbox_event,
     fetch_pending_outbox_events,
-    mark_outbox_event_published,
     mark_outbox_event_failed,
     OutboxRelayEngine,
 )

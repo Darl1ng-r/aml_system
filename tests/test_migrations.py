@@ -1,6 +1,5 @@
 import sys
 import types
-import pytest
 from unittest.mock import patch, MagicMock
 
 # Setup mock alembic and sqlalchemy modules if not installed in environment

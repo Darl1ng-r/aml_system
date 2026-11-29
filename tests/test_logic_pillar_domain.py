@@ -569,7 +569,6 @@ def test_routers_contain_zero_raw_sql_and_zero_direct_db_connections():
     import re
 
     routers_dir = pathlib.Path(__file__).resolve().parent.parent / "routers"
-    sql_pattern = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE)\b\s+(?:INTO|FROM|SET|DISTINCT|COUNT|\*|[a-zA-Z0-9_]+)")
     direct_db_pattern = re.compile(r"(async\s+with\s+.*get_async_db_|conn\.(fetch|fetchrow|fetchval|execute|transaction)\s*\()")
 
     violations: list[str] = []

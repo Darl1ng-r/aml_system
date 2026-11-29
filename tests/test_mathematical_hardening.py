@@ -12,8 +12,7 @@ import pytest
 from unittest.mock import AsyncMock, patch
 
 from services.rules import RulesEngine
-from services.behavioral import calculate_customer_baseline
-from services.network_analysis import compute_betweenness_centrality, tarjan_scc
+from services.network_analysis import compute_betweenness_centrality
 from services.isolation_forest import IsolationForestScratch, c_factor
 from services.ml_model import AMLAnomalyModel
 

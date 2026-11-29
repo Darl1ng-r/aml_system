@@ -17,8 +17,6 @@ from pydantic import BaseModel, Field, field_validator
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.sanitizer import sanitize_text
 from repositories.case_repo import (
-    CASE_NOT_FOUND,
-    _case_row_etag,
     add_case_note_atomic,
     close_case_atomic,
     correlate_alerts_into_cases_repo,

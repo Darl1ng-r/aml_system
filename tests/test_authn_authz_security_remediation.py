@@ -1092,7 +1092,7 @@ async def test_hard01_ip_only_rate_limiter_defeats_jwt_bucket_evasion():
     req_base.cookies = {}
 
     with patch("services.rate_limiter.get_async_redis_client", AsyncMock(return_value=None)):
-        for i in range(2):
+        for _i in range(2):
             req_base.headers = {"Authorization": f"Bearer {_tok('ANALYST', user_id=str(uuid.uuid4()))}"}
             await limiter(req_base)
 

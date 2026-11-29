@@ -22,7 +22,6 @@ from observability.sanitizer import sanitize_text
 from repositories.fincen_repo import (
     SAR_DRAFT_NOT_FOUND,
     create_sar_draft_atomic,
-    extract_row_field as _extract_row_field,
     fetch_alert_fincen_status_repo,
     fetch_alert_for_narrative_context_repo,
     fetch_alert_for_sar_preview_repo,

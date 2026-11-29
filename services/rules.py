@@ -33,10 +33,8 @@ from domain.rules_core import (
     check_large_transaction_pure,
     check_tbml_pure,
     check_vasp_crypto_pure,
-    compute_ruleset_hash,
     evaluate_all_rules_pure,
     is_high_risk_geo_bic,
-    is_vasp_transaction as _is_vasp_transaction,
 )
 from observability.prometheus import record_rule_degraded, record_rule_evaluation_duration
 from repositories.transaction_repo import fetch_rule_evaluation_snapshot

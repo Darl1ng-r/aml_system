@@ -15,11 +15,10 @@ Verifies all 10 tasks in Phase 1:
 
 import pytest
 import uuid
-import json
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 from httpx import AsyncClient, ASGITransport
 from main import app
-from services.auth import create_access_token, hash_password
+from services.auth import create_access_token
 
 
 @pytest.fixture

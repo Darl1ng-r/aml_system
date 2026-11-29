@@ -51,12 +51,10 @@ from services.auth import (
     enforce_tenant_data_scope,
     get_current_user,
     hash_password,
-    hash_password_async,
     record_failed_login,
     reset_failed_logins,
     verify_password,
     verify_password_and_needs_rehash,
-    verify_password_and_needs_rehash_async,
 )
 from services.rate_limiter import RateLimiter
 

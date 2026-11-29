@@ -22,7 +22,7 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any
 
 from database.redis_db import get_async_redis_client
 from database.postgres import get_async_db_conn, get_async_db_read_conn

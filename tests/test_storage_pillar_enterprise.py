@@ -30,7 +30,6 @@ Verifies every single item in the Production Data-Layer Pitfall Prevention Check
 from __future__ import annotations
 
 import asyncio
-import json
 import pathlib
 import re
 import time
@@ -73,7 +72,6 @@ from services.cache_aside import (
     CacheAsideClient,
     build_cache_key,
     compute_jittered_ttl,
-    dispatch_cache_invalidation_outbox_event,
     should_probabilistically_refresh,
 )
 from services.pkyc_and_qa import sample_closed_false_positives_for_qa

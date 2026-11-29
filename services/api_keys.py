@@ -12,7 +12,6 @@ import secrets
 import uuid
 from typing import Optional, Tuple, List, Dict, Any
 from datetime import datetime, timezone
-from fastapi import Request, HTTPException, status
 from database.postgres import get_async_db_conn
 
 logger = logging.getLogger("aml.api_keys")

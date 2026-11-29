@@ -10,7 +10,6 @@ import asyncio
 import json
 import logging
 import uuid as _ws_uuid
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 
@@ -22,7 +21,7 @@ from repositories.analytics_repo import (
     fetch_executive_metrics_repo,
     fetch_executive_sla_breaches_tx as _fetch_executive_sla_breaches,
 )
-from services.auth import RoleChecker, enforce_tenant_data_scope, get_current_user
+from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.http_cache import build_conditional_json_response
 from services.rate_limiter import RateLimiter, _check_local_rate_limit
 

@@ -14,7 +14,6 @@ Validates all Phase 2 deliverables across:
 """
 
 import uuid
-import json
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch

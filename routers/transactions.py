@@ -44,7 +44,6 @@ from services.idempotency import (
 from services.isolation_forest import get_iforest_score
 from services.ml_model import anomaly_model
 from services.rate_limiter import RateLimiter
-from services.redpanda import publish_transaction  # retained for legacy test spies
 from services.rules import RulesEngine
 from services.transaction_ingestion import (
     AccountNotFoundError,

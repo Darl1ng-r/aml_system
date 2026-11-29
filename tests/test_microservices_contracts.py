@@ -6,7 +6,6 @@ Validates Protobuf IDL definitions and CloudEvents v1.0 JSON schemas.
 
 import json
 from pathlib import Path
-import pytest
 
 
 def test_protobuf_contract_files_exist_and_valid():

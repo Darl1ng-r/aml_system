@@ -14,7 +14,6 @@ Features:
 
 from collections import OrderedDict
 import hashlib
-import inspect
 import logging
 import os
 import threading

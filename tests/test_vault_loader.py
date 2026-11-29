@@ -23,8 +23,6 @@ Test matrix:
   T12 _renewal_loop() calls _fetch_all after sleeping
 """
 
-import asyncio
-import os
 import pytest
 import httpx
 
@@ -237,7 +235,6 @@ async def test_bootstrap_populates_secret_store(monkeypatch):
     vault_loader.SecretStore._loaded = False
 
     all_paths = list(vault_loader.VAULT_SECRET_PATHS)
-    renew_url = f"{VAULT_ADDR}/v1/auth/token/renew-self"
 
     with respx.mock:
         respx.post(APPROLE_LOGIN_URL).mock(

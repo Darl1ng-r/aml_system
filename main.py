@@ -254,7 +254,7 @@ async def shutdown_db_clients():
 
     logger.info("Closing database connections...")
     from database.postgres import close_db_pool
-    from database.neo4j_db import close_neo4j_driver, close_async_neo4j_driver
+    from database.neo4j_db import close_async_neo4j_driver
     from database.elasticsearch_db import close_elasticsearch_clients
     from database.redis_db import close_redis_client
     from services.http_client import close_http_client
@@ -663,7 +663,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     sanitized_errors = []
     for err in errors:
         loc_raw = err.get("loc", [])
-        loc = ".".join(str(l) for l in loc_raw if l != "body")
+        loc = ".".join(str(part) for part in loc_raw if part != "body")
         msg = err.get("msg", "Invalid value")
         messages.append(f"{loc}: {msg}" if loc else msg)
         sanitized_errors.append(

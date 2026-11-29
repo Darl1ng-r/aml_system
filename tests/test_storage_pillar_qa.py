@@ -16,9 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import pathlib
-import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -32,8 +30,8 @@ import pytest
 import yaml
 
 from database.outbox import OutboxRelayEngine
-from database.pagination import MAX_LEGACY_OFFSET, decode_keyset_cursor, encode_keyset_cursor
-from database.postgres import get_async_db_conn, get_async_db_read_conn, init_db_pool
+from database.pagination import encode_keyset_cursor
+from database.postgres import get_async_db_conn, get_async_db_read_conn
 from database.read_after_write import (
     clear_local_stickiness_cache,
     force_primary_read_var,
@@ -43,12 +41,11 @@ from database.read_after_write import (
 from database.redis_db import get_async_cache_redis_client, get_async_redis_client
 from main import app
 from observability.middleware import ReadAfterWriteStickinessMiddleware
-from observability.prometheus import generate_metrics_text
 from observability.storage_monitor import (
     sample_storage_telemetry_once,
     set_observed_replica_lag_seconds,
 )
-from repositories.alert_repo import bulk_claim_or_assign_alerts_atomic, bulk_resolve_alerts_atomic
+from repositories.alert_repo import bulk_claim_or_assign_alerts_atomic
 from repositories.compliance_config_repo import upsert_risk_appetite_atomic
 from repositories.transaction_repo import _verify_concurrency_lock
 from services.auth import create_access_token
@@ -56,7 +53,6 @@ from services.cache_aside import (
     NEGATIVE_SENTINEL,
     CacheAsideClient,
     build_cache_key,
-    compute_jittered_ttl,
 )
 from services.pkyc_and_qa import run_pkyc_delta_rescreen
 from services.secrets_manager import get_postgres_dsn

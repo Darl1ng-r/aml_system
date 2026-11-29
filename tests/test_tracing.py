@@ -5,7 +5,6 @@ Validates that OpenTelemetry spans, attributes, events, and W3C trace-context
 propagation function accurately for compliance auditability.
 """
 
-from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter

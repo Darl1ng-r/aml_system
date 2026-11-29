@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 from database.postgres import get_async_db_conn
 from database.outbox import record_outbox_event
-from services.encryption import encrypt_pii, decrypt_pii
+from services.encryption import decrypt_pii
 from services.siem_forwarder import validate_siem_destination_url
 
 logger = logging.getLogger("aml.webhooks")

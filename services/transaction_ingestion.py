@@ -42,13 +42,11 @@ from observability.prometheus import (
     record_transaction_scored,
 )
 from repositories.transaction_repo import (
-    ConcurrentAccountBlockError,
-    DuplicateTransactionIdempotencyError,
     _row_val,
     fetch_account_context,
     persist_scored_transaction_atomic,
 )
-from services.behavioral import calculate_customer_baseline, get_customer_baseline
+from services.behavioral import get_customer_baseline
 from services.compute_executor import run_ml_compute
 from services.dynamic_scorer import compute_dynamic_risk
 from services.fx_rates import convert_to_base_currency_exact

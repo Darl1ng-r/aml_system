@@ -24,7 +24,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import numpy as np
@@ -37,9 +37,8 @@ from observability.event_loop_monitor import EventLoopLagMonitor
 from observability.middleware import RequestTimeoutMiddleware
 from services.auth import create_access_token
 from services.idempotency import check_idempotency, clear_idempotency_key, save_idempotency_result
-from services.isolation_forest import IsolationForestScratch, get_iforest_score
-from services.network_analysis import compute_betweenness_centrality, run_network_analysis
-from services.rule_backtest import backtest_rule_config
+from services.isolation_forest import IsolationForestScratch
+from services.network_analysis import run_network_analysis
 from services.rules import RulesEngine
 from workers.scoring_worker import score_transaction
 

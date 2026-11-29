@@ -23,7 +23,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, HttpUrl
 
 from config import settings
-from database.postgres import get_async_db_conn, get_async_db_read_conn, get_db_pool
+from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.logging import log_audit_event
 from observability.sanitizer import sanitize_text
 from repositories.auth_repo import (

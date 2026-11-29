@@ -40,7 +40,7 @@ def _resolve_outbox_worker_password() -> str:
 def upgrade() -> None:
     role_pw = _resolve_outbox_worker_password().replace("'", "''")
     op.execute(
-        f"""
+        rf"""
         DO $$
         DECLARE
             can_manage_roles BOOLEAN;

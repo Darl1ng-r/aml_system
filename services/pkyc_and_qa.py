@@ -15,7 +15,7 @@ import math
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from observability.logging import log_audit_event
 from routers.screening import perform_pep_search, perform_sanctions_search

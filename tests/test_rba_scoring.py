@@ -1,4 +1,3 @@
-import pytest
 from services.dynamic_scorer import compute_dynamic_risk
 
 

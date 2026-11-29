@@ -10,7 +10,6 @@ from config import settings
 from services.secrets_manager import (
     get_outbox_postgres_dsn,
     get_postgres_dsn,
-    get_postgres_replica_dsn,
     get_postgres_replica_dsns,
 )
 from services.tls_manager import get_ssl_context

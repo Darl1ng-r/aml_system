@@ -1,5 +1,4 @@
 import logging
-import math
 from datetime import datetime, timezone
 from database.neo4j_db import get_async_neo4j_driver
 

@@ -11,7 +11,6 @@ Changes:
 """
 from typing import Sequence
 from alembic import op
-import sqlalchemy as sa
 
 revision: str = '023'
 down_revision: str | None = '022'

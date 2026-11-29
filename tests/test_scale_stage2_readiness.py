@@ -36,7 +36,6 @@ import yaml
 
 from config import settings
 from database import postgres as pg_mod
-from database.read_after_write import force_primary_read_var
 from main import app
 from services.async_jobs import (
     JOBS_EXPORTS_DLQ_TOPIC,

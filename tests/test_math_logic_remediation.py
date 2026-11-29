@@ -19,8 +19,6 @@ Verifies every fix and algorithmic upgrade across Phases A–D:
 
 from __future__ import annotations
 
-import json
-import math
 import random
 import uuid
 from collections import namedtuple
@@ -34,12 +32,11 @@ import numpy as np
 import pytest
 from fastapi import HTTPException, Request
 
-from domain.money import CURRENCY_EXPONENTS, FxRateUnavailableError, InvalidMoneyError, invert_fx_rate, quantize_amount
+from domain.money import CURRENCY_EXPONENTS, FxRateUnavailableError, InvalidMoneyError, invert_fx_rate
 from domain.rules_core import (
     check_newly_incorporated_pure,
     check_rapid_movement_pure,
     check_structuring_smurfing_pure,
-    check_tbml_pure,
     check_vasp_crypto_pure,
     evaluate_ctr_and_structuring_pure,
     evaluate_travel_rule_pure,

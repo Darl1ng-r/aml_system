@@ -10,7 +10,7 @@ import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP
-from typing import Any, Dict, Tuple, Union, List
+from typing import Any
 
 from domain.money import InvalidMoneyError, normalize_currency, quantize_amount, to_decimal
 

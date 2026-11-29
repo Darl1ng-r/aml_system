@@ -15,12 +15,9 @@ import httpx
 from httpx import ASGITransport
 from main import app
 from services.auth import (
-    hash_password,
-    verify_password,
     create_access_token,
     create_refresh_token,
-    check_breached_password,
-    DUMMY_ARGON2_HASH
+    check_breached_password
 )
 
 

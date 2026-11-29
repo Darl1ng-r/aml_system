@@ -6,7 +6,6 @@ adverse media screening.
 All PostgreSQL fallback queries live in `repositories/ops_repo.py`.
 """
 
-import json
 import logging
 import re
 import unicodedata
@@ -17,10 +16,9 @@ from pydantic import BaseModel, Field, field_validator
 
 from config import SANCTIONS_INDEX
 from database.elasticsearch_db import get_async_elasticsearch_client
-from database.redis_db import get_async_redis_client
 from observability.sanitizer import sanitize_text
 from repositories.ops_repo import query_pep_entities_pg_repo
-from services.auth import RoleChecker, enforce_tenant_data_scope, get_current_user
+from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.rate_limiter import RateLimiter
 
 logger = logging.getLogger(__name__)

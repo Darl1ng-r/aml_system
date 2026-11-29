@@ -1,6 +1,4 @@
 import pytest
-import hashlib
-import hmac
 from services.fincen_efiling import FinCENEfilingClient
 
 

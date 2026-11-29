@@ -1,4 +1,3 @@
-import pytest
 from routers.screening import levenshtein_ratio, name_similarity_score
 
 

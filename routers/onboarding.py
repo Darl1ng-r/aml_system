@@ -26,7 +26,7 @@ from repositories.customer_privacy_repo import (
     onboard_individual_account_repo,
 )
 from routers.screening import perform_sanctions_search
-from services.auth import RoleChecker, enforce_tenant_data_scope, get_current_user
+from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.rate_limiter import RateLimiter
 
 logger = logging.getLogger(__name__)

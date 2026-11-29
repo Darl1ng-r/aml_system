@@ -10,9 +10,8 @@ Verifies:
 
 import pytest
 import uuid
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 from fastapi import WebSocket
-from main import app
 from routers.metrics import websocket_live_stream
 
 
@@ -38,7 +37,7 @@ async def test_escalate_alert_success(mock_analyst):
 
     with patch("routers.alerts.get_async_db_conn") as mock_get_conn, \
          patch("routers.metrics.ws_manager.broadcast", new_callable=AsyncMock) as mock_broadcast, \
-         patch("observability.logging.log_audit_event") as mock_audit:
+         patch("observability.logging.log_audit_event"):
         
         mock_get_conn.return_value.__aenter__.return_value = mock_conn
 

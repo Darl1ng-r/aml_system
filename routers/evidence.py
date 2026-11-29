@@ -23,7 +23,6 @@ from repositories.case_repo import (
     fetch_case_evidence_for_download_repo,
     insert_case_evidence_atomic,
     list_case_evidence_repo,
-    resolve_case_uuid_tx as _resolve_case_uuid,
     verify_case_exists_for_evidence_repo,
 )
 from services.auth import RoleChecker, enforce_tenant_data_scope
@@ -354,7 +353,7 @@ async def presign_evidence_upload(
         current_user=current_user,
     )
 
-    from services.evidence_storage import S3EvidenceBackend, get_evidence_storage_backend
+    from services.evidence_storage import get_evidence_storage_backend
 
     try:
         backend = get_evidence_storage_backend(_ensure_local_evidence_dir())

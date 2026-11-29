@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, List
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
@@ -23,7 +23,6 @@ from repositories.compliance_config_repo import (
     upsert_risk_appetite_atomic,
 )
 from services.auth import RoleChecker, enforce_tenant_data_scope
-from services.audit import record_audit_event_async
 from services.http_cache import build_conditional_json_response
 from services.idempotency import run_idempotent_operation
 from services.rate_limiter import RateLimiter

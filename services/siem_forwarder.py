@@ -8,7 +8,6 @@ Elasticsearch/Logstash, Datadog, or RFC 5424 Syslog).
 
 import asyncio
 import ipaddress
-import json
 import logging
 import socket
 import uuid

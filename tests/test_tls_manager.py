@@ -1,6 +1,4 @@
 import pytest
-import os
-import ssl
 from unittest.mock import patch, MagicMock
 from config import settings
 from services.tls_manager import validate_mtls_configuration, get_ssl_context

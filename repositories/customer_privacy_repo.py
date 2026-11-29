@@ -12,7 +12,7 @@ import hashlib
 import logging
 import uuid
 from datetime import date as _date, datetime, timedelta, timezone
-from typing import Any, Mapping, Optional
+from typing import Any, Optional
 
 from fastapi import HTTPException, status
 

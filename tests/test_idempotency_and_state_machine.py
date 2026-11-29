@@ -24,7 +24,7 @@ import pytest
 import uuid
 import json
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi import HTTPException
 
@@ -33,13 +33,10 @@ from services.auth import create_access_token
 from services.state_machine import (
     validate_case_transition,
     validate_alert_transition,
-    CaseStatus,
-    AlertStatus,
 )
 from services.idempotency import (
     check_idempotency,
     save_idempotency_result,
-    extract_idempotency_key,
 )
 
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
@@ -396,7 +393,6 @@ async def test_async_transaction_buffer_endpoint():
 @pytest.mark.asyncio
 async def test_idempotency_payload_hash_mismatch():
     """Verify that submitting differing payloads with the same Idempotency-Key returns HTTP 422."""
-    from services.idempotency import clear_idempotency_key
     mock_redis = AsyncMock()
     mock_redis.set.return_value = False
     cached_payload = {

@@ -15,16 +15,9 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import httpx
-from fastapi import HTTPException, status
-from fastapi.testclient import TestClient
 
 from main import app, lifespan
 from services.rate_limiter import RateLimiter
-from services.idempotency import (
-    check_idempotency,
-    save_idempotency_result,
-    clear_idempotency_key
-)
 from services.auth import create_access_token
 
 

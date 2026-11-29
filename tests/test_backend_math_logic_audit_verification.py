@@ -46,9 +46,8 @@ from domain.rules_core import (
     evaluate_ctr_and_structuring_pure,
     evaluate_travel_rule_pure,
 )
-from domain.scoring_core import _calc_z_score, _safe_float, compute_dynamic_risk_pure
+from domain.scoring_core import compute_dynamic_risk_pure
 from domain.state_machine import (
-    AlertStatus,
     CaseStatus,
     CorruptedDomainStateError,
     DomainStateTransitionError,
@@ -506,7 +505,6 @@ class TestConfirmedAuditBugCounterexamples:
         assert math.isfinite(res_nan["risk_score"])
 
     def test_bug18_fx_rates_vnd_defaults_1_to_1_and_convert_money_provenance(self):
-        from domain.money import convert_money
         from services.fx_rates import get_fallback_fx_rate_decimal
 
         # 1 VND is ~$0.00004 USD, definitely not 1.0 USD

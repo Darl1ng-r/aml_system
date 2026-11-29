@@ -5,7 +5,6 @@ Integration test for Phase 3: Case Management, CIP, Account Freeze, EDD & CTR
 
 import pytest
 import uuid
-from datetime import datetime, timezone
 from database.postgres import get_async_db_conn
 from routers.cases import create_case, add_case_note, close_case, CaseCreateRequest, CaseNoteRequest, CaseCloseRequest
 from routers.accounts import (
@@ -14,7 +13,6 @@ from routers.accounts import (
     CIPVerifyRequest, AccountFreezeRequest, EDDCreateRequest, EDDDecisionRequest
 )
 from routers.ctr import submit_ctr_filing
-from fastapi import HTTPException
 
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
 

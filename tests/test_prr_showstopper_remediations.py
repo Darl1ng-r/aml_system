@@ -9,14 +9,12 @@ Formally verifies all 5 critical architectural, security, and integrity fixes:
   5. services/auth.py: Zero database write amplification during JWT authentication in get_current_user
 """
 
-import asyncio
-import json
 import os
 import uuid
 import pytest
 import httpx
 from datetime import datetime, timezone, timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 from main import app
 from database.outbox import fetch_pending_outbox_events

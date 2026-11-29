@@ -12,7 +12,7 @@ from services.mfa import (
     generate_recovery_codes,
     verify_and_consume_recovery_code,
 )
-from observability.logging import JsonFormatter, mask_sensitive_text, mask_dict_data
+from observability.logging import JsonFormatter
 
 
 def test_totp_generation_and_verification():

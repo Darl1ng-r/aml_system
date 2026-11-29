@@ -3,7 +3,6 @@ import sys
 import csv
 from datetime import datetime, timedelta
 import numpy as np
-import math
 
 # Add parent directory to sys.path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

@@ -1,6 +1,5 @@
 import sys
 import os
-import time
 import asyncio
 import asyncpg
 
@@ -8,8 +7,7 @@ import asyncpg
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from database.neo4j_db import get_neo4j_driver
-from database.elasticsearch_db import get_elasticsearch_client
-from config import settings, SANCTIONS_INDEX, POSTGRES_HOST, POSTGRES_PORT, POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD
+from config import settings, POSTGRES_HOST, POSTGRES_PORT, POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD
 
 
 def _assert_dev_only() -> None:

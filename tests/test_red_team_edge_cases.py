@@ -16,11 +16,9 @@ import uuid
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 import httpx
-from fastapi import HTTPException
 
 from main import app
 from routers.screening import levenshtein_ratio, normalize_screening_name
-from database.postgres import get_async_db_conn
 from services.audit import record_audit_event_tx
 from services.auth import create_access_token
 

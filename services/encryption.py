@@ -6,7 +6,6 @@ Provides NIST-compliant AES-256-GCM authenticated field encryption for sensitive
 """
 
 import base64
-import hashlib
 import os
 import secrets
 from typing import Optional

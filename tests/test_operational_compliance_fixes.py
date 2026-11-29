@@ -19,7 +19,7 @@ from main import app
 from services.auth import create_access_token
 from services.rules import RulesEngine
 from services.whitelisting import add_to_whitelist, is_entity_whitelisted, clear_local_whitelist_cache
-from services.sar_narrative import synthesize_5part_narrative, generate_sar_narrative
+from services.sar_narrative import synthesize_5part_narrative
 
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
 
@@ -191,7 +191,6 @@ async def test_entity_level_multi_account_structuring_aggregation():
     STRUCTURING_VELOCITY_24H via entity-level sliding window aggregation in Redis.
     """
     customer_entity_id = f"cust-entity-{uuid.uuid4().hex[:8]}"
-    acc_1 = str(uuid.uuid4())
     acc_2 = str(uuid.uuid4())
 
     mock_redis = MagicMock()

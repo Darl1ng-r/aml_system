@@ -11,7 +11,6 @@ Validates the 7 showstopper fixes:
 """
 
 import pytest
-import os
 import uuid
 from starlette.requests import Request
 from pydantic import ValidationError
@@ -19,7 +18,7 @@ from pydantic import ValidationError
 
 def test_ephemeral_rsa_rejected_in_production(monkeypatch):
     """Verifies that get_or_create_rsa_keypair raises RuntimeError if no key is provided in production."""
-    from services.secrets_manager import get_or_create_rsa_keypair, _cached_rsa_private_pem
+    from services.secrets_manager import get_or_create_rsa_keypair
     import services.secrets_manager as sm
 
     monkeypatch.setenv("ENVIRONMENT", "production")

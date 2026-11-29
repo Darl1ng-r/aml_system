@@ -1,6 +1,5 @@
-import pytest
 import numpy as np
-from services.isolation_forest import IsolationForestScratch, c_factor, Node
+from services.isolation_forest import IsolationForestScratch, c_factor
 
 
 def test_c_factor_boundary_values():

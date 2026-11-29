@@ -14,9 +14,7 @@ Features:
 """
 
 import asyncio
-import hmac
 import hashlib
-import json
 import logging
 import os
 import inspect
@@ -29,7 +27,7 @@ try:
 except ImportError:
     httpx = None
 
-from config import ELASTICSEARCH_HOST, SANCTIONS_INDEX, PEP_INDEX, settings
+from config import SANCTIONS_INDEX, PEP_INDEX, settings
 from database.elasticsearch_db import get_async_elasticsearch_client
 
 logger = logging.getLogger(__name__)

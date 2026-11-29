@@ -1,10 +1,10 @@
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 import httpx
 import yaml
 from main import app
 from services.auth import create_access_token, create_refresh_token, hash_password
-from services.network_analysis import run_network_analysis, tarjan_scc, compute_betweenness_centrality
+from services.network_analysis import run_network_analysis
 
 @pytest.mark.anyio
 async def test_refresh_token_rotation():

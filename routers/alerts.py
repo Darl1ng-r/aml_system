@@ -27,7 +27,6 @@ from repositories.alert_repo import (
     ALERT_NOT_FOUND,
     DEFAULT_CHANNEL,
     DEFAULT_COUNTRY,
-    UPDATE_ZERO,
     _fetch_counterparties_tx as _fetch_counterparties,
     _fetch_customer_timeline_and_alerts_tx as _fetch_customer_timeline_and_alerts,
     assign_alert_atomic,
@@ -47,7 +46,7 @@ from repositories.alert_repo import (
     list_alerts_grouped_by_entity_repo,
     list_alerts_page_repo,
 )
-from services.auth import RoleChecker, enforce_tenant_data_scope, get_current_user
+from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.http_cache import build_conditional_json_response
 from services.idempotency import run_idempotent_operation
 from services.rate_limiter import RateLimiter

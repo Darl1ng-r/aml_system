@@ -5,7 +5,7 @@ Masks Personally Identifiable Information (PII) for AUDITOR role users
 who do not have explicit elevated unmask privileges.
 """
 
-from typing import Any, Dict, List, Union
+from typing import Any
 
 
 def mask_string(val: str, mask_char: str = "*", show_start: int = 1, show_end: int = 1) -> str:

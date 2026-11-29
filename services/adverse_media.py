@@ -13,7 +13,6 @@ OSINT risk intelligence engine:
 """
 
 import hashlib
-import json
 import logging
 import os
 import re
@@ -23,7 +22,6 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from config import settings
-from database.redis_db import get_async_redis_client
 
 logger = logging.getLogger("aml.adverse_media")
 
