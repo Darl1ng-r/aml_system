@@ -14,6 +14,7 @@ Pure-ASGI Anti-CSRF Custom Header & Login-CSRF Origin Protection Middleware
 from __future__ import annotations
 
 import json
+from typing import ClassVar
 from urllib.parse import urlparse
 
 from fastapi import Request
@@ -49,8 +50,8 @@ async def _send_csrf_json_error(send: Send, detail: str) -> None:
 
 
 class CSRFProtectionMiddleware:
-    STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-    EXEMPT_PATHS = {
+    STATE_CHANGING_METHODS: ClassVar[set[str]] = {"POST", "PUT", "PATCH", "DELETE"}
+    EXEMPT_PATHS: ClassVar[set[str]] = {
         "/api/v1/auth/login",
         "/api/v1/auth/token",
         "/api/v1/auth/signup",
@@ -84,9 +85,7 @@ class CSRFProtectionMiddleware:
 
         origin = (request.headers.get("origin") or "").strip().rstrip("/").lower()
         if origin and origin != "null":
-            if origin not in self._allowed_origins(request):
-                return True
-            return False
+            return origin not in self._allowed_origins(request)
 
         referer = (request.headers.get("referer") or "").strip()
         if referer and getattr(settings, "is_hardened", settings.is_production):

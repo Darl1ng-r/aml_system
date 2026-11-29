@@ -90,7 +90,7 @@ async def init_db_pool():
                         **pool_kwargs,
                     )
                     initialized_replicas.append(r_pool)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning("Read replica #%d pool initialization failed: %s", idx + 1, e)
 
             if initialized_replicas:
@@ -112,7 +112,6 @@ async def init_db_pool():
 
 async def get_db_pool():
     """Returns the active asyncpg connection pool, initializing it if necessary."""
-    global db_pool
     if _pool_needs_init(db_pool):
         await init_db_pool()
     return db_pool
@@ -150,8 +149,8 @@ async def close_db_pool():
     if db_outbox_pool and db_outbox_pool is not db_pool:
         try:
             await db_outbox_pool.close()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Error closing dedicated outbox pool: %s", exc)
     db_outbox_pool = None
     closed_ids: set[int] = set()
     for r_pool in list(db_replica_pools):
@@ -206,13 +205,12 @@ def _emit_pool_metrics(pool_name: str, pool_obj, acquire_elapsed: float) -> None
             idle=idle,
             max_size=max_sz,
         )
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Pool metrics emission skipped: %s", exc)
 
 
 @asynccontextmanager
 async def get_async_db_conn(tenant_id: str | None = None, auth_lookup: bool = False):
-    global db_pool
     if _pool_needs_init(db_pool):
         await init_db_pool()
     acq_timeout = max(1.0, float(getattr(settings, "postgres_acquire_timeout_seconds", 5.0)))
@@ -253,7 +251,6 @@ async def get_async_db_read_conn(
       - Otherwise rotates across configured read-replica pools, failing over to sibling
         replicas first and then Primary if all replicas fail.
     """
-    global db_pool, db_replica_pool
     if _pool_needs_init(db_replica_pool) or _pool_needs_init(db_pool):
         await init_db_pool()
 
@@ -298,7 +295,7 @@ async def get_async_db_read_conn(
                 _emit_pool_metrics("replica", r_pool, time.monotonic() - t0)
                 record_db_read_routing("replica", routing_reason)
                 break
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 last_err = e
                 logger.warning("Read replica acquire failed, trying next standby/primary: %s", e)
 

@@ -1,5 +1,6 @@
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from database.neo4j_db import get_async_neo4j_driver
 
 logger = logging.getLogger(__name__)
@@ -238,7 +239,7 @@ async def detect_circular_flows_postgres(
 def _calc_min_epoch(window_hours: int | None) -> int | None:
     if window_hours is None:
         return None
-    return int(datetime.now(timezone.utc).timestamp()) - (window_hours * 3600)
+    return int(datetime.now(UTC).timestamp()) - (window_hours * 3600)
 
 def _add_edge_to_graph(
     graph: dict,

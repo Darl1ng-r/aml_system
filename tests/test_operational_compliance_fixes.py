@@ -10,16 +10,17 @@ Verifies the 4 non-negotiable compliance fixes required by the veteran BSA/AML a
 
 import json
 import uuid
-import pytest
-import httpx
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+import pytest
 
 from main import app
 from services.auth import create_access_token
 from services.rules import RulesEngine
-from services.whitelisting import add_to_whitelist, is_entity_whitelisted, clear_local_whitelist_cache
 from services.sar_narrative import synthesize_5part_narrative
+from services.whitelisting import add_to_whitelist, clear_local_whitelist_cache, is_entity_whitelisted
 
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
 
@@ -96,7 +97,7 @@ async def test_behavioral_alert_allows_payment_to_settle_approved():
                     "amount": 9500.0,
                     "currency": "USD",
                     "channel": "WIRE",
-                    "timestamp": datetime.now(timezone.utc).isoformat()
+                    "timestamp": datetime.now(UTC).isoformat()
                 }
             )
 
@@ -168,7 +169,7 @@ async def test_hard_sanctions_hit_holds_transaction():
                     "receiver_account": "ACC_RECV",
                     "amount": 5000.0,
                     "currency": "USD",
-                    "timestamp": datetime.now(timezone.utc).isoformat()
+                    "timestamp": datetime.now(UTC).isoformat()
                 }
             )
 
@@ -356,11 +357,11 @@ async def test_alert_narrative_endpoint():
         "ai_risk_score": 0.91,
         "explainability_payload": json.dumps({"dynamic_risk": {"amount_zscore": 3.4}}),
         "alert_status": "OPEN",
-        "alert_created_at": datetime.now(timezone.utc),
+        "alert_created_at": datetime.now(UTC),
         "tx_id": str(uuid.uuid4()),
         "amount": 9950.0,
         "currency": "USD",
-        "tx_timestamp": datetime.now(timezone.utc),
+        "tx_timestamp": datetime.now(UTC),
         "country": "US",
         "merchant": "Online",
         "device": "Browser",
@@ -370,7 +371,7 @@ async def test_alert_narrative_endpoint():
         "sender_name": "Robert Vance",
         "sender_bic": "WFBIUS6SXXX",
         "sender_tier": "HIGH",
-        "sender_created": datetime(2025, 2, 1, tzinfo=timezone.utc),
+        "sender_created": datetime(2025, 2, 1, tzinfo=UTC),
         "sender_status": "ACTIVE",
         "receiver_id": str(uuid.uuid4()),
         "receiver_acc": "ACC_RECV_66",

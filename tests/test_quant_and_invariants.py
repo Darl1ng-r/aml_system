@@ -6,16 +6,17 @@ Covers all hardening items from quant_and_security_hardening_plan.md:
   3. Fixed-point Decimal currency boundary accuracy ($3333.33 + $3333.33 + $3333.34 == $10,000.00)
   4. Fail-closed state machine guard on unknown/corrupted statuses (HTTP 409 Conflict)
 """
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
+
 import pytest
 from fastapi import HTTPException
 
-from services.network_analysis import tarjan_scc
 from services.behavioral import _calculate_frequencies
-from services.state_machine import validate_alert_transition, validate_case_transition
-from services.rules import RulesEngine
 from services.dynamic_scorer import compute_dynamic_risk
+from services.network_analysis import tarjan_scc
+from services.rules import RulesEngine
+from services.state_machine import validate_alert_transition, validate_case_transition
 
 
 def test_iterative_tarjan_scc_handles_1500_node_cycle_and_excludes_self_loop():
@@ -32,7 +33,7 @@ def test_iterative_tarjan_scc_handles_1500_node_cycle_and_excludes_self_loop():
 
 def test_behavioral_frequencies_utc_conversion_and_continuous_span():
     tz_plus_3 = timezone(timedelta(hours=3))
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     # 1. Burst smoothing (< 7 days): two transactions 47h apart clamp to the 7-day floor (2/7 ~= 0.2857/day),
     # eliminating the 60x burst discontinuity for newly active accounts.
     t_end = now_utc.astimezone(tz_plus_3)
@@ -61,7 +62,7 @@ def test_decimal_large_transaction_and_efficiency_axiom():
     assert RulesEngine._check_large_transaction(cfg, 9999.99) == []
 
     # Exact Decimal sum check for structuring boundary
-    total = sum((Decimal(str(x)) for x in [3333.33, 3333.33, 3333.34]), Decimal("0"))
+    total = sum((Decimal(str(x)) for x in [3333.33, 3333.33, 3333.34]), Decimal(0))
     assert total == Decimal("10000.00")
 
     # Dynamic risk efficiency axiom with math.isclose

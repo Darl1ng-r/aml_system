@@ -6,13 +6,17 @@ exceeding $3,000 USD (FinCEN 31 CFR 1010.410) or €1,000 EUR (EU TFR 2023/1113)
 using exact fixed-point Decimal arithmetic via `domain/rules_core.py`.
 """
 
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Dict, Tuple
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from domain.money import FxRateUnavailableError, quantize_amount, to_decimal
 from domain.rules_core import (
     TRAVEL_RULE_THRESHOLD_EUR as _DEC_EUR,
+)
+from domain.rules_core import (
     TRAVEL_RULE_THRESHOLD_USD as _DEC_USD,
+)
+from domain.rules_core import (
     evaluate_travel_rule_pure,
 )
 from services.fx_rates import get_fallback_fx_rate_decimal
@@ -26,10 +30,10 @@ def validate_travel_rule(
     amount: float | Decimal | str,
     currency: str,
     channel: str | None,
-    originator_info: Dict[str, Any],
-    beneficiary_info: Dict[str, Any],
+    originator_info: dict[str, Any],
+    beneficiary_info: dict[str, Any],
     amount_usd: float | Decimal | str | None = None,
-) -> Tuple[bool, list[str]]:
+) -> tuple[bool, list[str]]:
     """
     Validates FATF Travel Rule completeness across currencies using exact Decimal thresholds.
     """

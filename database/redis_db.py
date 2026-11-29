@@ -12,6 +12,7 @@ dual-client shutdown.
 import asyncio
 import logging
 import os
+
 import redis
 import redis.asyncio as async_redis
 
@@ -104,7 +105,7 @@ def get_redis_client():
         except Exception as e:
             _redis_client = None
             logger.error("Failed to connect to Redis: %s", e)
-            raise e
+            raise
     return _redis_client
 
 
@@ -146,7 +147,7 @@ async def get_async_redis_client():
             _async_redis_client = None
             _async_redis_loop = None
             logger.error("Failed to connect to Async Redis: %s", e)
-            raise e
+            raise
     return _async_redis_client
 
 
@@ -244,7 +245,7 @@ async def get_async_cache_redis_client():
                 db_idx,
                 socket_timeout * 1000.0,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             _async_cache_redis_client = None
             _async_cache_redis_loop = None
             logger.warning("Async Cache Redis unavailable (failing open to DB): %s", e)
@@ -261,11 +262,11 @@ async def close_redis_client():
         if cli is not None:
             try:
                 await cli.aclose()
-            except Exception:
+            except Exception:  # noqa: BLE001
                 try:
                     await cli.close()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Async Redis client close warning: %s", exc)
     _async_redis_client = None
     _async_redis_loop = None
     _async_cache_redis_client = None
@@ -273,6 +274,6 @@ async def close_redis_client():
     if _redis_client is not None:
         try:
             _redis_client.close()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Redis client close warning: %s", exc)
         _redis_client = None

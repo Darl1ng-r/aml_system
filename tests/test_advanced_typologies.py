@@ -1,10 +1,11 @@
-import pytest
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from services.rules import RulesEngine
+import pytest
+
 from services.dynamic_scorer import compute_dynamic_risk
 from services.network_analysis import compute_transitive_counterparty_taint
+from services.rules import RulesEngine
 
 
 @pytest.mark.anyio

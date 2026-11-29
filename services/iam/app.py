@@ -15,7 +15,7 @@ import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
-from typing import Any, Dict
+from typing import Any
 
 from fastapi import FastAPI, Request, Response, status
 from fastapi.encoders import jsonable_encoder
@@ -55,8 +55,8 @@ async def iam_lifespan(app: FastAPI):
             raise
         logger.warning("IAM Vault secrets bootstrap skipped/offline: %s", e)
 
-    from database.postgres import init_db_pool, close_db_pool
-    from database.redis_db import get_redis_client, get_async_redis_client, close_redis_client
+    from database.postgres import close_db_pool, init_db_pool
+    from database.redis_db import close_redis_client, get_async_redis_client, get_redis_client
     from services.http_client import close_http_client
 
     allow_offline = bool(getattr(settings, "allow_offline_dev", False)) and not is_hardened
@@ -190,7 +190,7 @@ async def readiness():
     from database.postgres import get_db_pool
     from database.redis_db import get_async_redis_client
 
-    checks: Dict[str, Any] = {"postgres": False, "redis": False}
+    checks: dict[str, Any] = {"postgres": False, "redis": False}
     try:
         pool = await get_db_pool()
         if pool:

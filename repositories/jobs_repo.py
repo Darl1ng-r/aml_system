@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, Optional
+from typing import Any
 
 from database.outbox import record_outbox_event
 from database.pagination import decode_keyset_cursor, encode_keyset_cursor
@@ -25,12 +25,12 @@ def _serialize_job_row(row: Any) -> dict[str, Any]:
     if isinstance(payload, str):
         try:
             payload = json.loads(payload)
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             payload = {}
     if isinstance(result_meta, str):
         try:
             result_meta = json.loads(result_meta)
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             result_meta = {}
     return {
         "job_id": str(row["id"]),
@@ -63,8 +63,8 @@ async def enqueue_async_job_atomic(
     requested_by: str,
     requested_role: str,
     topic: str,
-    idempotency_key: Optional[str] = None,
-    correlation_id: Optional[str] = None,
+    idempotency_key: str | None = None,
+    correlation_id: str | None = None,
     conn_factory: Any = None,
 ) -> tuple[dict[str, Any], bool]:
     """
@@ -137,7 +137,7 @@ async def get_async_job_repo(
     tenant_id: str,
     job_id: uuid.UUID,
     read_conn_factory: Any = None,
-) -> Optional[dict[str, Any]]:
+) -> dict[str, Any] | None:
     factory = read_conn_factory or get_async_db_read_conn
     tenant_uuid = uuid.UUID(str(tenant_id))
     async with factory(tenant_id=str(tenant_id)) as conn:
@@ -153,10 +153,10 @@ async def list_async_jobs_repo(
     *,
     tenant_id: str,
     limit: int = 25,
-    cursor: Optional[str] = None,
-    status_filter: Optional[str] = None,
+    cursor: str | None = None,
+    status_filter: str | None = None,
     read_conn_factory: Any = None,
-) -> tuple[list[dict[str, Any]], Optional[str], bool]:
+) -> tuple[list[dict[str, Any]], str | None, bool]:
     factory = read_conn_factory or get_async_db_read_conn
     tenant_uuid = uuid.UUID(str(tenant_id))
     safe_limit = max(1, min(100, int(limit)))
@@ -204,7 +204,7 @@ async def claim_async_job_for_processing_repo(
     tenant_id: str,
     job_id: uuid.UUID,
     conn_factory: Any = None,
-) -> Optional[dict[str, Any]]:
+) -> dict[str, Any] | None:
     """
     Idempotently claims a QUEUED or FAILED job for execution.
     Returns `None` if the job is already COMPLETED, DEAD_LETTERED, or in-flight PROCESSING.
@@ -234,10 +234,10 @@ async def complete_async_job_repo(
     tenant_id: str,
     job_id: uuid.UUID,
     result_meta: dict[str, Any],
-    artifact_storage_key: Optional[str] = None,
-    artifact_sha256: Optional[str] = None,
-    artifact_content_type: Optional[str] = None,
-    artifact_filename: Optional[str] = None,
+    artifact_storage_key: str | None = None,
+    artifact_sha256: str | None = None,
+    artifact_content_type: str | None = None,
+    artifact_filename: str | None = None,
     conn_factory: Any = None,
 ) -> None:
     factory = conn_factory or get_async_db_conn

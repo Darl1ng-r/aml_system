@@ -6,7 +6,9 @@ to prevent credential stuffing and automated bot attacks on authentication endpo
 """
 
 import logging
+
 import httpx
+
 from config import settings
 from services.http_client import CircuitOpenError, request_with_resilience
 

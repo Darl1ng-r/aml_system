@@ -1,29 +1,27 @@
 # Ruff Configuration — AML Sentinel Platform
-# Targets Python 3.11 (matching Dockerfile & GitHub Actions runtime) and enforces
-# Pyflakes, syntax/escape safety, high-signal Bugbear bugs, and eval/exec bans
-# without breaking FastAPI Depends()/Query() parameter idioms or worker resilience.
+# Uses Ruff's full default rule set (no blanket-disabled lint rules).
+# Configures Python 3.11 target runtime and FastAPI declarative dependency markers
+# as immutable calls for flake8-bugbear (B008).
 
 target-version = "py311"
 line-length = 120
 
-[lint]
-select = [
-    "E7",    # pycodestyle statement & syntax checks
-    "E9",    # runtime / syntax errors
-    "F",     # Pyflakes (undefined names, unused imports/vars, redefinitions)
-    "W605",  # invalid escape sequences in strings/SQL/regex
-    "B002",  # unary prefix increment/decrement
-    "B006",  # mutable argument defaults
-    "B007",  # unused loop control variable
-    "B012",  # jump statement inside finally block
-    "B014",  # duplicate exception handler
-    "B015",  # useless comparison
-    "B018",  # useless expression
-    "B023",  # function uses loop variable without binding
-    "B025",  # duplicate try-block exception
-    "B033",  # duplicate set literal item
-    "S102",  # exec() builtin
-    "S307",  # eval() builtin
+[lint.flake8-bugbear]
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Query",
+    "fastapi.Path",
+    "fastapi.Body",
+    "fastapi.Header",
+    "fastapi.Cookie",
+    "fastapi.Form",
+    "fastapi.File",
+    "fastapi.Security",
+    "services.auth.RoleChecker",
+    "services.auth.PermissionChecker",
+    "services.rate_limiter.RateLimiter",
+    "services.iam.dependencies.RoleChecker",
+    "services.iam.dependencies.PermissionChecker",
 ]
 
 [lint.per-file-ignores]

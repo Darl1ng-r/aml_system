@@ -1,5 +1,6 @@
 import pytest
-from services.network_analysis import tarjan_scc, compute_betweenness_centrality
+
+from services.network_analysis import compute_betweenness_centrality, tarjan_scc
 
 
 def test_tarjan_scc_finds_cycles():
@@ -39,6 +40,7 @@ def test_betweenness_centrality_computes_intermediaries():
 async def test_detect_circular_flows_postgres():
     """Verify detect_circular_flows_postgres correctly parses recursive CTE paths and deduplicates cycles."""
     from unittest.mock import AsyncMock
+
     from services.network_analysis import detect_circular_flows_postgres
 
     mock_conn = AsyncMock()
@@ -72,6 +74,7 @@ async def test_detect_circular_flows_postgres():
 async def test_run_network_analysis_binds_temporal_window():
     """Verify run_network_analysis passes min_epoch into Cypher queries when window_hours is specified."""
     from unittest.mock import AsyncMock, MagicMock, patch
+
     from services.network_analysis import run_network_analysis
 
     mock_session = AsyncMock()
@@ -97,6 +100,7 @@ async def test_run_network_analysis_binds_temporal_window():
 async def test_fetch_transaction_graph_postgres_fallback():
     """Verify fetch_transaction_graph queries PostgreSQL transactions when Neo4j driver fails."""
     from unittest.mock import AsyncMock, patch
+
     from services.network_analysis import fetch_transaction_graph
 
     mock_conn = AsyncMock()
@@ -123,6 +127,7 @@ async def test_fetch_transaction_graph_postgres_fallback():
 async def test_compute_transitive_counterparty_taint_postgres_fallback():
     """Verify compute_transitive_counterparty_taint evaluates 2-hop CTE on PostgreSQL when Neo4j fails."""
     from unittest.mock import AsyncMock, patch
+
     from services.network_analysis import compute_transitive_counterparty_taint
 
     mock_conn = AsyncMock()

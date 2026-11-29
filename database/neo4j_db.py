@@ -1,6 +1,8 @@
-from neo4j import GraphDatabase, AsyncGraphDatabase
 import logging
-from config import NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
+
+from neo4j import AsyncGraphDatabase, GraphDatabase
+
+from config import NEO4J_PASSWORD, NEO4J_URI, NEO4J_USER
 from services.tls_manager import get_ssl_context
 
 logger = logging.getLogger(__name__)
@@ -16,7 +18,7 @@ def _resolve_neo4j_config() -> tuple[str, str, str]:
         user = SecretStore.get("neo4j.user") or NEO4J_USER
         pw = SecretStore.get("neo4j.password") or NEO4J_PASSWORD
         return uri, user, pw
-    except Exception:
+    except (ImportError, AttributeError, KeyError, TypeError):
         return NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
 
 
@@ -46,7 +48,7 @@ def get_neo4j_driver():
         except Exception as e:
             _driver = None
             logger.error("Failed to create Neo4j driver: %s", e)
-            raise e
+            raise
     return _driver
 
 
@@ -68,7 +70,7 @@ async def get_async_neo4j_driver():
         except Exception as e:
             _async_driver = None
             logger.error("Failed to create Async Neo4j driver: %s", e)
-            raise e
+            raise
     return _async_driver
 
 

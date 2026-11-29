@@ -32,7 +32,7 @@ import asyncio
 import pathlib
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -261,7 +261,7 @@ async def test_stage3_chaos_drill_3_inject_3s_downstream_latency_trips_breaker_a
         read_limit = getattr(req_timeout, "read", 0.1) or 0.1
         try:
             await asyncio.wait_for(asyncio.sleep(3.0), timeout=min(0.08, float(read_limit)))
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise httpx.ReadTimeout("Injected 3s downstream latency timeout")
 
     t0 = time.monotonic()
@@ -335,7 +335,7 @@ async def test_stage3_live_pg_time_partitioning_pruning_worm_and_maintenance():
             assert unforced_children == [], f"{tbl} has child partitions missing FORCE RLS: {unforced_children}"
 
         # 2. Verify PostgreSQL partition pruning on a bounded time window
-        now_utc = datetime.now(timezone.utc)
+        now_utc = datetime.now(UTC)
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.current_tenant_id', $1, true);", TENANT_A)
             plan_rows = await conn.fetch(

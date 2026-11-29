@@ -8,20 +8,21 @@ responses while preserving 100% backward compatibility.
 """
 
 import logging
+
 from fastapi import HTTPException, status
 
 from domain.state_machine import (
     ALERT_TRANSITIONS,
-    AlertStatus,
     CASE_TRANSITIONS,
     CTR_TRANSITIONS,
-    CTRFilingStatus,
+    RFI_TRANSITIONS,
+    SAR_DRAFT_TRANSITIONS,
+    AlertStatus,
     CaseStatus,
     CorruptedDomainStateError,
+    CTRFilingStatus,
     DomainStateTransitionError,
-    RFI_TRANSITIONS,
     RFIStatus,
-    SAR_DRAFT_TRANSITIONS,
     SARDraftStatus,
     validate_alert_transition_pure,
     validate_case_transition_pure,
@@ -34,14 +35,14 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "ALERT_TRANSITIONS",
-    "AlertStatus",
     "CASE_TRANSITIONS",
     "CTR_TRANSITIONS",
+    "RFI_TRANSITIONS",
+    "SAR_DRAFT_TRANSITIONS",
+    "AlertStatus",
     "CTRFilingStatus",
     "CaseStatus",
-    "RFI_TRANSITIONS",
     "RFIStatus",
-    "SAR_DRAFT_TRANSITIONS",
     "SARDraftStatus",
     "validate_alert_transition",
     "validate_case_transition",

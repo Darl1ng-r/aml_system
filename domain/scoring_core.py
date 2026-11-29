@@ -9,7 +9,8 @@ Efficiency Axiom attribution reconciliation.
 from __future__ import annotations
 
 import math
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 # Minimum transitive taint score required to elevate the non-compensatory risk floor.
 # Aligned with default 1-hop decay_factor=0.65 (upstream_risk >= 0.923 -> taint >= 0.60).
@@ -195,8 +196,8 @@ def compute_dynamic_risk_pure(
     dynamic_score, taint_floor_elevation = _apply_floors(unclamped_score, z_score, c_taint, rules_triggered)
     clamped_score = min(max(dynamic_score, 0.0), 1.0)
 
-    unclamped_bps = int(round(unclamped_score * 10_000.0))
-    final_bps = int(round(clamped_score * 10_000.0))
+    unclamped_bps = round(unclamped_score * 10_000.0)
+    final_bps = round(clamped_score * 10_000.0)
     final_score = round(final_bps / 10_000.0, 4)
 
     top_drivers = _extract_top_drivers(rules_triggered, z_score, c_jurisdiction, c_ml, pep_tier, c_taint)

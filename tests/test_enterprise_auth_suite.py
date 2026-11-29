@@ -9,16 +9,14 @@ Validates enterprise AuthN/AuthZ standards:
 - Debounced username availability validation
 """
 
-import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import httpx
+import pytest
 from httpx import ASGITransport
+
 from main import app
-from services.auth import (
-    create_access_token,
-    create_refresh_token,
-    check_breached_password
-)
+from services.auth import check_breached_password, create_access_token, create_refresh_token
 
 
 @pytest.mark.anyio

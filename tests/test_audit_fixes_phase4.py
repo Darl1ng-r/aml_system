@@ -9,17 +9,19 @@ Validates:
 5. Kubernetes Alembic Job and PodDisruptionBudget YAML validity
 """
 
-import pytest
 import uuid
-from datetime import datetime, timezone
-import yaml
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
+
+import pytest
+import yaml
 
 
 @pytest.mark.asyncio
 async def test_keyset_cursor_pagination():
     """Verifies that transactions endpoint supports keyset cursor pagination."""
-    from httpx import AsyncClient, ASGITransport
+    from httpx import ASGITransport, AsyncClient
+
     from main import app
     from services.auth import create_access_token
 
@@ -28,7 +30,7 @@ async def test_keyset_cursor_pagination():
     headers = {"Authorization": f"Bearer {token}"}
 
     sample_id = uuid.uuid4()
-    sample_time = datetime.now(timezone.utc)
+    sample_time = datetime.now(UTC)
 
     mock_row = {
         "id": sample_id,

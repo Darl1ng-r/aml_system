@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Callable, Mapping, Optional
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import HTTPException, status
 
@@ -35,11 +36,11 @@ def _escape_ilike(val: str) -> str:
 
 def build_audit_filter_clause(
     tenant_id: Any,
-    actor: Optional[str],
-    action: Optional[str],
-    resource_type: Optional[str],
-    date_from: Optional[str],
-    date_to: Optional[str],
+    actor: str | None,
+    action: str | None,
+    resource_type: str | None,
+    date_from: str | None,
+    date_to: str | None,
 ) -> tuple[str, list[Any], int]:
     conditions = ["tenant_id = $1"]
     params: list[Any] = [uuid.UUID(str(tenant_id))]
@@ -84,12 +85,12 @@ async def list_audit_logs_repo(
     tenant_id: Any,
     limit: int,
     offset: int,
-    actor: Optional[str],
-    action: Optional[str],
-    resource_type: Optional[str],
-    date_from: Optional[str],
-    date_to: Optional[str],
-    cursor: Optional[str] = None,
+    actor: str | None,
+    action: str | None,
+    resource_type: str | None,
+    date_from: str | None,
+    date_to: str | None,
+    cursor: str | None = None,
     read_conn_factory: Any = None,
 ) -> tuple[int, list[Any]]:
     from database.pagination import decode_keyset_cursor, validate_legacy_offset
@@ -153,7 +154,8 @@ async def fetch_audit_chain_rows_repo(
                 """,
                 tenant_uuid,
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Legacy audit_log schema fallback triggered: %s", exc)
             rows = await conn.fetch(
                 """
                 SELECT id, created_at, actor_id, action, resource_type, resource_id, details
@@ -170,9 +172,9 @@ async def fetch_audit_chain_rows_repo(
 async def fetch_audit_export_rows_repo(
     *,
     tenant_id: Any,
-    actor: Optional[str],
-    action: Optional[str],
-    resource_type: Optional[str],
+    actor: str | None,
+    action: str | None,
+    resource_type: str | None,
     read_conn_factory: Any = None,
 ) -> list[Any]:
     conditions = ["tenant_id = $1"]
@@ -312,7 +314,7 @@ async def create_auditor_room_atomic(
                 tenant_id=str(tenant_id),
                 details={"room_name": safe_name, "examiner_org": safe_org, "case_count": len(case_uuids)},
             )
-        except Exception as audit_err:
+        except Exception as audit_err:  # noqa: BLE001
             logger.warning("Transactional audit write skipped in create_auditor_room: %s", audit_err)
     return room_id
 
@@ -366,7 +368,7 @@ async def revoke_auditor_room_atomic(
                 tenant_id=str(tenant_id),
                 details={"revoked": True},
             )
-        except Exception as audit_err:
+        except Exception as audit_err:  # noqa: BLE001
             logger.warning("Transactional audit write skipped in revoke_auditor_room: %s", audit_err)
 
 
@@ -388,8 +390,8 @@ async def validate_and_touch_auditor_room_repo(
             raise HTTPException(status_code=403, detail="Auditor room access has been revoked.")
         exp = room["expires_at"]
         if exp and exp.tzinfo is None:
-            exp = exp.replace(tzinfo=timezone.utc)
-        if exp and exp < datetime.now(timezone.utc):
+            exp = exp.replace(tzinfo=UTC)
+        if exp and exp < datetime.now(UTC):
             raise HTTPException(status_code=status.HTTP_410_GONE, detail="Auditor room access window has expired.")
 
         await conn.execute(

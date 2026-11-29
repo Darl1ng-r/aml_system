@@ -10,8 +10,8 @@ import hashlib
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
-from typing import Optional, Dict, Any
+from datetime import UTC, datetime
+from typing import Any
 
 from database.postgres import get_async_db_conn
 
@@ -49,12 +49,12 @@ async def record_audit_event_tx(
     actor_role: str,
     resource_type: str,
     resource_id: str,
-    tenant_id: Optional[str] = None,
-    actor_username: Optional[str] = None,
-    actor_ip: Optional[str] = None,
-    actor_user_agent: Optional[str] = None,
-    before_state: Optional[Dict[str, Any]] = None,
-    after_state: Optional[Dict[str, Any]] = None,
+    tenant_id: str | None = None,
+    actor_username: str | None = None,
+    actor_ip: str | None = None,
+    actor_user_agent: str | None = None,
+    before_state: dict[str, Any] | None = None,
+    after_state: dict[str, Any] | None = None,
     **kwargs: Any
 ) -> None:
     """
@@ -62,9 +62,9 @@ async def record_audit_event_tx(
     audit_log table within the caller's active database transaction/connection (conn).
     Guarantees zero dropped audit records on process crash or container SIGTERM eviction (AUDIT-01).
     """
-    session_id: Optional[str] = kwargs.get("session_id")
-    raw_details: Optional[Dict[str, Any]] = kwargs.get("details")
-    enriched_details: Dict[str, Any] = dict(raw_details) if isinstance(raw_details, dict) else {}
+    session_id: str | None = kwargs.get("session_id")
+    raw_details: dict[str, Any] | None = kwargs.get("details")
+    enriched_details: dict[str, Any] = dict(raw_details) if isinstance(raw_details, dict) else {}
     try:
         from observability.middleware import correlation_id_var, get_current_trace_id
 
@@ -74,8 +74,8 @@ async def record_audit_event_tx(
         tid = get_current_trace_id()
         if tid and not enriched_details.get("trace_id"):
             enriched_details["trace_id"] = tid
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Skipped audit trace enrichment: %s", exc)
     details = enriched_details
     t_uuid = None
     if tenant_id:
@@ -108,8 +108,8 @@ async def record_audit_event_tx(
                             str(t_uuid),
                         )
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Advisory lock skipped during audit append: %s", exc)
             last_hash = await _run_in_savepoint(
                 lambda: conn.fetchval(
                     """
@@ -123,11 +123,12 @@ async def record_audit_event_tx(
             )
             if isinstance(last_hash, str) and len(last_hash) == 64:
                 prev_hash = last_hash
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Falling back to genesis audit hash: %s", exc)
         prev_hash = GENESIS_AUDIT_HASH
 
     # Compute created_at AFTER acquiring the advisory lock so timestamps are strictly ordered
-    created_at = datetime.now(timezone.utc)
+    created_at = datetime.now(UTC)
 
     record_hash = compute_audit_record_hash(
         prev_hash=prev_hash,
@@ -169,7 +170,8 @@ async def record_audit_event_tx(
                 record_hash
             )
         )
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Audit insert falling back to pre-028 schema: %s", exc)
         # Backward-compatible fallback if migration 028 columns are not yet present
         await conn.execute(
             """
@@ -202,14 +204,14 @@ async def record_audit_event_async(
     actor_role: str,
     resource_type: str,
     resource_id: str,
-    tenant_id: Optional[str] = None,
-    actor_username: Optional[str] = None,
-    actor_ip: Optional[str] = None,
-    actor_user_agent: Optional[str] = None,
-    session_id: Optional[str] = None,
-    before_state: Optional[Dict[str, Any]] = None,
-    after_state: Optional[Dict[str, Any]] = None,
-    details: Optional[Dict[str, Any]] = None
+    tenant_id: str | None = None,
+    actor_username: str | None = None,
+    actor_ip: str | None = None,
+    actor_user_agent: str | None = None,
+    session_id: str | None = None,
+    before_state: dict[str, Any] | None = None,
+    after_state: dict[str, Any] | None = None,
+    details: dict[str, Any] | None = None
 ) -> None:
     """
     Inserts an immutable record into the append-only audit_log table in PostgreSQL.
@@ -232,7 +234,7 @@ async def record_audit_event_async(
                 after_state=after_state,
                 details=details
             )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to persist audit event to PostgreSQL audit_log: {e}")
 
 
@@ -242,14 +244,14 @@ def queue_audit_event(
     actor_role: str,
     resource_type: str,
     resource_id: str,
-    tenant_id: Optional[str] = None,
-    actor_username: Optional[str] = None,
-    actor_ip: Optional[str] = None,
-    actor_user_agent: Optional[str] = None,
-    session_id: Optional[str] = None,
-    before_state: Optional[Dict[str, Any]] = None,
-    after_state: Optional[Dict[str, Any]] = None,
-    details: Optional[Dict[str, Any]] = None
+    tenant_id: str | None = None,
+    actor_username: str | None = None,
+    actor_ip: str | None = None,
+    actor_user_agent: str | None = None,
+    session_id: str | None = None,
+    before_state: dict[str, Any] | None = None,
+    after_state: dict[str, Any] | None = None,
+    details: dict[str, Any] | None = None
 ) -> None:
     """
     Schedules asynchronous insertion into PostgreSQL audit_log if an active event loop exists.

@@ -9,7 +9,8 @@ All PostgreSQL SQL lives in `repositories/analytics_repo.py`.
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel as _BaseModel, Field as _Field
+from pydantic import BaseModel as _BaseModel
+from pydantic import Field as _Field
 
 from observability.sanitizer import sanitize_text as _sanitize_text
 from repositories.analytics_repo import (
@@ -38,8 +39,8 @@ async def get_network_analysis(
         return await run_network_analysis(tenant_id=str(tenant_id) if tenant_id else None, window_hours=window_hours)
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error("Graph network analysis failed: %s", e, exc_info=True)
+    except Exception:
+        logger.exception("Graph network analysis failed")
         raise HTTPException(status_code=500, detail="Graph network analysis failed.")
 
 
@@ -204,7 +205,7 @@ async def expand_graph_node(
             neo_res = await _expand_neo4j(entity_id, tenant_id, hops=hops)
             if neo_res and neo_res.get("nodes"):
                 return neo_res
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001
             neo_err = err
             logger.info("Neo4j expansion unavailable (%s); executing in-engine PostgreSQL fallback...", err)
 
@@ -212,8 +213,8 @@ async def expand_graph_node(
         return await _expand_pg_fallback(entity_id, tenant_id, hops=hops)
     except HTTPException:
         raise
-    except Exception as pg_err:
-        logger.error("Graph node expansion failed on Neo4j (%s) and PostgreSQL (%s)", neo_err, pg_err, exc_info=True)
+    except Exception:
+        logger.exception("Graph node expansion failed on Neo4j (%s) and PostgreSQL", neo_err)
         raise HTTPException(status_code=500, detail="Graph node expansion failed.")
 
 

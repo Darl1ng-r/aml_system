@@ -6,8 +6,10 @@ multi-tenant isolation across accounts, transactions, and alerts tables.
 """
 
 import uuid
-import pytest
+
 import asyncpg
+import pytest
+
 from config import settings
 
 DB_URL = f"postgresql://postgres:postgrespassword@{settings.postgres_host}:{settings.postgres_port}/{settings.postgres_db}"

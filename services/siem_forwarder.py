@@ -11,10 +11,11 @@ import ipaddress
 import logging
 import socket
 import uuid
+from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import urlparse
+
 import httpx
-from datetime import datetime, timezone
-from typing import Dict, Any, Optional
 
 logger = logging.getLogger("aml.siem")
 _ORIGINAL_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
@@ -106,11 +107,11 @@ class SiemForwarderService:
         self.enabled: bool = True
         self.format: str = "SPLUNK_HEC"
 
-    def format_event(self, event_type: str, payload: Dict[str, Any], severity: str = "INFO") -> Dict[str, Any]:
+    def format_event(self, event_type: str, payload: dict[str, Any], severity: str = "INFO") -> dict[str, Any]:
         """Formats compliance event into Splunk HEC or standard SIEM schema."""
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         return {
-            "time": datetime.now(timezone.utc).timestamp(),
+            "time": datetime.now(UTC).timestamp(),
             "host": "aml-sentinel-core",
             "source": "aml-system",
             "sourcetype": "_json",
@@ -127,9 +128,9 @@ class SiemForwarderService:
     async def forward_event(
         self,
         event_type: str,
-        payload: Dict[str, Any],
+        payload: dict[str, Any],
         severity: str = "INFO",
-        tenant_id: Optional[str] = None,
+        tenant_id: str | None = None,
     ) -> bool:
         """
         Durably enqueues a compliance event into `transactional_outbox` (`SIEM_DISPATCH`)
@@ -163,10 +164,10 @@ class SiemForwarderService:
 
     async def test_connection(
         self,
-        target_url: Optional[str] = None,
-        token: Optional[str] = None,
+        target_url: str | None = None,
+        token: str | None = None,
         fmt: str = "SPLUNK_HEC",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Probes the external SIEM HTTP Event Collector with a synthetic heartbeat event."""
         if not target_url:
             raise ValueError("No SIEM destination URL configured for this tenant.")
@@ -217,7 +218,7 @@ class SiemForwarderService:
             }
 
     @staticmethod
-    def _unconfigured_tenant_status() -> Dict[str, Any]:
+    def _unconfigured_tenant_status() -> dict[str, Any]:
         return {
             "enabled": False,
             "destination_url": "",
@@ -228,10 +229,10 @@ class SiemForwarderService:
             "persisted": False,
         }
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self) -> dict[str, Any]:
         return self._unconfigured_tenant_status()
 
-    async def load_tenant_config(self, tenant_id: str) -> Dict[str, Any]:
+    async def load_tenant_config(self, tenant_id: str) -> dict[str, Any]:
         """Loads persisted tenant SIEM config from PostgreSQL `siem_configs` strictly scoped to tenant_id."""
         try:
             from database.postgres import get_async_db_read_conn
@@ -258,7 +259,7 @@ class SiemForwarderService:
             logger.debug(f"Tenant SIEM config lookup returned unconfigured default: {exc}")
         return self._unconfigured_tenant_status()
 
-    async def load_tenant_config_with_secret(self, tenant_id: str) -> Dict[str, Any]:
+    async def load_tenant_config_with_secret(self, tenant_id: str) -> dict[str, Any]:
         """Internal-only loader returning tenant SIEM config plus decrypted auth_token."""
         try:
             from database.postgres import get_async_db_read_conn
@@ -298,10 +299,10 @@ class SiemForwarderService:
         tenant_id: str,
         enabled: bool,
         destination_url: str,
-        auth_token: Optional[str],
+        auth_token: str | None,
         fmt: str,
         updated_by: str,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Persists tenant SIEM config exclusively to PostgreSQL `siem_configs` with encrypted token."""
         validated_url = validate_siem_destination_url(destination_url)
         normalized_fmt = (fmt or "SPLUNK_HEC").upper()
@@ -342,10 +343,10 @@ async def enqueue_siem_event_tx(
     conn: Any,
     tenant_id: str,
     event_type: str,
-    payload: Dict[str, Any],
+    payload: dict[str, Any],
     severity: str = "INFO",
-    formatted_envelope: Optional[Dict[str, Any]] = None,
-) -> Optional[str]:
+    formatted_envelope: dict[str, Any] | None = None,
+) -> str | None:
     """
     Atomically enqueues a SIEM compliance event inside the caller's PostgreSQL
     transaction via `transactional_outbox` (`aggregate_type='SIEM_DISPATCH'`).
@@ -366,7 +367,7 @@ async def enqueue_siem_event_tx(
     )
 
 
-async def dispatch_siem_outbox_event(event: Dict[str, Any]) -> tuple[bool, str | None]:
+async def dispatch_siem_outbox_event(event: dict[str, Any]) -> tuple[bool, str | None]:
     """
     Called by OutboxRelayEngine for `aggregate_type == 'SIEM_DISPATCH'`.
     Loads persisted tenant SIEM config from PostgreSQL, validates SSRF safety,

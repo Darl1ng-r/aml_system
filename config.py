@@ -1,9 +1,12 @@
 from urllib.parse import quote_plus
+
 from dotenv import load_dotenv
+
 load_dotenv()
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict  #fix
+
 
 class Settings(BaseSettings):
     environment: str = "development"
@@ -200,8 +203,7 @@ class Settings(BaseSettings):
             return False
         upper = v.upper()
         return (
-            upper.startswith("REPLACE_WITH_")
-            or upper.startswith("CHANGE_ME_")
+            upper.startswith(("REPLACE_WITH_", "CHANGE_ME_"))
             or v.lower().startswith("your_")
             or v == "1x0000000000000000000000000000000AA"
         )
@@ -278,15 +280,14 @@ class Settings(BaseSettings):
 
         # Enforce HTTPS & forbid loopback on PUBLIC_BASE_URL when configured in hardened envs
         pub_url = (self.public_base_url or "").strip().lower()
-        if pub_url:
-            if (
-                not pub_url.startswith("https://")
-                or "localhost" in pub_url
-                or "127.0.0.1" in pub_url
-            ):
-                raise ValueError(
-                    f"CRITICAL: Insecure PUBLIC_BASE_URL '{self.public_base_url}' is forbidden in hardened environments! Must be explicit HTTPS domain."
-                )
+        if pub_url and (
+            not pub_url.startswith("https://")
+            or "localhost" in pub_url
+            or "127.0.0.1" in pub_url
+        ):
+            raise ValueError(
+                f"CRITICAL: Insecure PUBLIC_BASE_URL '{self.public_base_url}' is forbidden in hardened environments! Must be explicit HTTPS domain."
+            )
 
     @model_validator(mode="after")
     def validate_production_settings(self):

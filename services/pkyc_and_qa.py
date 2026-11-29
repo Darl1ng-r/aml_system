@@ -13,9 +13,9 @@ import json
 import logging
 import math
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Dict, List
+from typing import Any
 
 from observability.logging import log_audit_event
 from routers.screening import perform_pep_search, perform_sanctions_search
@@ -52,13 +52,13 @@ async def run_pkyc_delta_rescreen(
     triggered_by: str = "SYSTEM",
     limit: int = 100,
     es_client: Any = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Performs a Perpetual KYC (pKYC) delta rescreening sweep across active accounts,
     identifying newly sanctioned or PEP-matched customers and raising EDD alerts.
     """
     tenant_uuid = uuid.UUID(str(tenant_id))
-    started_at = datetime.now(timezone.utc)
+    started_at = datetime.now(UTC)
     limit = max(1, min(int(limit), 500))
 
     accounts = await conn.fetch(
@@ -78,7 +78,7 @@ async def run_pkyc_delta_rescreen(
     scanned = 0
     material_changes = 0
     alerts_generated = 0
-    flagged_accounts: List[Dict[str, Any]] = []
+    flagged_accounts: list[dict[str, Any]] = []
 
     update_ids: list[Any] = []
     update_risks: list[float] = []
@@ -263,7 +263,7 @@ async def sample_closed_false_positives_for_qa(
     sampled_by_username: str,
     sample_rate: float = 0.10,
     max_samples: int = 25,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Randomly selects a configurable percentage (`sample_rate`, default 10%) of closed
     `CLOSED_FALSE_POSITIVE` alerts not yet sampled into `qa_reviews`.
@@ -311,7 +311,7 @@ async def sample_closed_false_positives_for_qa(
     target_count = min(cap, max(1, math.ceil(total_eligible * rate)))
     chosen = list(eligible)[:target_count]
 
-    created: List[Dict[str, Any]] = []
+    created: list[dict[str, Any]] = []
     if chosen:
         inserted_rows = await conn.fetch(
             """

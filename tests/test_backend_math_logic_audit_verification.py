@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import math
 import uuid
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP
+from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 
 import numpy as np
 import pytest
@@ -75,7 +75,6 @@ from services.sar_validator import validate_regulatory_xml
 from services.str_batch_engine import STRBatchEngine
 from services.whitelisting import _is_entry_valid
 
-
 # ══════════════════════════════════════════════════════════════════════════════
 # PART 1: VERIFIED SOLID MATH, BOUNDARY & HOSTILE-INPUT INVARIANTS
 # ══════════════════════════════════════════════════════════════════════════════
@@ -96,7 +95,7 @@ class TestMoneyPrecisionHostileInputs:
 
     def test_iso4217_minor_units_zero_two_and_three_decimal_currencies(self):
         jpy = Money.from_minor_units(1500, "JPY")
-        assert jpy.amount == Decimal("1500")
+        assert jpy.amount == Decimal(1500)
         assert jpy.to_minor_units() == 1500
 
         kwd = Money.from_minor_units(12345, "KWD")
@@ -132,21 +131,21 @@ class TestRulesAndScoringBoundaries:
     def test_velocity_zero_stddev_floor_prevents_div_by_zero(self):
         cfg = {"rules": {"VELOCITY_MONITORING": {"enabled": True, "deviation_threshold": "3.0"}}}
         snap = AccountRuleSnapshot(
-            velocity_avg_count=Decimal("1"),
-            velocity_std_count=Decimal("0"),
-            velocity_avg_amount_usd=Decimal("100"),
-            velocity_std_amount_usd=Decimal("0"),
+            velocity_avg_count=Decimal(1),
+            velocity_std_count=Decimal(0),
+            velocity_avg_amount_usd=Decimal(100),
+            velocity_std_amount_usd=Decimal(0),
             today_count=0,
-            today_amount_usd=Decimal("0"),
+            today_amount_usd=Decimal(0),
         )
         # Normal amount -> no trigger, zero ZeroDivisionError
-        assert check_velocity_monitoring_pure(cfg, Decimal("100"), snap) == []
+        assert check_velocity_monitoring_pure(cfg, Decimal(100), snap) == []
         # Huge spike -> triggers cleanly
-        assert check_velocity_monitoring_pure(cfg, Decimal("500"), snap) == ["VELOCITY_MONITORING_SPIKE"]
+        assert check_velocity_monitoring_pure(cfg, Decimal(500), snap) == ["VELOCITY_MONITORING_SPIKE"]
 
     def test_rapid_movement_exact_inclusive_and_negative_elapsed_boundaries(self):
         cfg = {"rules": {"RAPID_MOVEMENT_FUNDS": {"enabled": True, "window_minutes": 10, "amount_ratio_threshold": "0.90"}}}
-        t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+        t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
         snap = AccountRuleSnapshot(last_incoming_amount_usd=Decimal("1000.00"), last_incoming_at=t0)
 
         # Exact 0s elapsed & exact 90% ratio -> triggers
@@ -160,15 +159,15 @@ class TestRulesAndScoringBoundaries:
 
     def test_conduit_and_amount_anomaly_boundaries(self):
         cfg = {"rules": {"CONDUIT_RAPID_PASSTHROUGH": {"enabled": True, "min_inflow": "5000", "min_ratio": "0.85", "max_ratio": "1.15"}}}
-        snap = AccountRuleSnapshot(conduit_inflow_24h_usd=Decimal("10000"), conduit_outflow_24h_usd=Decimal("0"))
-        assert check_conduit_passthrough_pure(cfg, Decimal("8500"), Decimal("1"), snap) == ["CONDUIT_RAPID_PASSTHROUGH"]
-        assert check_conduit_passthrough_pure(cfg, Decimal("11500"), Decimal("1"), snap) == ["CONDUIT_RAPID_PASSTHROUGH"]
-        assert check_conduit_passthrough_pure(cfg, Decimal("8499.99"), Decimal("1"), snap) == []
+        snap = AccountRuleSnapshot(conduit_inflow_24h_usd=Decimal(10000), conduit_outflow_24h_usd=Decimal(0))
+        assert check_conduit_passthrough_pure(cfg, Decimal(8500), Decimal(1), snap) == ["CONDUIT_RAPID_PASSTHROUGH"]
+        assert check_conduit_passthrough_pure(cfg, Decimal(11500), Decimal(1), snap) == ["CONDUIT_RAPID_PASSTHROUGH"]
+        assert check_conduit_passthrough_pure(cfg, Decimal("8499.99"), Decimal(1), snap) == []
 
         anom_cfg = {"rules": {"AMOUNT_ANOMALY_HEURISTICS": {"enabled": True}}}
         assert "ROUND_NUMBER_ANOMALY_1K" in check_amount_anomaly_pure(anom_cfg, Decimal("3000.00"), Decimal("3000.00"), [Decimal("3000.00")])
         assert "JUST_BELOW_CTR_THRESHOLD" in check_amount_anomaly_pure(anom_cfg, Decimal("9999.99"), Decimal("9999.99"), [Decimal("9999.99")])
-        assert "JUST_BELOW_CTR_THRESHOLD" not in check_amount_anomaly_pure(anom_cfg, Decimal("10000.00"), Decimal("0"), [])
+        assert "JUST_BELOW_CTR_THRESHOLD" not in check_amount_anomaly_pure(anom_cfg, Decimal("10000.00"), Decimal(0), [])
 
     def test_travel_rule_eur_and_usd_exact_thresholds(self):
         orig = {"name": "Alice Smith", "account_number": "DE89370400440532013000", "address": "1 Main St"}
@@ -288,7 +287,7 @@ class TestAlgorithmsGraphMLAndInfraMath:
 
         single_row = [{
             "amount": Decimal("500.00"),
-            "timestamp": datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc),
+            "timestamp": datetime(2026, 6, 1, 12, 0, tzinfo=UTC),
             "receiver_account_id": str(uuid.uuid4()),
             "country": "US",
             "merchant": "WIRE",
@@ -327,7 +326,7 @@ class TestAlgorithmsGraphMLAndInfraMath:
 
     def test_pagination_cursor_roundtrip_and_tamper_rejection(self):
         uid = uuid.uuid4()
-        ts = datetime(2026, 6, 1, 15, 30, 0, tzinfo=timezone.utc)
+        ts = datetime(2026, 6, 1, 15, 30, 0, tzinfo=UTC)
         cursor = encode_keyset_cursor(ts, uid)
         dec_ts, dec_uid = decode_keyset_cursor(cursor)
         assert dec_ts == ts and dec_uid == uid
@@ -341,7 +340,7 @@ class TestAlgorithmsGraphMLAndInfraMath:
         assert exc2.value.status_code == 400
 
     def test_rfi_sla_pause_delta_clamps_future_and_handles_naive(self):
-        now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
         assert compute_sla_pause_delta_seconds(None, now) == 0
         # Naive timestamp interpreted as UTC
         assert compute_sla_pause_delta_seconds(datetime(2026, 6, 1, 11, 59, 0), now) == 60
@@ -383,6 +382,7 @@ class TestConfirmedAuditBugCounterexamples:
 
     def test_bug03_async_jobs_rule_backtest_broken_import(self):
         import inspect
+
         import services.async_jobs as aj
         import services.rule_backtest as rb
 
@@ -469,7 +469,7 @@ class TestConfirmedAuditBugCounterexamples:
 
     def test_bug09_whitelist_naive_expires_at_raises_typeerror(self):
         entry = {"expires_at": "2099-01-01T00:00:00"}
-        assert _is_entry_valid(entry, datetime.now(timezone.utc)) is True
+        assert _is_entry_valid(entry, datetime.now(UTC)) is True
 
     def test_bug10_cache_aside_decode_envelope_crashes_on_malformed_exp(self):
         valid, is_neg, val, exp, delta = _decode_envelope('{"v": 1, "exp": "corrupt", "delta": 0.1}')
@@ -480,7 +480,7 @@ class TestConfirmedAuditBugCounterexamples:
 
         rules = check_tbml_pure(
             {},
-            Decimal("40000"),
+            Decimal(40000),
             {"goods_category": "PRECIOUS_METALS", "unit_price_variance_pct": -60.0},
         )
         assert "TRADE_BASED_ML_OVER_UNDER_INVOICING" in rules
@@ -511,11 +511,11 @@ class TestConfirmedAuditBugCounterexamples:
         vnd_rate = get_fallback_fx_rate_decimal("VND", "USD")
         assert vnd_rate < Decimal("0.01")
         conv = convert_money(
-            Decimal("100000000"),
+            Decimal(100000000),
             "EUR",
             Decimal("1.000000004"),
             base_currency="USD",
-            quoted_at=datetime.now(timezone.utc),
+            quoted_at=datetime.now(UTC),
         )
         expected = (conv.original_amount * conv.fx_rate_applied).quantize(Decimal("0.01"))
         assert conv.amount_base == expected

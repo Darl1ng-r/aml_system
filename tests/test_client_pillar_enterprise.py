@@ -10,16 +10,16 @@ Validates all 5 workstreams of the Client Pillar enterprise upgrade:
      XSS escaping, CORS headers, and OpenAPI TypeScript contract drift gate.
 """
 
-from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 import json
+import uuid
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
-import uuid
 
 import httpx
-from httpx import ASGITransport
 import pytest
+from httpx import ASGITransport
 
 from main import app
 from services.auth import create_access_token
@@ -204,7 +204,7 @@ async def test_idempotency_replay_mismatch_422_and_inflight_409_on_case_create()
 @pytest.mark.asyncio
 async def test_optimistic_concurrency_if_match_returns_412_across_rules_cases_and_sars():
     headers = _auth_headers("ADMIN")
-    now = datetime(2026, 11, 25, 10, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 25, 10, 0, 0, tzinfo=UTC)
     case_id = uuid.uuid4()
     draft_id = uuid.uuid4()
 
@@ -291,7 +291,7 @@ async def test_alerts_summary_projection_and_workbench_bff_endpoint():
     txn_id = uuid.uuid4()
     sender_id = uuid.uuid4()
     receiver_id = uuid.uuid4()
-    now = datetime(2026, 11, 25, 10, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 25, 10, 0, 0, tzinfo=UTC)
 
     # Row tuple matching list_alerts SELECT order
     list_row = (

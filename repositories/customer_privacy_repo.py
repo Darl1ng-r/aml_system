@@ -11,8 +11,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import uuid
-from datetime import date as _date, datetime, timedelta, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime, timedelta
+from datetime import date as _date
+from typing import Any
 
 from fastapi import HTTPException, status
 
@@ -40,10 +41,10 @@ async def list_customers_repo(
     tenant_id: str,
     limit: int,
     offset: int,
-    search: Optional[str] = None,
-    risk_tier: Optional[str] = None,
-    account_status: Optional[str] = None,
-    cursor: Optional[str] = None,
+    search: str | None = None,
+    risk_tier: str | None = None,
+    account_status: str | None = None,
+    cursor: str | None = None,
     read_conn_factory: Any = None,
 ) -> tuple[int, list[Any]]:
     from database.pagination import decode_keyset_cursor, validate_legacy_offset
@@ -274,7 +275,8 @@ async def fetch_customer_dossier_db_repo(
                 )
                 if isinstance(raw_pep, (int, float)):
                     pep_match_count = int(raw_pep)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Optional PEP match count lookup skipped: %s", exc)
             pep_match_count = 0
 
     return {
@@ -293,11 +295,11 @@ async def onboard_individual_account_repo(
     *,
     authorized_tenant_id: Any,
     account_number: str,
-    swift_bic: Optional[str],
+    swift_bic: str | None,
     owner_name: str,
     risk_score: float,
-    dob_val: Optional[_date],
-    account_status: Optional[str] = None,
+    dob_val: _date | None,
+    account_status: str | None = None,
     conn_factory: Any = None,
 ) -> Any:
     factory = _write_factory(conn_factory)
@@ -327,10 +329,10 @@ async def onboard_corporate_account_repo(
     *,
     authorized_tenant_id: Any,
     account_number: str,
-    swift_bic: Optional[str],
+    swift_bic: str | None,
     company_name: str,
     corp_risk_score: float,
-    account_status: Optional[str] = None,
+    account_status: str | None = None,
     conn_factory: Any = None,
 ) -> Any:
     factory = _write_factory(conn_factory)
@@ -390,7 +392,7 @@ async def list_onboarded_accounts_repo(
     tenant_id: Any,
     limit: int,
     offset: int,
-    cursor: Optional[str] = None,
+    cursor: str | None = None,
     conn_factory: Any = None,
 ) -> tuple[int, list[Any]]:
     from database.pagination import decode_keyset_cursor, validate_legacy_offset
@@ -442,7 +444,7 @@ async def fetch_dsar_export_repo(
     tenant_id: str,
     page_limit: int,
     offset: int,
-    cursor: Optional[str] = None,
+    cursor: str | None = None,
     read_conn_factory: Any = None,
 ) -> dict[str, Any]:
     from database.pagination import decode_keyset_cursor, validate_legacy_offset
@@ -507,7 +509,7 @@ async def fetch_dsar_export_repo(
 async def list_legal_holds_repo(
     *,
     tenant_id: str,
-    acc_uuid: Optional[uuid.UUID],
+    acc_uuid: uuid.UUID | None,
     active_only: bool,
     read_conn_factory: Any = None,
 ) -> list[Any]:
@@ -545,7 +547,7 @@ async def create_legal_hold_repo(
     *,
     tenant_id: str,
     acc_uuid: uuid.UUID,
-    case_uuid: Optional[uuid.UUID],
+    case_uuid: uuid.UUID | None,
     reference_number: str,
     reason: str,
     username: str,
@@ -597,7 +599,7 @@ async def execute_gdpr_erasure_atomic(
     tenant_id: str,
     conn_factory: Any = None,
 ) -> dict[str, Any]:
-    five_years_ago = datetime.now(timezone.utc) - timedelta(days=365 * 5)
+    five_years_ago = datetime.now(UTC) - timedelta(days=365 * 5)
     tenant_uuid = uuid.UUID(str(tenant_id))
     factory = _write_factory(conn_factory)
 
@@ -649,14 +651,14 @@ async def execute_gdpr_erasure_atomic(
         anchor_ts = latest_retention_ts or acc["created_at"]
         if anchor_ts is not None:
             if anchor_ts.tzinfo is None:
-                anchor_ts = anchor_ts.replace(tzinfo=timezone.utc)
+                anchor_ts = anchor_ts.replace(tzinfo=UTC)
             if anchor_ts > five_years_ago:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Erasure deferred under 31 CFR § 1010.430: mandatory 5-year BSA statutory retention period has not elapsed.",
                 )
 
-        pseudonym = "ERASED-" + hashlib.sha256(f"{tenant_id}:{acc_id}".encode("utf-8")).hexdigest()[:10].upper()
+        pseudonym = "ERASED-" + hashlib.sha256(f"{tenant_id}:{acc_id}".encode()).hexdigest()[:10].upper()
         await conn.execute(
             """
             UPDATE accounts

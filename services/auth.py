@@ -1,12 +1,14 @@
 import hashlib
 import hmac
-import os
-from typing import Any
-import jwt
 import logging
-from datetime import datetime, timedelta, timezone
-from fastapi import Depends, HTTPException, status, Request
+import os
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import jwt
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
+
 from config import settings
 from database.postgres import get_async_db_conn
 
@@ -52,7 +54,7 @@ async def check_account_lockout(username: str) -> None:
             )
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to check account lockout in Redis: {e}")
 
 async def record_failed_login(username: str, tenant_id: str | None = None) -> int:
@@ -87,7 +89,7 @@ async def record_failed_login(username: str, tenant_id: str | None = None) -> in
                 }
             )
         return attempts
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to record failed login in Redis: {e}")
         return 1
 
@@ -100,11 +102,11 @@ async def reset_failed_logins(username: str) -> None:
             return
         norm_user = _normalize_lockout_username(username)
         await redis.delete(f"failed_logins:{norm_user}", f"failed_logins:lockout:{norm_user}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to reset failed login counters in Redis: {e}")
 
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError, VerificationError, InvalidHashError
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 _argon2_hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4)
 
@@ -123,12 +125,10 @@ def verify_password_and_needs_rehash(plain_password: str, hashed_password: str) 
         
     if hashed_password.startswith("$argon2"):
         try:
-            is_valid = _argon2_hasher.verify(hashed_password, plain_password)
+            _argon2_hasher.verify(hashed_password, plain_password)
             needs_rehash = _argon2_hasher.check_needs_rehash(hashed_password)
             return True, needs_rehash
-        except (VerifyMismatchError, VerificationError, InvalidHashError):
-            return False, False
-        except Exception:
+        except (VerifyMismatchError, VerificationError, InvalidHashError, TypeError, ValueError):
             return False, False
     elif hashed_password.startswith("pbkdf2_sha256$"):
         try:
@@ -147,7 +147,7 @@ def verify_password_and_needs_rehash(plain_password: str, hashed_password: str) 
             is_valid = hmac.compare_digest(dk.hex(), stored_hash)
             # Legacy PBKDF2 matched; trigger automatic upgrade to Argon2id!
             return is_valid, is_valid
-        except Exception:
+        except (ValueError, TypeError, AttributeError, OverflowError):
             return False, False
     return False, False
 
@@ -167,13 +167,14 @@ async def verify_password_and_needs_rehash_async(plain_password: str, hashed_pas
     import asyncio
     return await asyncio.to_thread(verify_password_and_needs_rehash, plain_password, hashed_password)
 
-from services.secrets_manager import get_jwt_signing_key, decode_jwt_with_rotation
+from services.secrets_manager import decode_jwt_with_rotation, get_jwt_signing_key
+
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     """Issues a short-lived access token (default 15 min) signed with the active primary key."""
     import uuid
     to_encode = data.copy()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expire = now + (
         expires_delta if expires_delta else timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     )
@@ -213,14 +214,19 @@ async def check_breached_password(password: str) -> bool:
         return False
     try:
         import hashlib
+
         import httpx
+
         from services.http_client import is_httpx_patched, is_outbound_egress_allowed, request_with_resilience
 
         aiohttp_patched = _is_aiohttp_patched()
         httpx_patched = is_httpx_patched("GET")
-        if not aiohttp_patched and not httpx_patched:
-            if os.getenv("PYTEST_CURRENT_TEST") or not is_outbound_egress_allowed("hibp"):
-                return False
+        if (
+            not aiohttp_patched
+            and not httpx_patched
+            and (os.getenv("PYTEST_CURRENT_TEST") or not is_outbound_egress_allowed("hibp"))
+        ):
+            return False
 
         sha1_hash = hashlib.sha1(password.encode("utf-8"), usedforsecurity=False).hexdigest().upper()
         prefix = sha1_hash[:5]
@@ -230,10 +236,12 @@ async def check_breached_password(password: str) -> bool:
         body_text = ""
         if aiohttp_patched and _aiohttp_mod is not None:
             timeout = _aiohttp_mod.ClientTimeout(total=2.0)
-            async with _aiohttp_mod.ClientSession(timeout=timeout) as session:
-                async with session.get(url, headers={"Add-Padding": "true"}, allow_redirects=False) as resp:
-                    if resp.status == 200:
-                        body_text = await resp.text()
+            async with (
+                _aiohttp_mod.ClientSession(timeout=timeout) as session,
+                session.get(url, headers={"Add-Padding": "true"}, allow_redirects=False) as resp,
+            ):
+                if resp.status == 200:
+                    body_text = await resp.text()
         else:
             resp = await request_with_resilience(
                 "GET",
@@ -254,7 +262,7 @@ async def check_breached_password(password: str) -> bool:
                     if entry_suffix.strip() == suffix and int(count.strip() or 0) > 0:
                         logger.warning("HIBP breach detected: password breached %s times.", count.strip())
                         return True
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("HIBP k-anonymity check skipped due to network/timeout: %s", e)
         return False
     return False
@@ -269,7 +277,7 @@ def create_refresh_token(data: dict) -> str:
     """
     import uuid
     to_encode = data.copy()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expire = now + timedelta(days=getattr(settings, "refresh_token_expire_days", 7))
     family_id = data.get("family_id")
     to_encode.update({
@@ -334,7 +342,7 @@ async def _verify_token_version(
                 return
     except HTTPException:
         raise
-    except Exception as redis_err:
+    except Exception as redis_err:  # noqa: BLE001
         redis = None
         logger.warning(f"Redis token_version check failed for user {user_id}: {redis_err}")
 
@@ -362,8 +370,8 @@ async def _verify_token_version(
                 if redis and isinstance(db_ver, (int, float, str)):
                     try:
                         await redis.setex(f"user:token_version:{user_id}", 3600, int(db_ver))
-                    except Exception:
-                        pass
+                    except Exception as cache_err:  # noqa: BLE001
+                        logger.debug("Failed to cache user token_version in Redis: %s", cache_err)
                 return
 
             db_ver_val = await conn.fetchval(
@@ -376,8 +384,8 @@ async def _verify_token_version(
                 if redis:
                     try:
                         await redis.setex(f"user:token_version:{user_id}", 3600, int(db_ver_val))
-                    except Exception:
-                        pass
+                    except Exception as cache_err:  # noqa: BLE001
+                        logger.debug("Failed to cache user token_version in Redis: %s", cache_err)
                 return
 
             # User row absent from DB: strictly reject in production
@@ -388,7 +396,7 @@ async def _verify_token_version(
     except ValueError:
         if settings.is_production:
             raise credentials_exception
-    except Exception as db_err:
+    except Exception as db_err:  # noqa: BLE001
         logger.error(f"Token version verification failed in both Redis and PostgreSQL: {db_err}")
         if settings.is_production:
             raise credentials_exception
@@ -408,7 +416,8 @@ async def _verify_supabase_user(resolved_token: str, credentials_exception: HTTP
         "apikey": settings.supabase_key,
     }
     import httpx
-    from services.http_client import CircuitOpenError, is_httpx_patched, request_with_resilience
+
+    from services.http_client import is_httpx_patched, request_with_resilience
 
     aiohttp_patched = _is_aiohttp_patched()
     httpx_patched = is_httpx_patched("GET")
@@ -418,11 +427,13 @@ async def _verify_supabase_user(resolved_token: str, credentials_exception: HTTP
     try:
         if aiohttp_patched and _aiohttp_mod is not None:
             timeout = _aiohttp_mod.ClientTimeout(total=3.0)
-            async with _aiohttp_mod.ClientSession(timeout=timeout) as session:
-                async with session.get(f"{base_url}/auth/v1/user", headers=headers, allow_redirects=False) as resp:
-                    if resp.status != 200:
-                        raise credentials_exception
-                    user_data = await resp.json()
+            async with (
+                _aiohttp_mod.ClientSession(timeout=timeout) as session,
+                session.get(f"{base_url}/auth/v1/user", headers=headers, allow_redirects=False) as resp,
+            ):
+                if resp.status != 200:
+                    raise credentials_exception
+                user_data = await resp.json()
         else:
             resp = await request_with_resilience(
                 "GET",
@@ -466,14 +477,14 @@ async def _verify_supabase_user(resolved_token: str, credentials_exception: HTTP
                             sb_token_ver = int(raw_v)
             except HTTPException:
                 raise
-            except Exception:
-                pass
+            except Exception as sb_db_err:  # noqa: BLE001
+                logger.debug("Optional Supabase DB user lookup skipped: %s", sb_db_err)
             await _verify_token_version(
                 str(user_id),
                 token_version=sb_token_ver if sb_token_ver is not None else 1,
                 tenant_id=str(tenant_id),
             )
-        from observability.middleware import user_id_var, tenant_id_var
+        from observability.middleware import tenant_id_var, user_id_var
         user_id_var.set(str(user_id))
         tenant_id_var.set(str(tenant_id))
         return {
@@ -485,7 +496,7 @@ async def _verify_supabase_user(resolved_token: str, credentials_exception: HTTP
         }
     except HTTPException:
         raise
-    except (CircuitOpenError, Exception) as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Supabase auth verification failed: %s", e)
         raise credentials_exception
 
@@ -508,9 +519,12 @@ async def get_current_user(
     # 1. Attempt Local JWT Verification with per-request decode caching and key rotation support
     try:
         payload = None
-        if request is not None and hasattr(request, "state"):
-            if getattr(request.state, "jwt_raw_token", None) == resolved_token:
-                payload = getattr(request.state, "jwt_payload", None)
+        if (
+            request is not None
+            and hasattr(request, "state")
+            and getattr(request.state, "jwt_raw_token", None) == resolved_token
+        ):
+            payload = getattr(request.state, "jwt_payload", None)
 
         if payload is None:
             payload = decode_jwt_with_rotation(resolved_token, algorithm=ALGORITHM)
@@ -537,7 +551,7 @@ async def get_current_user(
 
         await _verify_token_version(str(user_id), token_version, tenant_id=str(tenant_id), jti=jti)
 
-        from observability.middleware import user_id_var, tenant_id_var
+        from observability.middleware import tenant_id_var, user_id_var
         user_id_var.set(str(user_id))
         tenant_id_var.set(str(tenant_id))
 
@@ -578,9 +592,9 @@ async def revoke_user_sessions(user_id: str, tenant_id: str | None = None) -> in
                 """,
                 user_id
             )
-            if row and "token_version" in row.keys():
+            if row and row.get("token_version") is not None:
                 new_version = int(row["token_version"])
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to update token_version in PostgreSQL: {e}")
             
     try:
@@ -595,7 +609,7 @@ async def revoke_user_sessions(user_id: str, tenant_id: str | None = None) -> in
                 if int(bumped) <= 1:
                     bumped = await redis.incr(key)
                 new_version = int(bumped)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to update token_version in Redis: {e}")
         
     return new_version if new_version is not None else 2
@@ -725,7 +739,8 @@ def enforce_tenant_data_scope(current_user: dict, target_tenant_id: str | None =
 
 # ── Unified In-Process Downstream Auth & Gateway Validation ──────────────────
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any
+
 from jwt import PyJWKClient
 
 
@@ -734,9 +749,9 @@ class UserClaims:
     user_id: str
     tenant_id: str
     username: str
-    roles: List[str]
+    roles: list[str]
     is_mfa_authenticated: bool = False
-    raw_payload: Optional[Dict[str, Any]] = None
+    raw_payload: dict[str, Any] | None = None
 
 
 class DownstreamAuthValidator:
@@ -746,16 +761,16 @@ class DownstreamAuthValidator:
     without HTTP serialization, port coordination, or microservice theater.
     """
 
-    def __init__(self, jwks_url: Optional[str] = None, cache_keys: bool = True):
+    def __init__(self, jwks_url: str | None = None, cache_keys: bool = True):
         if jwks_url and getattr(settings, "is_hardened", settings.is_production):
             from services.siem_forwarder import validate_siem_destination_url
             jwks_url = validate_siem_destination_url(jwks_url)
         self.jwks_url = jwks_url
-        self._jwks_client: Optional[PyJWKClient] = (
+        self._jwks_client: PyJWKClient | None = (
             PyJWKClient(jwks_url, cache_keys=cache_keys, lifespan=3600, timeout=5) if jwks_url else None
         )
 
-    def _validate_gateway_headers(self, request: Request) -> Optional[UserClaims]:
+    def _validate_gateway_headers(self, request: Request) -> UserClaims | None:
         x_user_id = request.headers.get("x-user-id")
         x_tenant_id = request.headers.get("x-tenant-id")
         if not (x_user_id and x_tenant_id):
@@ -847,7 +862,7 @@ class DownstreamAuthValidator:
             raw_payload=payload,
         )
 
-    def decode_token(self, token: str) -> Dict[str, Any]:
+    def decode_token(self, token: str) -> dict[str, Any]:
         """
         Decodes and verifies a JWT against JWKS (strict asymmetric-only when configured)
         or local configured secrets. Never falls back from JWKS to symmetric HS256 (AUTHN-08).
@@ -866,7 +881,7 @@ class DownstreamAuthValidator:
                         "require": ["exp", "sub"],
                     },
                 )
-            except Exception as jwks_err:
+            except Exception as jwks_err:  # noqa: BLE001
                 logger.debug(f"JWKS verification failed (fail-closed, no HS256 fallback): {jwks_err}")
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -878,7 +893,7 @@ class DownstreamAuthValidator:
             payload = decode_jwt_with_rotation(token, algorithm=ALGORITHM)
             if payload:
                 return payload
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.debug(f"Local secrets decoder failed: {e}")
 
         raise HTTPException(

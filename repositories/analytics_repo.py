@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import database.postgres as _pg
 
@@ -51,7 +52,7 @@ async def fetch_dashboard_metrics_repo(
             """
         )
         days_map = {
-            (datetime.now(timezone.utc) - timedelta(days=i)).strftime("%a"): 0 for i in reversed(range(7))
+            (datetime.now(UTC) - timedelta(days=i)).strftime("%a"): 0 for i in reversed(range(7))
         }
         for row in (trend_rows or []):
             day_name = row["day"].strftime("%a")
@@ -117,8 +118,8 @@ async def fetch_dashboard_metrics_repo(
                 and isinstance(escalated_alerts, (int, float))
             ):
                 escalation_rate = round((float(escalated_alerts) / float(total_alerts_all)) * 100.0, 1)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Escalation rate metrics lookup skipped: %s", exc)
 
     return {
         "active_cases": active_cases or 0,
@@ -255,7 +256,7 @@ async def fetch_executive_analytics_tx(conn: Any) -> tuple[list[dict[str, Any]],
         """
     )
     days_map = {
-        (datetime.now(timezone.utc) - timedelta(days=i)).strftime("%a"): 0 for i in reversed(range(7))
+        (datetime.now(UTC) - timedelta(days=i)).strftime("%a"): 0 for i in reversed(range(7))
     }
     for row in (trend_rows or []):
         day_name = row["day"].strftime("%a")
@@ -325,10 +326,10 @@ async def fetch_executive_metrics_repo(
 async def expand_network_pg_fallback_repo(
     *,
     entity_id: str,
-    tenant_id: Optional[str],
+    tenant_id: str | None,
     hops: int,
     read_conn_factory: Any = None,
-) -> tuple[Optional[str], list[Any]]:
+) -> tuple[str | None, list[Any]]:
     safe_hops = max(1, min(int(hops), 3))
     target_entity = str(entity_id or "").strip()
     factory = _read_factory(read_conn_factory)
@@ -414,7 +415,7 @@ async def create_ubo_edge_repo(
     safe_child: str,
     ownership_pct: float,
     jurisdiction: str,
-    tax_id: Optional[str],
+    tax_id: str | None,
     verified_source: str,
     conn_factory: Any = None,
 ) -> uuid.UUID:

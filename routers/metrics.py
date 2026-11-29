@@ -16,9 +16,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSo
 from database.postgres import get_async_db_read_conn
 from repositories.analytics_repo import (
     fetch_dashboard_metrics_repo,
-    fetch_executive_analytics_tx as _fetch_executive_analytics,
-    fetch_executive_counts_tx as _fetch_executive_counts,
     fetch_executive_metrics_repo,
+)
+from repositories.analytics_repo import (
+    fetch_executive_analytics_tx as _fetch_executive_analytics,
+)
+from repositories.analytics_repo import (
+    fetch_executive_counts_tx as _fetch_executive_counts,
+)
+from repositories.analytics_repo import (
     fetch_executive_sla_breaches_tx as _fetch_executive_sla_breaches,
 )
 from services.auth import RoleChecker, enforce_tenant_data_scope
@@ -79,7 +85,8 @@ class ConnectionManager:
 
             try:
                 await asyncio.wait_for(connection.send_text(payload), timeout=2.0)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("WebSocket send failed; marking connection disconnected: %s", exc)
                 disconnected.append(connection)
 
         for conn in disconnected:
@@ -98,7 +105,7 @@ class ConnectionManager:
                     "sender_instance_id": _WS_INSTANCE_ID,
                 }
                 await redis.publish("aml:events:broadcast", json.dumps(envelope))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.debug("Redis Pub/Sub broadcast skipped/non-fatal: %s", e)
 
 
@@ -136,7 +143,7 @@ async def start_redis_ws_listener(ws_mgr: ConnectionManager, shutdown_event: asy
                 await asyncio.sleep(0.05)
         except asyncio.CancelledError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Redis WebSocket listener disconnected (%s); reconnecting with jittered backoff.", e)
             await asyncio.sleep(full_jitter_backoff(1.0, attempt, cap=30.0))
             attempt += 1
@@ -144,13 +151,13 @@ async def start_redis_ws_listener(ws_mgr: ConnectionManager, shutdown_event: asy
             if pubsub is not None:
                 try:
                     await pubsub.close()
-                except Exception:
-                    pass
+                except Exception as close_err:  # noqa: BLE001
+                    logger.debug("Ignored error closing Redis pubsub handle: %s", close_err)
             if redis is not None:
                 try:
                     await redis.aclose()
-                except Exception:
-                    pass
+                except Exception as close_err:  # noqa: BLE001
+                    logger.debug("Ignored error closing Redis client handle: %s", close_err)
 
 
 def _determine_risk_tier(active: int) -> str:
@@ -266,7 +273,7 @@ async def _authenticate_ws_connection(
                     uid, tid, role = tdata.get("user_id"), tdata.get("tenant_id"), tdata.get("role")
                     if uid and tid and role:
                         return str(uid), str(tid), str(role)
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001
             logger.warning("WebSocket ticket auth failed: %s", err)
         return None
 
@@ -289,7 +296,8 @@ async def _authenticate_ws_connection(
             return None
         await _verify_token_version(str(user_id), token_version, tenant_id=str(tenant_id), jti=payload.get("jti"))
         return str(user_id), str(tenant_id), str(role)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("WebSocket JWT authentication rejected: %s", exc)
         return None
 
 
@@ -337,13 +345,13 @@ async def websocket_live_stream(websocket: WebSocket, ticket: str | None = None,
                 data = await asyncio.wait_for(websocket.receive_text(), timeout=65.0)
                 if data == "ping":
                     await websocket.send_text(json.dumps({"event": "pong"}))
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 logger.info("WebSocket idle timeout exceeded (65s); closing connection cleanly.")
                 await websocket.close(code=1000, reason="Idle timeout")
                 break
     except WebSocketDisconnect:
         pass
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("WebSocket connection error: %s", e)
     finally:
         ws_manager.disconnect(websocket)

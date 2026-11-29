@@ -20,14 +20,15 @@ Supports shared-memory multi-process mode via PROMETHEUS_MULTIPROC_DIR.
 """
 
 import os
+
 from prometheus_client import (
+    REGISTRY,
+    CollectorRegistry,
     Counter,
     Gauge,
     Histogram,
-    CollectorRegistry,
     generate_latest,
     multiprocess,
-    REGISTRY,
 )
 
 DURATION_BUCKETS = (0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)

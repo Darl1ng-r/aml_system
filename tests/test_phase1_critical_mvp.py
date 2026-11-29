@@ -13,10 +13,12 @@ Verifies all 10 tasks in Phase 1:
 - 1.10: Role-Based Navigation & Page Routes (/triage, /rules-admin, /users-admin)
 """
 
-import pytest
 import uuid
 from unittest.mock import AsyncMock, patch
-from httpx import AsyncClient, ASGITransport
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
 from main import app
 from services.auth import create_access_token
 

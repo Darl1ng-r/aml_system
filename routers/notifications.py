@@ -7,7 +7,7 @@ All PostgreSQL SQL lives in `repositories/ops_repo.py`.
 
 import logging
 import uuid
-from typing import Any, Dict
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
@@ -90,7 +90,7 @@ async def mark_notification_read(
         RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])
     ),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     try:
         nid = uuid.UUID(notification_id)
     except ValueError:
@@ -118,7 +118,7 @@ async def mark_all_notifications_read(
         RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])
     ),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     tenant_id = enforce_tenant_data_scope(current_user)
     user_role = str(current_user.get("role") or "L1_ANALYST").upper()
     user_uuid = _parse_user_uuid(current_user)
@@ -136,7 +136,7 @@ async def mark_all_notifications_read(
 async def trigger_sla_check(
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN", "SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=15, window=60)),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Executes an on-demand SLA breach & 30-day SAR statutory deadline escalation sweep."""
     tenant_id = enforce_tenant_data_scope(current_user)
     return await trigger_sla_sweep_repo(

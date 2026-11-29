@@ -3,15 +3,23 @@ Integration test for Phase 3: Case Management, CIP, Account Freeze, EDD & CTR
 =============================================================================
 """
 
-import pytest
 import uuid
+
+import pytest
+
 from database.postgres import get_async_db_conn
-from routers.cases import create_case, add_case_note, close_case, CaseCreateRequest, CaseNoteRequest, CaseCloseRequest
 from routers.accounts import (
-    verify_account_cip, freeze_account, unfreeze_account,
-    create_edd_request, decide_edd_request,
-    CIPVerifyRequest, AccountFreezeRequest, EDDCreateRequest, EDDDecisionRequest
+    AccountFreezeRequest,
+    CIPVerifyRequest,
+    EDDCreateRequest,
+    EDDDecisionRequest,
+    create_edd_request,
+    decide_edd_request,
+    freeze_account,
+    unfreeze_account,
+    verify_account_cip,
 )
+from routers.cases import CaseCloseRequest, CaseCreateRequest, CaseNoteRequest, add_case_note, close_case, create_case
 from routers.ctr import submit_ctr_filing
 
 TENANT_ID = "00000000-0000-0000-0000-000000000001"

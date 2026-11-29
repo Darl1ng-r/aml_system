@@ -6,7 +6,7 @@ integrations (Splunk HEC, Logstash, Datadog, RFC 5424 Syslog).
 """
 
 import logging
-from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, HttpUrl
 
@@ -22,13 +22,13 @@ router = APIRouter(prefix="/api/v1/admin/siem", tags=["SIEM Forwarder"])
 class SiemConfigRequest(BaseModel):
     enabled: bool = True
     destination_url: HttpUrl
-    auth_token: Optional[str] = None
-    format: Optional[str] = "SPLUNK_HEC"
+    auth_token: str | None = None
+    format: str | None = "SPLUNK_HEC"
 
 
 class SiemTestRequest(BaseModel):
-    destination_url: Optional[HttpUrl] = None
-    auth_token: Optional[str] = None
+    destination_url: HttpUrl | None = None
+    auth_token: str | None = None
 
 
 @router.get("/status")

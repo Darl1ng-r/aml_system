@@ -14,8 +14,7 @@ import logging
 import os
 import secrets
 import uuid
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -130,7 +129,7 @@ class UserProvision(BaseModel):
         "ANALYST",
         pattern=r"^(L1_ANALYST|L2_INVESTIGATOR|MLRO|ANALYST|AUDITOR|QA_REVIEWER|ADMIN|TENANT_ADMIN|SUPER_ADMIN)$",
     )
-    tenant_id: Optional[str] = None
+    tenant_id: str | None = None
 
     @field_validator("username", mode="before")
     @classmethod
@@ -154,6 +153,7 @@ async def _attempt_supabase_login(email: str, password: str) -> dict | None:
         return None
     try:
         import httpx
+
         from services.http_client import request_with_resilience
 
         payload = {"email": email, "password": password}
@@ -170,7 +170,7 @@ async def _attempt_supabase_login(email: str, password: str) -> dict | None:
         )
         if resp.status_code == 200:
             return resp.json()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Supabase auth unreachable: %s. Falling back to local verification.", e)
     return None
 
@@ -426,6 +426,7 @@ async def _attempt_supabase_signup(email: str, password: str, assigned_role: str
         return None
     try:
         import httpx
+
         from services.http_client import request_with_resilience
 
         signup_data = {
@@ -447,7 +448,7 @@ async def _attempt_supabase_signup(email: str, password: str, assigned_role: str
         if resp.status_code == 200:
             return resp.json()
         logger.warning("Supabase signup returned status %s. Falling back to local registration.", resp.status_code)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Supabase auth unreachable during signup: %s. Falling back to local registration.", e)
     return None
 
@@ -702,7 +703,7 @@ async def list_users(
     response: Response,
     limit: int = 50,
     offset: int = 0,
-    cursor: Optional[str] = Query(default=None, max_length=512),
+    cursor: str | None = Query(default=None, max_length=512),
     current_user: dict = Depends(RoleChecker(["SUPER_ADMIN", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
@@ -740,7 +741,7 @@ async def list_users(
         ]
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Error listing users: %s", e)
         return []
 
@@ -801,7 +802,7 @@ async def _handle_token_compromise(
         try:
             uuid.UUID(str(sub))
             new_db_ver = await bump_user_token_version_on_compromise_repo(sub=sub, tenant_id=tenant_id)
-        except Exception as db_err:
+        except Exception as db_err:  # noqa: BLE001
             logger.warning("Failed to bump token_version on compromise: %s", db_err)
 
         # Always write authoritative DB token_version with TTL (never `redis.incr` from expired 0 -> 1!)
@@ -939,7 +940,7 @@ async def _load_authoritative_user_for_refresh(
             raise credentials_exception
     except HTTPException:
         raise
-    except Exception as db_err:
+    except Exception as db_err:  # noqa: BLE001
         logger.warning("Authoritative refresh user lookup skipped/failed for %s: %s", sub, db_err)
         if settings.is_production:
             raise credentials_exception
@@ -1006,7 +1007,7 @@ async def refresh_access_token(
         )
 
         exp = payload.get("exp", 0)
-        ttl = max(int(exp - datetime.now(timezone.utc).timestamp()), 1)
+        ttl = max(int(exp - datetime.now(UTC).timestamp()), 1)
         await _claim_refresh_token_atomic(
             redis, token_to_refresh, ttl, response, family_id, sub, role, username, tenant_id, credentials_exception
         )
@@ -1080,18 +1081,18 @@ async def logout(
     redis = None
     try:
         redis = await get_async_redis_client()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Redis unavailable during logout: %s", e)
 
     if token_to_revoke and redis:
         try:
             payload = decode_jwt_with_rotation(token_to_revoke, algorithm=ALGORITHM)
             exp = payload.get("exp", 0)
-            ttl = max(int(exp - datetime.now(timezone.utc).timestamp()), 1)
+            ttl = max(int(exp - datetime.now(UTC).timestamp()), 1)
             await redis.setex(f"token:revoked:{_hash_token_for_key(token_to_revoke)}", ttl, "1")
         except jwt.PyJWTError:
             pass
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Error revoking refresh token in Redis during logout: %s", e)
 
     if active_access_token and redis:
@@ -1100,11 +1101,11 @@ async def logout(
             acc_jti = acc_payload.get("jti")
             if acc_jti:
                 acc_exp = acc_payload.get("exp", 0)
-                acc_ttl = max(int(acc_exp - datetime.now(timezone.utc).timestamp()), 1)
+                acc_ttl = max(int(acc_exp - datetime.now(UTC).timestamp()), 1)
                 await redis.setex(f"token:access_revoked:{acc_jti}", acc_ttl, "1")
         except jwt.PyJWTError:
             pass
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Error revoking access token JTI during logout: %s", e)
 
     clear_auth_cookies(response)
@@ -1242,13 +1243,13 @@ async def admin_revoke_target_user_sessions(
 # ── Multi-Factor Authentication (MFA / TOTP) Endpoints ─────────────────────────
 
 class MFASetupRequest(BaseModel):
-    password: Optional[str] = Field(default=None, max_length=128)
-    current_code: Optional[str] = Field(default=None, max_length=32)
+    password: str | None = Field(default=None, max_length=128)
+    current_code: str | None = Field(default=None, max_length=32)
 
 
 class MFAEnableRequest(BaseModel):
     code: str = Field(..., min_length=6, max_length=16)
-    password: Optional[str] = Field(default=None, max_length=128)
+    password: str | None = Field(default=None, max_length=128)
 
 
 class MFAVerifyRequest(BaseModel):
@@ -1272,7 +1273,7 @@ def _decrypt_mfa_secret(raw_secret: str, tenant_id: str | None = None) -> str:
 
 @router.post("/mfa/setup", summary="Initiate MFA setup and receive secret & recovery codes")
 async def mfa_setup(
-    body: Optional[MFASetupRequest] = None,
+    body: MFASetupRequest | None = None,
     current_user: dict = Depends(get_current_user),
     _rate_limit=Depends(RateLimiter(limit=10, window=300)),
 ):
@@ -1314,7 +1315,7 @@ async def mfa_setup(
                 )
     except HTTPException:
         raise
-    except Exception as db_err:
+    except Exception as db_err:  # noqa: BLE001
         if getattr(settings, "is_hardened", settings.is_production):
             logger.error("MFA existing-state check failed (fail-closed): %s", db_err)
             raise HTTPException(

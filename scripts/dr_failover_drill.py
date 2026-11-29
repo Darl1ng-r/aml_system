@@ -21,7 +21,7 @@ import json
 import logging
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -94,7 +94,7 @@ async def run_dr_failover_drill(*, dsn: str | None = None) -> dict[str, Any]:
         passed = wal_ok and partitions_ok and rls_all_forced and lag_ok and (not in_recovery)
         report = {
             "drill_status": "PASS" if passed else "DEGRADED",
-            "checked_at": datetime.now(timezone.utc).isoformat(),
+            "checked_at": datetime.now(UTC).isoformat(),
             "cell_id": getattr(settings, "deployment_cell_id", "cell-us-east-1"),
             "region": getattr(settings, "deployment_region", "us-east-1"),
             "primary_wal_level": wal_level,

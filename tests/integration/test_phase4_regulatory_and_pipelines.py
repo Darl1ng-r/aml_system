@@ -3,22 +3,24 @@ Integration test for Phase 4: Travel Rule, Feature Store, PII Encryption, Report
 =============================================================================================
 """
 
-import pytest
 import uuid
-from services.travel_rule import validate_travel_rule
-from services.feature_store import record_transaction_feature_event, get_rolling_window_features
-from services.encryption import encrypt_pii, decrypt_pii
-from services.adverse_media import evaluate_adverse_media_text
-from services.iso20022 import parse_pacs008_message
-from routers.compliance_reporting import get_sar_summary, get_ctr_summary, get_conversion_rates, get_kyc_status
+
+import pytest
+
+from database.postgres import get_async_db_conn
+from routers.compliance_reporting import get_conversion_rates, get_ctr_summary, get_kyc_status, get_sar_summary
 from routers.privacy import (
+    LegalHoldCreate,
     create_legal_hold,
-    release_legal_hold,
     export_data_subject_dossier,
     list_legal_holds,
-    LegalHoldCreate,
+    release_legal_hold,
 )
-from database.postgres import get_async_db_conn
+from services.adverse_media import evaluate_adverse_media_text
+from services.encryption import decrypt_pii, encrypt_pii
+from services.feature_store import get_rolling_window_features, record_transaction_feature_event
+from services.iso20022 import parse_pacs008_message
+from services.travel_rule import validate_travel_rule
 
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
 

@@ -16,18 +16,18 @@ Structure:
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
-from typing import Dict, Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 
 def synthesize_5part_narrative(
-    subject: Dict[str, Any],
-    activity_summary: Dict[str, Any],
-    flow_of_funds: Dict[str, Any],
-    suspicious_rationale: Dict[str, Any],
-    disposition: Dict[str, Any]
+    subject: dict[str, Any],
+    activity_summary: dict[str, Any],
+    flow_of_funds: dict[str, Any],
+    suspicious_rationale: dict[str, Any],
+    disposition: dict[str, Any]
 ) -> str:
     """
     Synthesizes the complete standardized 5-part FinCEN narrative text block.
@@ -99,7 +99,7 @@ def synthesize_5part_narrative(
 
 async def _fetch_sar_alert_row(
     alert_id: str,
-    tenant_id: Optional[str] = None,
+    tenant_id: str | None = None,
     conn=None,
 ) -> dict:
     alert_uuid = uuid.UUID(str(alert_id))
@@ -183,7 +183,7 @@ def _parse_sar_explainability(row: dict) -> tuple[float, list[str]]:
 
 async def _calculate_baseline_delta(
     sender_id: Any,
-    tenant_id: Optional[str],
+    tenant_id: str | None,
     amount: float,
     zscore: float,
 ) -> float:
@@ -204,11 +204,11 @@ async def _calculate_baseline_delta(
 
 async def generate_sar_narrative(
     alert_id: str,
-    tenant_id: Optional[str] = None,
+    tenant_id: str | None = None,
     conn=None,
-    analyst_id: Optional[str] = None,
-    justification_notes: Optional[str] = None
-) -> Dict[str, Any]:
+    analyst_id: str | None = None,
+    justification_notes: str | None = None
+) -> dict[str, Any]:
     """
     Gathers case and transaction context to generate an audit-grade 5-part SAR narrative.
     """
@@ -298,7 +298,7 @@ async def generate_sar_narrative(
             "part_4_suspicious_rationale": suspicious_rationale,
             "part_5_disposition": disposition
         },
-        "generated_at": datetime.now(timezone.utc).isoformat()
+        "generated_at": datetime.now(UTC).isoformat()
     }
 
 
@@ -307,13 +307,13 @@ async def generate_sar_narrative(
 import re as _re
 
 
-def tokenize_pii_for_llm(text: str, pii_values: Dict[str, str]) -> tuple[str, Dict[str, str]]:
+def tokenize_pii_for_llm(text: str, pii_values: dict[str, str]) -> tuple[str, dict[str, str]]:
     """
     Replaces raw PII values (names, account numbers, TINs, IBANs) with reversible
     opaque placeholders (`[SUBJECT_1]`, `[ACCT_1]`, etc.) before optional LLM calls.
     """
     masked = text
-    reverse_map: Dict[str, str] = {}
+    reverse_map: dict[str, str] = {}
     # Sort longest values first to avoid partial substring corruption
     for placeholder, raw_val in sorted(pii_values.items(), key=lambda kv: len(str(kv[1] or "")), reverse=True):
         val = str(raw_val or "").strip()
@@ -325,7 +325,7 @@ def tokenize_pii_for_llm(text: str, pii_values: Dict[str, str]) -> tuple[str, Di
     return masked, reverse_map
 
 
-def detokenize_pii_from_llm(masked_text: str, reverse_map: Dict[str, str]) -> str:
+def detokenize_pii_from_llm(masked_text: str, reverse_map: dict[str, str]) -> str:
     """Restores real PII placeholders locally after optional external LLM synthesis."""
     restored = masked_text
     for placeholder, raw_val in reverse_map.items():
@@ -358,11 +358,11 @@ def verify_grounded_monetary_figures(generated_text: str, allowed_amounts: list[
 
 async def generate_grounded_sar_copilot(
     alert_id: str,
-    tenant_id: Optional[str] = None,
-    case_id: Optional[str] = None,
-    analyst_username: Optional[str] = None,
+    tenant_id: str | None = None,
+    case_id: str | None = None,
+    analyst_username: str | None = None,
     conn=None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     P2-2 Grounded SAR Narrative Co-Pilot:
       1. Pulls verified alert/transaction/case_evidence/case_notes rows from PostgreSQL.
@@ -383,7 +383,7 @@ async def generate_grounded_sar_copilot(
     tx_curr = str(row.get("currency") or "USD")
     allowed_amounts = [tx_amount]
 
-    citations: list[Dict[str, Any]] = [
+    citations: list[dict[str, Any]] = [
         {
             "tag": f"[TX:{tx_id}]",
             "type": "TRANSACTION",
@@ -475,5 +475,5 @@ async def generate_grounded_sar_copilot(
         "pii_tokens_masked": len(reverse_map),
         "hallucination_check": "PASSED" if numeric_ok else "FLAGGED",
         "ungrounded_numbers": ungrounded_nums,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
     }

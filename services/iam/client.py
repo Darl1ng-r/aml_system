@@ -7,15 +7,15 @@ Re-exported here for full backward compatibility.
 """
 
 from services.auth import (
-    UserClaims,
     DownstreamAuthValidator,
+    UserClaims,
     default_validator,
     get_current_user_claims,
 )
 
 __all__ = [
-    "UserClaims",
     "DownstreamAuthValidator",
+    "UserClaims",
     "default_validator",
     "get_current_user_claims",
 ]

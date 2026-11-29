@@ -24,7 +24,7 @@ import json
 import math
 import uuid
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -39,9 +39,9 @@ from httpx import ASGITransport
 from database.pagination import decode_keyset_cursor, validate_legacy_offset
 from database.postgres import get_async_db_conn
 from domain.money import (
-    InvalidMoneyError,
     ROUND_HALF_EVEN,
     ROUND_HALF_UP,
+    InvalidMoneyError,
     invert_fx_rate,
     parse_decimal_amount,
     quantize_amount,
@@ -57,9 +57,9 @@ from domain.rules_core import (
 from domain.scoring_core import compute_dynamic_risk_pure
 from domain.state_machine import (
     AlertStatus,
-    CTRFilingStatus,
     CaseStatus,
     CorruptedDomainStateError,
+    CTRFilingStatus,
     DomainStateTransitionError,
     RFIStatus,
     SARDraftStatus,
@@ -162,7 +162,7 @@ class TestLayer1HostileUnitBattery:
         with pytest.raises(InvalidMoneyError):
             quantize_amount(Decimal("1e50"), "USD")
         with pytest.raises(InvalidMoneyError):
-            invert_fx_rate(Decimal("0"))
+            invert_fx_rate(Decimal(0))
         with pytest.raises(InvalidMoneyError):
             invert_fx_rate(Decimal("-0.5"))
         with pytest.raises(InvalidMoneyError):
@@ -176,7 +176,7 @@ class TestLayer1HostileUnitBattery:
                 "RAPID_MOVEMENT_FUNDS": {"enabled": True, "window_minutes": 10, "amount_ratio_threshold": "0.90"},
             }
         }
-        now_utc = datetime.now(timezone.utc)
+        now_utc = datetime.now(UTC)
         zero_std_snap = AccountRuleSnapshot(
             velocity_avg_count=Decimal("1.0"),
             velocity_std_count=Decimal("0.0"),
@@ -328,7 +328,7 @@ class TestLayer1HostileUnitBattery:
         assert is_valid, f"Generated goAML XML failed validator: {val_errors}"
 
     def test_L1_06_keyset_pagination_cursor_rejects_bigint_overflow_and_hostile_payloads(self):
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = datetime.now(UTC).isoformat()
         # Out-of-range PostgreSQL BIGINT values MUST raise HTTP 400 (NOT pass through and crash asyncpg with 500)
         for bad_int_id in [INT64_MAX + 1, 1 << 100, -1, -(1 << 64), "99999999999999999999999999"]:
             cursor = _make_cursor(now_iso, bad_int_id)
@@ -646,7 +646,7 @@ async def test_L2_03_concurrent_account_freeze_vs_transaction_persist_race():
         async def _write_tx(i: int):
             tx_uuid = uuid.uuid4()
             created_tx_ids.append(tx_uuid)
-            now_dt = datetime.now(timezone.utc)
+            now_dt = datetime.now(UTC)
             try:
                 await persist_scored_transaction_atomic(
                     tenant_id=TENANT_A,
@@ -939,7 +939,7 @@ async def test_L3_01_http_contract_violations_malformed_json_content_type_413_an
 async def test_L3_01b_live_audit_logs_bigint_cursor_overflow_must_not_crash_500():
     """Out-of-range BIGINT cursor (2^63) on live GET /api/v1/audit/logs MUST return 400 (NOT 500 asyncpg DataError!)."""
     admin_headers = {"Authorization": f"Bearer {_jwt('ADMIN', TENANT_A)}"}
-    overflow_cursor = _make_cursor(datetime.now(timezone.utc).isoformat(), INT64_MAX + 1)
+    overflow_cursor = _make_cursor(datetime.now(UTC).isoformat(), INT64_MAX + 1)
     async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         r_cursor = await client.get(
             f"/api/v1/audit/logs?cursor={overflow_cursor}",
@@ -969,7 +969,7 @@ async def test_L3_02_idempotency_sequential_concurrent_replay_and_hostile_keys()
         "receiver_account": "QA_IDEMP_R",
         "amount": "250.50",
         "currency": "USD",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "country": "US",
     }
 
@@ -1082,7 +1082,7 @@ async def test_L3_02b_unicode_emoji_body_idempotency_key_must_not_crash_500():
         "receiver_account": "QA_IDEMP_R",
         "amount": "250.50",
         "currency": "USD",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "country": "US",
         "idempotency_key": unicode_key,
     }
@@ -1238,7 +1238,7 @@ async def test_L3_03_auth_unauthenticated_sweep_cross_tenant_idor_and_rbac():
                     "receiver_account": f"QA_XA_R_{suffix}",
                     "amount": "100.00",
                     "currency": "USD",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "timestamp": datetime.now(UTC).isoformat(),
                 }),
                 ("POST", f"/api/v1/accounts/{acc_s}/freeze", {"reason": "auditor freeze"}),
                 ("POST", f"/api/v1/alerts/{alert_a}/action", {"action": "CLOSE_SAR", "justification": "auditor close"}),

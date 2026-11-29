@@ -35,7 +35,7 @@ import re
 import time
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -422,7 +422,7 @@ async def test_zero_n_plus_1_bulk_unnest_and_constant_query_counts():
 
     # D. list_alerts_page_repo in cursor mode runs exactly 1 query (O(1), zero N+1, no extra COUNT(*))
     raw_alert_conn = AsyncMock()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     raw_alert_conn.fetch = AsyncMock(return_value=[])
     counting_alerts = _CountingConn(raw_alert_conn)
 
@@ -453,7 +453,7 @@ async def test_zero_n_plus_1_bulk_unnest_and_constant_query_counts():
 @pytest.mark.asyncio
 async def test_keyset_pagination_streaming_export_and_deep_offset_rejection():
     # A. Cursor encode/decode round-trip + malformed cursor 400
-    ts = datetime(2026, 11, 27, 12, 30, 45, 123456, tzinfo=timezone.utc)
+    ts = datetime(2026, 11, 27, 12, 30, 45, 123456, tzinfo=UTC)
     uid = uuid.uuid4()
     cur = encode_keyset_cursor(ts, uid)
     dec_ts, dec_uid = decode_keyset_cursor(cur)
@@ -471,7 +471,7 @@ async def test_keyset_pagination_streaming_export_and_deep_offset_rejection():
     assert "cursor" in str(exc_off.value.detail).lower()
 
     # C. iter_alert_export_chunks_repo uses pure keyset pagination (zero OFFSET in SQL!)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     page1 = [
         {"id": uuid.uuid4(), "created_at": now - timedelta(seconds=i)} for i in range(2)
     ]
@@ -759,7 +759,6 @@ async def test_cache_aside_stampede_per_negative_failopen_and_outbox_invalidatio
     async def _missing_loader():
         nonlocal miss_loads
         miss_loads += 1
-        return None
 
     r1 = await cache.get_or_load(
         namespace="acct_lookup",
@@ -785,7 +784,6 @@ async def test_cache_aside_stampede_per_negative_failopen_and_outbox_invalidatio
     class _StalledRedis:
         async def get(self, key: str):
             await asyncio.sleep(2.0)
-            return None
 
     stalled_cache = CacheAsideClient(
         redis_factory=AsyncMock(return_value=_StalledRedis()),

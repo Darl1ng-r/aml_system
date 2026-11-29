@@ -10,10 +10,12 @@ prevent deep `OFFSET` sequential scan denial-of-service on backward-compatible
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import HTTPException
 
@@ -38,8 +40,8 @@ def validate_legacy_offset(offset: int, *, max_offset: int = MAX_LEGACY_OFFSET) 
 def encode_keyset_cursor(sort_ts: datetime | str, row_id: str | uuid.UUID) -> str:
     """Encodes a `(timestamp, uuid)` tuple into an opaque URL-safe Base64 cursor."""
     if isinstance(sort_ts, datetime):
-        ts_dt = sort_ts if sort_ts.tzinfo is not None else sort_ts.replace(tzinfo=timezone.utc)
-        ts_str = ts_dt.astimezone(timezone.utc).isoformat()
+        ts_dt = sort_ts if sort_ts.tzinfo is not None else sort_ts.replace(tzinfo=UTC)
+        ts_str = ts_dt.astimezone(UTC).isoformat()
     else:
         ts_str = str(sort_ts)
     payload = {"t": ts_str, "i": str(row_id)}
@@ -72,7 +74,7 @@ def decode_keyset_cursor(
             ts_raw = ts_raw[:-1] + "+00:00"
         sort_ts = datetime.fromisoformat(ts_raw)
         if sort_ts.tzinfo is None:
-            sort_ts = sort_ts.replace(tzinfo=timezone.utc)
+            sort_ts = sort_ts.replace(tzinfo=UTC)
         raw_id = str(data["i"]).strip()
         if not raw_id:
             raise ValueError("Empty cursor id")
@@ -87,7 +89,7 @@ def decode_keyset_cursor(
         else:
             row_id = raw_id
         return sort_ts, row_id
-    except Exception:
+    except (ValueError, TypeError, KeyError, binascii.Error):
         raise HTTPException(status_code=400, detail="Invalid or corrupted pagination cursor.")
 
 

@@ -8,7 +8,7 @@ All PostgreSQL SQL lives in `repositories/case_repo.py`.
 
 import logging
 import uuid
-from typing import Any, List, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
@@ -40,31 +40,31 @@ router = APIRouter(prefix="/api/v1/cases", tags=["Case Management"])
 class CaseCreateRequest(BaseModel):
     title: str = Field(..., min_length=3, max_length=200)
     priority: str = Field("MEDIUM", pattern=r"^(LOW|MEDIUM|HIGH|CRITICAL)$")
-    subject_account_id: Optional[str] = Field(None, max_length=64)
-    alert_ids: List[str] = Field(default_factory=list, max_length=100)
-    narrative: Optional[str] = Field(None, max_length=5000)
+    subject_account_id: str | None = Field(None, max_length=64)
+    alert_ids: list[str] = Field(default_factory=list, max_length=100)
+    narrative: str | None = Field(None, max_length=5000)
 
     @field_validator("alert_ids")
     @classmethod
-    def validate_alert_ids_elements(cls, v: List[str]) -> List[str]:
+    def validate_alert_ids_elements(cls, v: list[str]) -> list[str]:
         return [str(x).strip()[:64] for x in v]
 
     @field_validator("title", "narrative", mode="before")
     @classmethod
-    def sanitize_strings(cls, v: Optional[str]) -> Optional[str]:
+    def sanitize_strings(cls, v: str | None) -> str | None:
         return sanitize_text(v) if v else None
 
 
 class CaseUpdateRequest(BaseModel):
-    title: Optional[str] = Field(None, min_length=3, max_length=200)
-    priority: Optional[str] = Field(None, pattern=r"^(LOW|MEDIUM|HIGH|CRITICAL)$")
-    status: Optional[str] = Field(None, pattern=r"^(OPEN|INVESTIGATING|PENDING_EDD|PENDING_SAR)$")
-    assigned_to: Optional[str] = Field(None, max_length=64)
-    narrative: Optional[str] = Field(None, max_length=5000)
+    title: str | None = Field(None, min_length=3, max_length=200)
+    priority: str | None = Field(None, pattern=r"^(LOW|MEDIUM|HIGH|CRITICAL)$")
+    status: str | None = Field(None, pattern=r"^(OPEN|INVESTIGATING|PENDING_EDD|PENDING_SAR)$")
+    assigned_to: str | None = Field(None, max_length=64)
+    narrative: str | None = Field(None, max_length=5000)
 
     @field_validator("title", "narrative", mode="before")
     @classmethod
-    def sanitize_strings(cls, v: Optional[str]) -> Optional[str]:
+    def sanitize_strings(cls, v: str | None) -> str | None:
         return sanitize_text(v) if v else None
 
 
@@ -88,7 +88,7 @@ class CaseCloseRequest(BaseModel):
 
 
 class CaseCorrelateRequest(BaseModel):
-    alert_ids: List[str] = Field(..., min_length=1, max_length=100)
+    alert_ids: list[str] = Field(..., min_length=1, max_length=100)
     window_days: int = Field(default=7, ge=1, le=90)
 
 
@@ -186,9 +186,9 @@ async def list_cases(
     response: Response,
     page: int = Query(default=1, ge=1, le=1000),
     limit: int = Query(default=50, ge=1, le=100),
-    cursor: Optional[str] = Query(default=None, max_length=512),
-    status_filter: Optional[str] = None,
-    priority_filter: Optional[str] = None,
+    cursor: str | None = Query(default=None, max_length=512),
+    status_filter: str | None = None,
+    priority_filter: str | None = None,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):

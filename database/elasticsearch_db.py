@@ -1,5 +1,7 @@
-from elasticsearch import Elasticsearch, AsyncElasticsearch
 import logging
+
+from elasticsearch import AsyncElasticsearch, Elasticsearch
+
 from config import ELASTICSEARCH_HOST, settings
 from services.tls_manager import get_ssl_context
 
@@ -15,7 +17,7 @@ def _resolve_es_credentials() -> tuple[str, str]:
         user = SecretStore.get("elasticsearch.user") or settings.elastic_user
         pw = SecretStore.get("elasticsearch.password") or settings.elastic_password
         return user, pw
-    except Exception:
+    except (ImportError, AttributeError, KeyError, TypeError):
         return settings.elastic_user, settings.elastic_password
 
 
@@ -39,7 +41,7 @@ def get_elasticsearch_client():
         except Exception as e:
             _es_client = None
             logger.error("Failed to connect to Elasticsearch: %s", e)
-            raise e
+            raise
     return _es_client
 
 
@@ -63,7 +65,7 @@ async def get_async_elasticsearch_client():
         except Exception as e:
             _async_es_client = None
             logger.error("Failed to connect to Async Elasticsearch: %s", e)
-            raise e
+            raise
     return _async_es_client
 
 
@@ -73,12 +75,12 @@ async def close_elasticsearch_clients():
     if _async_es_client is not None:
         try:
             await _async_es_client.close()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Async Elasticsearch client close warning: %s", exc)
         _async_es_client = None
     if _es_client is not None:
         try:
             _es_client.close()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Elasticsearch client close warning: %s", exc)
         _es_client = None

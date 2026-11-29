@@ -12,10 +12,11 @@ Architecture:
 import json
 import logging
 import uuid
-from datetime import datetime, timezone, timedelta
-from typing import Optional, Tuple, Dict, Any
-from database.redis_db import get_async_redis_client
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
 from database.postgres import get_async_db_conn
+from database.redis_db import get_async_redis_client
 from observability.logging import log_audit_event
 
 logger = logging.getLogger(__name__)
@@ -55,12 +56,12 @@ return -1
 """
 
 
-def _redis_key(resource_type: str, resource_id: str, tenant_id: Optional[str] = None) -> str:
+def _redis_key(resource_type: str, resource_id: str, tenant_id: str | None = None) -> str:
     scope = str(tenant_id).strip() if tenant_id else "global"
     return f"aml:lock:{scope}:{resource_type.upper()}:{resource_id}"
 
 
-def _sanitize_public_lock_info(data: Dict[str, Any]) -> Dict[str, Any]:
+def _sanitize_public_lock_info(data: dict[str, Any]) -> dict[str, Any]:
     """Strips secret lock_token before returning lock metadata to non-holders."""
     return {k: v for k, v in data.items() if k != "lock_token"}
 
@@ -68,7 +69,7 @@ def _sanitize_public_lock_info(data: Dict[str, Any]) -> Dict[str, Any]:
 async def _try_acquire_redis_lease(
     redis: Any,
     key: str,
-    lock_payload: Dict[str, Any],
+    lock_payload: dict[str, Any],
     user_id: str,
     ttl_seconds: int,
     res_type: str,
@@ -77,7 +78,7 @@ async def _try_acquire_redis_lease(
     tenant_id: str,
     expires_at: datetime,
     lock_token: str
-) -> Tuple[bool, Optional[Tuple[bool, Dict[str, Any]]]]:
+) -> tuple[bool, tuple[bool, dict[str, Any]] | None]:
     try:
         payload_json = json.dumps(lock_payload)
         acquired = await redis.set(
@@ -123,7 +124,7 @@ async def _persist_and_validate_db_lock(
     now: datetime,
     expires_at: datetime,
     lock_token: str
-) -> Tuple[bool, Optional[Dict[str, Any]]]:
+) -> tuple[bool, dict[str, Any] | None]:
     async with get_async_db_conn(tenant_id=tenant_id) as conn:
         existing_row = await conn.fetchrow(
             """
@@ -211,14 +212,14 @@ async def acquire_resource_lock(
     username: str,
     tenant_id: str,
     ttl_seconds: int = DEFAULT_LOCK_TTL_SECONDS
-) -> Tuple[bool, Dict[str, Any]]:
+) -> tuple[bool, dict[str, Any]]:
     """
     Attempts to acquire an exclusive pessimistic lease lock on a resource (ALERT or CASE).
     Returns (True, lock_payload) on success.
     Returns (False, existing_lock_payload) if already held by another user.
     """
     res_type = resource_type.upper()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expires_at = now + timedelta(seconds=ttl_seconds)
     lock_token = str(uuid.uuid4())
 
@@ -300,13 +301,13 @@ async def _refresh_redis_lease(
     redis: Any,
     key: str,
     user_id: str,
-    lock_token: Optional[str],
+    lock_token: str | None,
     new_expires_at: datetime,
     ttl_seconds: int,
     res_type: str,
     resource_id: str,
-    tenant_id: Optional[str] = None,
-) -> Tuple[bool, Optional[Tuple[bool, Dict[str, Any]]]]:
+    tenant_id: str | None = None,
+) -> tuple[bool, tuple[bool, dict[str, Any]] | None]:
     try:
         raw = await redis.get(key)
         if raw:
@@ -329,11 +330,11 @@ async def _refresh_db_lease(
     res_type: str,
     resource_id: str,
     user_id: str,
-    lock_token: Optional[str],
+    lock_token: str | None,
     new_expires_at: datetime,
     ttl_seconds: int,
-    tenant_id: Optional[str] = None,
-) -> Tuple[bool, Optional[Tuple[bool, Dict[str, Any]]]]:
+    tenant_id: str | None = None,
+) -> tuple[bool, tuple[bool, dict[str, Any]] | None]:
     try:
         async with get_async_db_conn(tenant_id=tenant_id) as conn:
             if tenant_id:
@@ -380,15 +381,15 @@ async def refresh_resource_lock(
     resource_type: str,
     resource_id: str,
     user_id: str,
-    lock_token: Optional[str] = None,
+    lock_token: str | None = None,
     ttl_seconds: int = DEFAULT_LOCK_TTL_SECONDS,
-    tenant_id: Optional[str] = None,
-) -> Tuple[bool, Dict[str, Any]]:
+    tenant_id: str | None = None,
+) -> tuple[bool, dict[str, Any]]:
     """
     Heartbeat / refresh lock lease TTL (tenant-scoped).
     """
     res_type = resource_type.upper()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     new_expires_at = now + timedelta(seconds=ttl_seconds)
 
     redis = await get_async_redis_client()
@@ -414,7 +415,7 @@ async def _update_db_expiry(
     resource_type: str,
     resource_id: str,
     new_expires_at: datetime,
-    tenant_id: Optional[str] = None,
+    tenant_id: str | None = None,
 ):
     try:
         async with get_async_db_conn(tenant_id=tenant_id) as conn:
@@ -446,8 +447,8 @@ async def release_resource_lock(
     user_id: str,
     user_role: str = "ANALYST",
     force: bool = False,
-    tenant_id: Optional[str] = None,
-) -> Tuple[bool, str]:
+    tenant_id: str | None = None,
+) -> tuple[bool, str]:
     """
     Releases an active lock lease atomically (Lua compare-and-delete in Redis + tenant-scoped PG update).
     If force=True, allows MLRO / ADMIN to break another analyst's lock within their tenant.
@@ -537,8 +538,8 @@ async def release_resource_lock(
 async def get_resource_lock_status(
     resource_type: str,
     resource_id: str,
-    tenant_id: Optional[str] = None,
-) -> Dict[str, Any]:
+    tenant_id: str | None = None,
+) -> dict[str, Any]:
     """
     Checks who currently holds the lock on a resource within the caller's tenant.
     Never exposes secret lock_token to callers.
@@ -586,7 +587,7 @@ async def get_resource_lock_status(
                     res_type, uuid.UUID(str(resource_id))
                 )
             if row:
-                now = datetime.now(timezone.utc)
+                now = datetime.now(UTC)
                 remaining = max(0, int((row["expires_at"] - now).total_seconds()))
                 return {
                     "is_locked": True,

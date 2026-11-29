@@ -15,8 +15,10 @@ Features:
 
 import logging
 import os
+from typing import Any
+
 import jwt
-from typing import List, Optional, Any
+
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -28,10 +30,10 @@ def _secret_store():
     return SecretStore
 
 
-_jwt_fallback_keys: List[str] = []
+_jwt_fallback_keys: list[str] = []
 
 
-def _read_secret_file(file_path: str) -> Optional[str]:
+def _read_secret_file(file_path: str) -> str | None:
     if os.path.exists(file_path):
         try:
             with open(file_path, "r", encoding="utf-8") as f:
@@ -44,12 +46,13 @@ def _read_secret_file(file_path: str) -> Optional[str]:
 import base64
 import hashlib
 from urllib.parse import quote_plus
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.hazmat.primitives import serialization
 
-_cached_rsa_private_pem: Optional[str] = None
-_cached_rsa_public_pem: Optional[str] = None
-_cached_rsa_source_digest: Optional[str] = None
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+_cached_rsa_private_pem: str | None = None
+_cached_rsa_public_pem: str | None = None
+_cached_rsa_source_digest: str | None = None
 
 # Canonical mounted secret path (with legacy fallback for backward compatibility)
 CANONICAL_RSA_KEY_PATHS = (
@@ -80,7 +83,7 @@ def _derive_public_pem(private_pem: str) -> str:
     ).decode()
 
 
-def _resolve_configured_rsa_private_pem() -> Optional[str]:
+def _resolve_configured_rsa_private_pem() -> str | None:
     """Reads configured RSA private key from Vault -> mounted file -> env var."""
     vault_priv = _secret_store().get("jwt.rsa_private_key")
     if vault_priv:
@@ -152,9 +155,9 @@ def get_or_create_rsa_keypair() -> tuple[str, str]:
     return _cached_rsa_private_pem, _cached_rsa_public_pem
 
 
-def _get_previous_rsa_public_pems() -> List[str]:
+def _get_previous_rsa_public_pems() -> list[str]:
     """Returns previous/grace-period RSA public PEM keys for zero-downtime rotation."""
-    pems: List[str] = []
+    pems: list[str] = []
     sources = [
         _secret_store().get("jwt.previous_public_keys", ""),
         _secret_store().get("jwt.previous_public_key_pem", ""),
@@ -173,7 +176,7 @@ def _get_previous_rsa_public_pems() -> List[str]:
     return pems
 
 
-def _rsa_pub_pem_to_jwk(pub_pem: str) -> Optional[dict]:
+def _rsa_pub_pem_to_jwk(pub_pem: str) -> dict | None:
     try:
         pub_key = serialization.load_pem_public_key(pub_pem.encode())
         numbers = pub_key.public_numbers()
@@ -194,7 +197,7 @@ def _rsa_pub_pem_to_jwk(pub_pem: str) -> Optional[dict]:
 def get_jwks() -> dict:
     """Returns RFC 7517 compliant JSON Web Key Set (JWKS) including active + grace-period keys."""
     _, pub_pem = get_or_create_rsa_keypair()
-    keys_out: List[dict] = []
+    keys_out: list[dict] = []
     seen_kids: set[str] = set()
 
     for candidate in [pub_pem, *_get_previous_rsa_public_pems()]:
@@ -240,7 +243,7 @@ def get_jwt_signing_key() -> str:
     return "default_development_secret_change_in_prod"
 
 
-def _append_keys(target_list: List[str], *sources: Any) -> None:
+def _append_keys(target_list: list[str], *sources: Any) -> None:
     for source in sources:
         if not source:
             continue
@@ -253,10 +256,10 @@ def _append_keys(target_list: List[str], *sources: Any) -> None:
                 target_list.append(item)
 
 
-def get_jwt_verification_keys() -> List[str]:
+def get_jwt_verification_keys() -> list[str]:
     """Returns ordered list of valid keys for verifying existing tokens.
     Supports zero-downtime rotation across active + grace-period RSA public keys and legacy HMAC keys."""
-    keys: List[str] = []
+    keys: list[str] = []
 
     # 1. Active + previous/grace-period asymmetric RSA public keys
     _, pub_pem = get_or_create_rsa_keypair()
@@ -431,7 +434,7 @@ def get_postgres_replica_dsn() -> str:
     return _build_postgres_dsn(user, password, host, port, db)
 
 
-def get_outbox_postgres_dsn() -> Optional[str]:
+def get_outbox_postgres_dsn() -> str | None:
     """
     Returns dedicated least-privilege `aml_outbox_worker` DSN (with scoped BYPASSRLS on
     `transactional_outbox`) from Vault (`postgres.outbox_dsn`) or `OUTBOX_DATABASE_URL`,
@@ -484,7 +487,7 @@ def get_postgres_replica_dsns() -> list[str]:
     return dsns or [get_postgres_replica_dsn()]
 
 
-def get_redis_password() -> Optional[str]:
+def get_redis_password() -> str | None:
     """Resolves Redis password dynamically from Vault -> mounted file -> env -> settings."""
     vault_pw = _secret_store().get("redis.password")
     if vault_pw:

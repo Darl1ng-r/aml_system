@@ -4,7 +4,8 @@ Revision ID: 002
 Revises: 001
 Create Date: 2026-07-16
 """
-from typing import Sequence
+from collections.abc import Sequence
+
 from alembic import op
 
 # revision identifiers, used by Alembic.

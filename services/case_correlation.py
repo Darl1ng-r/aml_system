@@ -9,12 +9,12 @@ severity alert correlates into the case.
 
 import logging
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 logger = logging.getLogger("aml.case_correlation")
 
-PRIORITY_RANK: Dict[str, int] = {
+PRIORITY_RANK: dict[str, int] = {
     "LOW": 1,
     "MEDIUM": 2,
     "HIGH": 3,
@@ -22,7 +22,7 @@ PRIORITY_RANK: Dict[str, int] = {
 }
 
 
-def compute_entity_correlation_key(subject_account_id: str | uuid.UUID | None) -> Optional[str]:
+def compute_entity_correlation_key(subject_account_id: str | uuid.UUID | None) -> str | None:
     """Produces a deterministic entity correlation key scoped to a subject account."""
     if not subject_account_id:
         return None
@@ -50,8 +50,8 @@ async def correlate_alert_to_entity_case(
     actor_id: str | uuid.UUID | None = None,
     actor_username: str = "system",
     window_days: int = 7,
-    narrative: Optional[str] = None,
-) -> Dict[str, Any]:
+    narrative: str | None = None,
+) -> dict[str, Any]:
     """
     Links an alert into an existing open/investigating entity case within `window_days`,
     or creates a new entity-correlated case if none exists.
@@ -140,7 +140,7 @@ async def correlate_alert_to_entity_case(
         }
 
     # No active entity case found -> create a new entity-correlated case
-    case_number = f"CASE-{datetime.now(timezone.utc).year}-{uuid.uuid4().hex[:6].upper()}"
+    case_number = f"CASE-{datetime.now(UTC).year}-{uuid.uuid4().hex[:6].upper()}"
     case_id = await conn.fetchval(
         """
         INSERT INTO cases (
@@ -184,11 +184,11 @@ async def correlate_alert_to_entity_case(
 async def batch_correlate_alerts(
     conn: Any,
     tenant_id: str | uuid.UUID,
-    alert_ids: List[str],
+    alert_ids: list[str],
     actor_id: str | uuid.UUID | None = None,
     actor_username: str = "analyst",
     window_days: int = 7,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Correlates a batch of alert IDs into unified entity cases grouped by sender account."""
     if not alert_ids:
         return {"processed_alerts": 0, "cases": [], "merged_count": 0, "created_count": 0}
@@ -211,7 +211,7 @@ async def batch_correlate_alerts(
         uuids,
     )
 
-    cases_by_id: Dict[str, Dict[str, Any]] = {}
+    cases_by_id: dict[str, dict[str, Any]] = {}
     merged_count = 0
     created_count = 0
 

@@ -13,6 +13,7 @@ Cryptographically Signed Examiner Packet & Time-Boxed Auditor Room Service (P2-3
 """
 
 import base64
+import binascii
 import csv
 import hashlib
 import html
@@ -22,9 +23,10 @@ import logging
 import secrets
 import uuid
 import zipfile
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import UTC, datetime
+from typing import Any
 
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 
@@ -33,7 +35,7 @@ from services.secrets_manager import get_or_create_rsa_keypair
 logger = logging.getLogger("aml.examiner_packet")
 
 
-def generate_auditor_room_token(tenant_id: str | uuid.UUID) -> Tuple[str, str]:
+def generate_auditor_room_token(tenant_id: str | uuid.UUID) -> tuple[str, str]:
     """Generates `(raw_token, sha256_token_hash)` for a time-boxed read-only Auditor Room."""
     tenant_hex = uuid.UUID(str(tenant_id)).hex
     secret_part = secrets.token_urlsafe(28)
@@ -42,7 +44,7 @@ def generate_auditor_room_token(tenant_id: str | uuid.UUID) -> Tuple[str, str]:
     return raw_token, token_hash
 
 
-def parse_auditor_room_token(raw_token: str) -> Tuple[Optional[str], str]:
+def parse_auditor_room_token(raw_token: str) -> tuple[str | None, str]:
     """Extracts `(tenant_id_str, sha256_token_hash)` from an Auditor Room token."""
     if not raw_token or not raw_token.startswith("aud_") or "." not in raw_token:
         return None, ""
@@ -55,7 +57,7 @@ def parse_auditor_room_token(raw_token: str) -> Tuple[Optional[str], str]:
     return tenant_id, token_hash
 
 
-def sign_manifest_rs256(manifest_bytes: bytes, private_pem: Optional[bytes] = None) -> str:
+def sign_manifest_rs256(manifest_bytes: bytes, private_pem: bytes | None = None) -> str:
     """Signs canonical `manifest.json` bytes with RS256 (PKCS#1 v1.5 + SHA-256) and returns base64 signature."""
     if private_pem is None:
         private_pem, _ = get_or_create_rsa_keypair()
@@ -67,7 +69,7 @@ def sign_manifest_rs256(manifest_bytes: bytes, private_pem: Optional[bytes] = No
     return base64.b64encode(sig).decode("ascii")
 
 
-def verify_examiner_packet_signature(manifest_bytes: bytes, signature_b64: str, public_pem: Optional[bytes] = None) -> bool:
+def verify_examiner_packet_signature(manifest_bytes: bytes, signature_b64: str, public_pem: bytes | None = None) -> bool:
     """Cryptographically verifies `signature.sig` against `manifest.json` bytes using the RSA public key."""
     try:
         if public_pem is None:
@@ -78,7 +80,7 @@ def verify_examiner_packet_signature(manifest_bytes: bytes, signature_b64: str, 
         sig_bytes = base64.b64decode(signature_b64.strip())
         pub_key.verify(sig_bytes, manifest_bytes, padding.PKCS1v15(), hashes.SHA256())
         return True
-    except Exception:
+    except (InvalidSignature, UnsupportedAlgorithm, binascii.Error, ValueError, TypeError, AttributeError):
         return False
 
 
@@ -89,7 +91,7 @@ def _safe_csv(val: Any) -> str:
     return s
 
 
-def _build_transactions_csv(txs: List[Dict[str, Any]]) -> bytes:
+def _build_transactions_csv(txs: list[dict[str, Any]]) -> bytes:
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["transaction_id", "timestamp", "amount", "currency", "amount_base_usd", "status", "channel", "country"])
@@ -108,11 +110,11 @@ def _build_transactions_csv(txs: List[Dict[str, Any]]) -> bytes:
 
 
 def _build_summary_html(
-    case_data: Dict[str, Any],
-    alerts: List[Dict[str, Any]],
-    sars: List[Dict[str, Any]],
-    evidence: List[Dict[str, Any]],
-    notes: List[Dict[str, Any]],
+    case_data: dict[str, Any],
+    alerts: list[dict[str, Any]],
+    sars: list[dict[str, Any]],
+    evidence: list[dict[str, Any]],
+    notes: list[dict[str, Any]],
     generated_at: str,
     generated_by: str,
 ) -> bytes:
@@ -161,7 +163,7 @@ async def build_signed_examiner_packet(
     tenant_id: str | uuid.UUID,
     case_id: str | uuid.UUID,
     generated_by: str,
-) -> Tuple[bytes, Dict[str, Any], str]:
+) -> tuple[bytes, dict[str, Any], str]:
     """
     Compiles a complete, RS256-signed regulator examiner ZIP packet for a case.
     Returns `(zip_bytes, manifest_dict, zip_sha256_hex)`.
@@ -266,10 +268,10 @@ async def build_signed_examiner_packet(
     notes = _norm(note_rows)
     audits = _norm(audit_rows)
 
-    generated_at = datetime.now(timezone.utc).isoformat()
+    generated_at = datetime.now(UTC).isoformat()
 
     def _assemble_and_sign_zip() -> tuple[bytes, dict, str]:
-        files_map: Dict[str, bytes] = {
+        files_map: dict[str, bytes] = {
             "summary.html": _build_summary_html(case_dict, alerts, sars, evidence, notes, generated_at, generated_by),
             "transactions.csv": _build_transactions_csv(txs),
             "case_dossier.json": json.dumps(

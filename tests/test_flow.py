@@ -1,7 +1,8 @@
-import pytest
-import urllib.request
 import json
 import socket
+import urllib.request
+
+import pytest
 
 
 def is_server_running(host="localhost", port=8000) -> bool:

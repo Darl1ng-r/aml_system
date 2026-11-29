@@ -13,8 +13,8 @@ import json
 import logging
 import uuid
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
-from typing import Annotated, List
+from datetime import UTC, datetime
+from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -27,8 +27,6 @@ from repositories.alert_repo import (
     ALERT_NOT_FOUND,
     DEFAULT_CHANNEL,
     DEFAULT_COUNTRY,
-    _fetch_counterparties_tx as _fetch_counterparties,
-    _fetch_customer_timeline_and_alerts_tx as _fetch_customer_timeline_and_alerts,
     assign_alert_atomic,
     bulk_claim_or_assign_alerts_atomic,
     bulk_correlate_alerts_repo,
@@ -40,11 +38,19 @@ from repositories.alert_repo import (
     fetch_alert_sender_receiver_repo,
     fetch_alert_workbench_bundle_repo,
     fetch_alerts_for_pdf_export_repo,
-    get_row_field as _get_row_field,
     iter_alert_export_chunks_repo,
     list_alert_escalations_repo,
     list_alerts_grouped_by_entity_repo,
     list_alerts_page_repo,
+)
+from repositories.alert_repo import (
+    _fetch_counterparties_tx as _fetch_counterparties,
+)
+from repositories.alert_repo import (
+    _fetch_customer_timeline_and_alerts_tx as _fetch_customer_timeline_and_alerts,
+)
+from repositories.alert_repo import (
+    get_row_field as _get_row_field,
 )
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.http_cache import build_conditional_json_response
@@ -369,7 +375,7 @@ async def get_alert_graph(
     if neo4j_driver is not None:
         try:
             graph_payload = await _build_alert_graph_from_neo4j(neo4j_driver, sender, receiver, tenant_id)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Neo4j alert graph lookup failed; falling back to PostgreSQL: %s", e)
 
     if not graph_payload.get("nodes"):
@@ -817,7 +823,7 @@ async def get_alert_escalations(
             }
             for r in rows
         ]
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Failed to fetch alert escalations: %s", e)
         return []
 
@@ -974,7 +980,8 @@ async def get_alert_workbench(
             from services.locking import get_resource_lock_status
 
             lock_info = await get_resource_lock_status("ALERT", str(alert_uuid), tenant_id=str(tenant_id))
-        except Exception:
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Lock status lookup skipped for alert %s: %s", alert_uuid, e)
             lock_info = None
 
         payload = {
@@ -1039,7 +1046,7 @@ async def get_alert_details(
 
 
 class BulkAlertAction(BaseModel):
-    alert_ids: List[str] = Field(..., min_length=1, max_length=100)
+    alert_ids: list[str] = Field(..., min_length=1, max_length=100)
     action: str = Field(..., pattern=r"^(CLOSE_SAR|CLOSE_FALSE_POSITIVE|CLAIM|ASSIGN|CORRELATE_CASE)$")
     justification: str = Field(default="Batch triage action", min_length=3, max_length=2000)
     assignee_username: str | None = Field(default=None, max_length=120)
@@ -1209,9 +1216,8 @@ async def bulk_resolve_alerts(
 
 def sanitize_csv_cell(value: object) -> object:
     """Neutralizes CSV formula injection (CWE-1236) by escaping formula trigger characters."""
-    if isinstance(value, str) and value:
-        if value[0] in ("=", "+", "-", "@", "\t", "\r"):
-            return f"'{value}"
+    if isinstance(value, str) and value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{value}"
     return value
 
 
@@ -1274,7 +1280,7 @@ async def export_alerts_csv(
             logger.exception("CSV streaming failed")
             raise
 
-    filename = f"aml_alerts_audit_export_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.csv"
+    filename = f"aml_alerts_audit_export_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}.csv"
     return StreamingResponse(
         stream_csv_rows(),
         media_type="text/csv",
@@ -1293,6 +1299,7 @@ async def export_alerts_pdf(
     tenant_id = enforce_tenant_data_scope(current_user)
     if async_mode:
         from fastapi.responses import JSONResponse
+
         from repositories.jobs_repo import enqueue_async_job_atomic
         from services.async_jobs import JOBS_EXPORTS_TOPIC
 
@@ -1364,7 +1371,7 @@ async def export_alerts_pdf(
             </head>
             <body onload="window.print()">
                 <h1>AML Audit Report & Case Ledger</h1>
-                <p><strong>Generated At:</strong> {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}</p>
+                <p><strong>Generated At:</strong> {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}</p>
                 <p><strong>Auditor / Officer:</strong> {safe_officer} ({safe_role})</p>
                 <table>
                     <thead>

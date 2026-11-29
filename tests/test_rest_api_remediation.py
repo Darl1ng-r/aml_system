@@ -10,15 +10,15 @@ Validates standard RESTful principles across all remediated router endpoints:
 6. Rules persistence in PostgreSQL + Redis PubSub distributed invalidation.
 """
 
-import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
-import httpx
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+import pytest
 
 from main import app
 from services.auth import create_access_token, create_refresh_token
-
 
 USER_ADMIN_ID = "00000000-0000-0000-0000-000000000099"
 USER_ANALYST_ID = "00000000-0000-0000-0000-000000000002"
@@ -130,12 +130,12 @@ async def test_rest_alert_patch_and_get(analyst_token):
         "ai_risk_score": 0.85,
         "explainability_payload": "{}",
         "status": "OPEN",
-        "created_at": datetime.now(timezone.utc),
+        "created_at": datetime.now(UTC),
         "assignee": "Unassigned",
         "txn_id": uuid.uuid4(),
         "amount": 25000.0,
         "currency": "USD",
-        "txn_time": datetime.now(timezone.utc),
+        "txn_time": datetime.now(UTC),
         "country": "US",
         "channel": "Wire",
         "merchant": "Global Trade Corp",
@@ -146,7 +146,7 @@ async def test_rest_alert_patch_and_get(analyst_token):
         "sender_bic": "CHASEUS3XXX",
         "sender_risk_score": 0.1,
         "sender_risk_tier": "LOW",
-        "sender_created_at": datetime.now(timezone.utc),
+        "sender_created_at": datetime.now(UTC),
         "receiver_id": uuid.uuid4(),
         "receiver_account": "ACC_222",
         "receiver_name": "Bob Ltd",
@@ -235,7 +235,7 @@ async def test_rest_transactions_crud(analyst_token):
             "amount": 500.0,
             "currency": "USD",
             "status": "COMPLETED",
-            "timestamp": datetime.now(timezone.utc),
+            "timestamp": datetime.now(UTC),
             "country": "US",
             "channel": "Wire Transfer",
             "merchant": "Global Trade",
@@ -256,7 +256,7 @@ async def test_rest_transactions_crud(analyst_token):
             "amount": 500.0,
             "currency": "USD",
             "status": "COMPLETED",
-            "timestamp": datetime.now(timezone.utc),
+            "timestamp": datetime.now(UTC),
             "country": "US",
             "channel": "Wire Transfer",
             "sender_account": "ACC_SEND",
@@ -291,7 +291,7 @@ async def test_rest_transactions_crud(analyst_token):
                     "receiver_account": "ACC_RECV",
                     "amount": 500.0,
                     "currency": "USD",
-                    "timestamp": datetime.now(timezone.utc).isoformat()
+                    "timestamp": datetime.now(UTC).isoformat()
                 }
             )
             assert resp_create.status_code == 201
@@ -331,7 +331,7 @@ async def test_rest_onboarding_crud_and_conflict(analyst_token):
         "owner_name": "Jane Doe",
         "risk_score": 0.1,
         "risk_category": "STANDARD",
-        "created_at": datetime.now(timezone.utc)
+        "created_at": datetime.now(UTC)
     }
 
     mock_conn = AsyncMock()
@@ -460,7 +460,7 @@ async def test_rest_fincen_and_str_batches(admin_token):
         "status": "PENDING_TRANSMISSION",
         "fincen_tracking_id": "BSA-TRACK-12345",
         "fincen_filing_status": "SUBMITTED",
-        "fincen_submitted_at": datetime.now(timezone.utc)
+        "fincen_submitted_at": datetime.now(UTC)
     }
     mock_conn.fetch.return_value = [
         {
@@ -470,7 +470,7 @@ async def test_rest_fincen_and_str_batches(admin_token):
             "total_amount": 50000.0,
             "checksum": "abc123sha256",
             "status": "READY_FOR_SUBMISSION",
-            "created_at": datetime.now(timezone.utc)
+            "created_at": datetime.now(UTC)
         }
     ]
 

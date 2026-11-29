@@ -12,11 +12,12 @@ not present (e.g. before first training run).
 Interface is backward-compatible — callers in transactions.py are unchanged.
 """
 
-import os
 import json
-import math
 import logging
+import math
+import os
 from decimal import Decimal
+
 import numpy as np
 
 logger = logging.getLogger(__name__)
@@ -174,6 +175,7 @@ class AMLAnomalyModel:
         if os.path.exists(_MODEL_PATH):
             try:
                 import hashlib
+
                 import joblib
                 import shap
                 with open(_MODEL_PATH, "rb") as mf:
@@ -278,7 +280,7 @@ class AMLAnomalyModel:
         if 0.0 < safe_amount <= 1e15:
             try:
                 amt_dec = Decimal(f"{safe_amount:.2f}")
-                if amt_dec % Decimal("1000.00") == Decimal("0"):
+                if amt_dec % Decimal("1000.00") == Decimal(0):
                     is_round = 1.0
             except Exception:
                 is_round = 0.0

@@ -114,11 +114,13 @@ def run_static_security_checks() -> list[str]:
 
 def run_live_env_security_checks() -> list[str]:
     failures: list[str] = []
+    from pydantic import ValidationError
+
     from config import Settings
 
     try:
         live = Settings()
-    except Exception as exc:
+    except (ValidationError, ValueError, TypeError, OSError) as exc:
         return [f"Settings validation failed for live environment: {exc}"]
 
     if not live.is_production:

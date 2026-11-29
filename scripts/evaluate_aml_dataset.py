@@ -1,14 +1,15 @@
+import csv
 import os
 import sys
-import csv
 from datetime import datetime, timedelta
+
 import numpy as np
 
 # Add parent directory to sys.path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from services.isolation_forest import IsolationForestScratch
 from services.dynamic_scorer import compute_dynamic_risk
+from services.isolation_forest import IsolationForestScratch
 
 # Data file path
 TRANS_PATH = os.path.join("archive", "HI-Small_Trans.csv")
@@ -16,11 +17,11 @@ TRANS_PATH = os.path.join("archive", "HI-Small_Trans.csv")
 def parse_timestamp(ts_str):
     try:
         return datetime.strptime(ts_str.strip(), "%Y/%m/%d %H:%M")
-    except Exception:
+    except (ValueError, TypeError, AttributeError):
         # Fallback format
         try:
             return datetime.fromisoformat(ts_str.strip())
-        except Exception:
+        except (ValueError, TypeError, AttributeError):
             return datetime.now()
 
 HIGH_RISK_CURRENCIES = {"Ruble", "Yuan", "Shekel", "Dinar"}
@@ -65,7 +66,7 @@ def _parse_csv_row(row: list) -> dict | None:
             "pay_format": row[9],
             "is_laundering": int(row[10]),
         }
-    except Exception:
+    except (IndexError, ValueError, TypeError):
         return None
 
 

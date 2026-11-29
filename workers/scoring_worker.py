@@ -13,14 +13,16 @@ single authoritative `services.transaction_ingestion.TransactionIngestionService
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import signal
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import StrEnum
+from pathlib import Path
 from typing import Any
 
 # Ensure repository root is on Python path
@@ -76,7 +78,7 @@ async def score_transaction(event: dict) -> dict[str, Any]:
     if not sender_ref or not receiver_ref:
         raise ValueError(f"Scoring event {tx_id} missing sender/receiver account identifiers.")
 
-    evaluated_at = datetime.now(timezone.utc)
+    evaluated_at = datetime.now(UTC)
     amount_orig = to_decimal(event["amount"], allow_negative=False, field_name="amount")
     currency = str(event.get("currency") or "USD").upper()
     tx_dt = _ensure_utc(event.get("timestamp"), evaluated_at)
@@ -194,7 +196,7 @@ async def send_raw_to_dlq(producer, payload: dict, error: str) -> bool:
     dlq_payload = {
         "original_payload": payload,
         "error": str(error),
-        "failed_at": datetime.now(timezone.utc).isoformat(),
+        "failed_at": datetime.now(UTC).isoformat(),
         "source_topic": RAW_TRANSACTIONS_TOPIC,
     }
     try:
@@ -230,7 +232,7 @@ def _decode_kafka_payload(raw_value: Any) -> tuple[dict | None, str | None]:
         if not isinstance(parsed, dict):
             return None, f"Expected JSON object payload, got {type(parsed).__name__}"
         return parsed, None
-    except Exception as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as exc:
         return None, f"Malformed JSON poison-pill payload: {type(exc).__name__}: {exc}"
 
 
@@ -267,7 +269,7 @@ async def process_raw_message_with_outcome(msg, tp, dlq_producer, consumer) -> M
             await score_transaction(payload)
             await consumer.commit({tp: msg.offset + 1})
             return MessageOutcome.COMMITTED
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             last_error = f"{type(exc).__name__}: {exc}"
             logger.warning(
                 "[SCORING RETRY %d/%d] tx=%s failed: %s",
@@ -345,10 +347,8 @@ async def main():
     shutdown_event = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
+        with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, shutdown_event.set)
-        except NotImplementedError:
-            pass
 
     consumer = None
     dlq_producer = None
@@ -381,16 +381,19 @@ async def main():
 
         while not shutdown_event.is_set():
             try:
-                with open(heartbeat_path, "w", encoding="utf-8") as hb:
-                    hb.write(str(int(_time.time())))
-            except Exception:
-                pass
+                await asyncio.to_thread(
+                    Path(heartbeat_path).write_text,
+                    str(int(_time.time())),
+                    encoding="utf-8",
+                )
+            except OSError as exc:
+                logger.debug("Failed to update worker heartbeat: %s", exc)
             try:
                 batch = await asyncio.wait_for(
                     consumer.getmany(timeout_ms=500, max_records=50),
                     timeout=2.0,
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
             await process_partition_batch(batch or {}, dlq_producer, consumer)
     except Exception as e:
@@ -402,19 +405,19 @@ async def main():
         if consumer is not None:
             try:
                 await consumer.stop()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Scoring worker consumer stop warning: %s", exc)
         if dlq_producer is not None:
             try:
                 await dlq_producer.stop()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Scoring worker DLQ producer stop warning: %s", exc)
         shutdown_compute_executors(wait=False)
         for closer in (close_http_client, close_db_pool, VaultSecretsLoader.shutdown):
             try:
                 await closer()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Shutdown hook warning: %s", exc)
         logger.info("AML Async Transaction Scoring Worker stopped cleanly.")
 
 

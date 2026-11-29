@@ -15,7 +15,7 @@ def inspect_file_raw(filename, nlines=6):
                 if not line:
                     break
                 print(f"{i+1}: {line.strip()}")
-    except Exception as e:
+    except (OSError, UnicodeDecodeError) as e:
         print(f"Error reading file: {e}")
 
 if __name__ == "__main__":

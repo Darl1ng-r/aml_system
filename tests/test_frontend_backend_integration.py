@@ -8,10 +8,13 @@ Verifies:
   - WebSocket /ws/live-stream accepts token parameter and cookie fallback, rejects when missing
 """
 
-import pytest
 import uuid
+from datetime import UTC
 from unittest.mock import AsyncMock, patch
+
+import pytest
 from fastapi import WebSocket
+
 from routers.metrics import websocket_live_stream
 
 
@@ -29,7 +32,7 @@ def mock_analyst():
 
 @pytest.mark.asyncio
 async def test_escalate_alert_success(mock_analyst):
-    from routers.alerts import escalate_alert, AlertEscalate
+    from routers.alerts import AlertEscalate, escalate_alert
 
     alert_id = str(uuid.uuid4())
     mock_conn = AsyncMock()
@@ -52,8 +55,9 @@ async def test_escalate_alert_success(mock_analyst):
 
 @pytest.mark.asyncio
 async def test_escalate_alert_invalid_uuid(mock_analyst):
-    from routers.alerts import escalate_alert
     from fastapi import HTTPException
+
+    from routers.alerts import escalate_alert
 
     with pytest.raises(HTTPException) as exc_info:
         await escalate_alert(id="not-a-valid-uuid", payload=None, current_user=mock_analyst)
@@ -64,8 +68,9 @@ async def test_escalate_alert_invalid_uuid(mock_analyst):
 
 @pytest.mark.asyncio
 async def test_escalate_alert_not_found(mock_analyst):
-    from routers.alerts import escalate_alert
     from fastapi import HTTPException
+
+    from routers.alerts import escalate_alert
 
     alert_id = str(uuid.uuid4())
     mock_conn = AsyncMock()
@@ -85,14 +90,15 @@ async def test_escalate_alert_not_found(mock_analyst):
 
 @pytest.mark.asyncio
 async def test_get_alert_details_success(mock_analyst):
+    from datetime import datetime
+
     from routers.alerts import get_alert_details
-    from datetime import datetime, timezone
 
     alert_id = str(uuid.uuid4())
     txn_id = str(uuid.uuid4())
     sender_id = str(uuid.uuid4())
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     mock_row = {
         "id": alert_id,
@@ -190,18 +196,20 @@ async def test_get_alert_details_success(mock_analyst):
 
 @pytest.mark.asyncio
 async def test_list_alerts_with_search_and_severity(mock_analyst):
-    from routers.alerts import list_alerts
+    from datetime import datetime
+
     from fastapi import Response
-    from datetime import datetime, timezone
+
+    from routers.alerts import list_alerts
 
     mock_conn = AsyncMock()
     mock_conn.fetchval.return_value = 1
     mock_conn.fetch.return_value = [
         (
             str(uuid.uuid4()), "LARGE_TRANSACTION", "CRITICAL", 0.95, None, "OPEN",
-            datetime.now(timezone.utc), 50000.0, "USD", datetime.now(timezone.utc),
+            datetime.now(UTC), 50000.0, "USD", datetime.now(UTC),
             "ACC-1001", "ACC-2002", "analyst.test",
-            "Alice Corp", "Bob LLC", "CRITICAL", datetime.now(timezone.utc),
+            "Alice Corp", "Bob LLC", "CRITICAL", datetime.now(UTC),
             "Wire", "US"
         )
     ]

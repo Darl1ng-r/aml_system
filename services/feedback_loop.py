@@ -19,8 +19,8 @@ import asyncio
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import numpy as np
 
@@ -48,7 +48,7 @@ def evaluate_challenger_promotion_gate(
     sar_matrix: np.ndarray,
     *,
     sar_degradation_tolerance: float = 0.02,
-) -> tuple[bool, Dict[str, Any]]:
+) -> tuple[bool, dict[str, Any]]:
     """
     SR 11-7 Champion/Challenger promotion gate for semi-supervised Isolation Forest updates.
     Returns `(approved, metrics)`:
@@ -57,12 +57,12 @@ def evaluate_challenger_promotion_gate(
       - When False Positives exist and a champion exists: `mean(challenger(FPs)) <= mean(champion(FPs))`
         (strict `<` when champion scored FPs as anomalous > 0.50).
     """
-    metrics: Dict[str, Any] = {}
+    metrics: dict[str, Any] = {}
 
     if not getattr(challenger, "trees", None):
         return True, {"gate_skipped": "unfitted_mock_challenger"}
 
-    def _mean_score(model: IsolationForestScratch, mat: np.ndarray) -> Optional[float]:
+    def _mean_score(model: IsolationForestScratch, mat: np.ndarray) -> float | None:
         if mat.size == 0:
             return None
         scores = [model.compute_anomaly_score(row) for row in mat]
@@ -89,19 +89,21 @@ def evaluate_challenger_promotion_gate(
     metrics["champion_sar_mean"] = round(champ_sar, 4) if champ_sar is not None else None
     metrics["champion_fp_mean"] = round(champ_fp, 4) if champ_fp is not None else None
 
-    if chall_sar is not None and champ_sar is not None:
-        if chall_sar < champ_sar - sar_degradation_tolerance:
-            metrics["rejection_reason"] = (
-                f"SAR recall degraded: challenger {chall_sar:.4f} < champion {champ_sar:.4f} - {sar_degradation_tolerance}"
-            )
-            return False, metrics
+    if (
+        chall_sar is not None
+        and champ_sar is not None
+        and chall_sar < champ_sar - sar_degradation_tolerance
+    ):
+        metrics["rejection_reason"] = (
+            f"SAR recall degraded: challenger {chall_sar:.4f} < champion {champ_sar:.4f} - {sar_degradation_tolerance}"
+        )
+        return False, metrics
 
-    if chall_fp is not None and champ_fp is not None:
-        if chall_fp >= champ_fp and champ_fp > 0.50:
-            metrics["rejection_reason"] = (
-                f"FP anomaly score did not improve: challenger {chall_fp:.4f} >= champion {champ_fp:.4f}"
-            )
-            return False, metrics
+    if chall_fp is not None and champ_fp is not None and chall_fp >= champ_fp > 0.50:
+        metrics["rejection_reason"] = (
+            f"FP anomaly score did not improve: challenger {chall_fp:.4f} >= champion {champ_fp:.4f}"
+        )
+        return False, metrics
 
     metrics["gate_decision"] = "PROMOTED"
     return True, metrics
@@ -116,7 +118,7 @@ class ActiveLearningFeedbackService:
         label: int,  # 0 = False Positive, 1 = True SAR
         analyst_id: str,
         justification: str,
-        tenant_id: Optional[str] = None,
+        tenant_id: str | None = None,
     ) -> bool:
         """
         Extracts USD-normalized UTC transaction features from PostgreSQL and records a
@@ -155,7 +157,7 @@ class ActiveLearningFeedbackService:
                 resolved_tenant = str(tenant_id or row.get("tenant_id") or "")
                 ts = row["timestamp"]
                 if ts is not None and ts.tzinfo is not None:
-                    ts = ts.astimezone(timezone.utc)
+                    ts = ts.astimezone(UTC)
                 utc_hour = ts.hour if ts is not None else 12
 
                 features = {
@@ -211,7 +213,7 @@ class ActiveLearningFeedbackService:
             logger.exception("Failed to record analyst feedback")
             return False
 
-    async def retrain_model_with_feedback(self, tenant_id: Optional[str] = None) -> Dict[str, Any]:
+    async def retrain_model_with_feedback(self, tenant_id: str | None = None) -> dict[str, Any]:
         """
         Retrains the tenant-scoped Isolation Forest on normal COMPLETED USD baseline data
         augmented ONLY with analyst-verified False Positives (`label == 0`, 2x weight).
@@ -244,8 +246,8 @@ class ActiveLearningFeedbackService:
                 if not rows:
                     return {"status": "NO_DATA", "samples_count": 0}
 
-                fp_features: List[List[float]] = []
-                sar_features: List[List[float]] = []
+                fp_features: list[list[float]] = []
+                sar_features: list[list[float]] = []
 
                 for row in rows:
                     feat = json.loads(row["features_json"])
@@ -293,7 +295,7 @@ class ActiveLearningFeedbackService:
                         if isinstance(r, dict) or hasattr(r, "keys")
                         if "timestamp" in r and r["timestamp"] is not None
                     ]
-                except Exception as base_exc:
+                except Exception as base_exc:  # noqa: BLE001
                     logger.debug("Baseline transaction load skipped (%s); falling back to synthetic seed.", base_exc)
                     high_risk_countries = ["RU", "IR", "KP", "SY"]
 
@@ -330,7 +332,8 @@ class ActiveLearningFeedbackService:
                             challenger = await loop.run_in_executor(
                                 pool, _fit_isolation_forest_job, 60, max_samples, X_train
                             )
-                    except Exception:
+                    except Exception as pool_exc:  # noqa: BLE001
+                        logger.debug("ProcessPoolExecutor fallback to thread fit: %s", pool_exc)
                         challenger = IsolationForestScratch(n_estimators=60, max_samples=max_samples, seed=42)
                         await asyncio.to_thread(challenger.fit, X_train)
 
@@ -352,7 +355,7 @@ class ActiveLearningFeedbackService:
                         "true_sars_learned": len(sar_features),
                         "true_sars_excluded_from_fit": len(sar_features),
                         "gate_metrics": gate_metrics,
-                        "retrained_at": datetime.now(timezone.utc).isoformat(),
+                        "retrained_at": datetime.now(UTC).isoformat(),
                     }
 
                 set_tenant_iforest_model(tenant_id, challenger)
@@ -374,7 +377,7 @@ class ActiveLearningFeedbackService:
                     "true_sars_learned": len(sar_features),
                     "true_sars_excluded_from_fit": len(sar_features),
                     "gate_metrics": gate_metrics,
-                    "retrained_at": datetime.now(timezone.utc).isoformat(),
+                    "retrained_at": datetime.now(UTC).isoformat(),
                 }
         except Exception as e:
             logger.exception("Online retraining failed")

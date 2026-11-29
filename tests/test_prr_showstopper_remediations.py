@@ -11,16 +11,16 @@ Formally verifies all 5 critical architectural, security, and integrity fixes:
 
 import os
 import uuid
-import pytest
-import httpx
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
-from main import app
-from database.outbox import fetch_pending_outbox_events
-from services.encryption import _get_encryption_key, encrypt_pii, decrypt_pii
-from services.auth import create_access_token, get_current_user
+import httpx
+import pytest
 
+from database.outbox import fetch_pending_outbox_events
+from main import app
+from services.auth import create_access_token, get_current_user
+from services.encryption import _get_encryption_key, decrypt_pii, encrypt_pii
 
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
 
@@ -219,7 +219,7 @@ async def test_fincen_sar_submit_succeeds_with_mlro_approved_draft():
         "fincen_tracking_id": "BSA-2026-CONFIRMED",
         "fincen_ack_code": "ACK_SUCCESS_200",
         "fincen_confirmation_message": "Filing recorded",
-        "submitted_at": datetime.now(timezone.utc).isoformat(),
+        "submitted_at": datetime.now(UTC).isoformat(),
         "sandbox": True
     }
 

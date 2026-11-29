@@ -22,7 +22,7 @@ import asyncio
 import json
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
@@ -94,7 +94,7 @@ async def test_sync_and_async_ingestion_have_full_ctr_and_provenance_parity():
         conn = AsyncMock()
         conn.fetchrow.side_effect = [
             account_row,
-            {"total_cash_24h": Decimal("0"), "cash_count_24h": 0},
+            {"total_cash_24h": Decimal(0), "cash_count_24h": 0},
         ]
         conn.fetch.return_value = [{"id": sender_uuid, "status": "ACTIVE"}]
         conn.fetchval.return_value = None
@@ -106,7 +106,7 @@ async def test_sync_and_async_ingestion_have_full_ctr_and_provenance_parity():
     sync_read_conn.fetchrow.return_value = account_row
     sync_write_conn = AsyncMock()
     sync_write_conn.fetch.return_value = [{"id": sender_uuid, "status": "ACTIVE"}]
-    sync_write_conn.fetchrow.return_value = {"total_cash_24h": Decimal("0"), "cash_count_24h": 0}
+    sync_write_conn.fetchrow.return_value = {"total_cash_24h": Decimal(0), "cash_count_24h": 0}
     sync_write_conn.fetchval.return_value = None
     sync_write_conn.execute.return_value = "INSERT 0 1"
 
@@ -188,25 +188,25 @@ async def test_rules_engine_uses_single_read_connection_and_usd_normalized_sql()
     sender_uuid = str(uuid.uuid4())
     receiver_uuid = str(uuid.uuid4())
     tenant_id = "00000000-0000-0000-0000-000000000001"
-    eval_ts = datetime(2026, 11, 26, 2, 0, tzinfo=timezone.utc)
+    eval_ts = datetime(2026, 11, 26, 2, 0, tzinfo=UTC)
 
     read_conn = AsyncMock()
     read_conn.fetchrow.return_value = {
         "account_created_at": eval_ts,
-        "avg_daily_count": Decimal("1"),
-        "stddev_daily_count": Decimal("1"),
-        "avg_daily_amount": Decimal("1000"),
-        "stddev_daily_amount": Decimal("200"),
+        "avg_daily_count": Decimal(1),
+        "stddev_daily_count": Decimal(1),
+        "avg_daily_amount": Decimal(1000),
+        "stddev_daily_amount": Decimal(200),
         "today_count": 0,
-        "today_amount": Decimal("0"),
+        "today_amount": Decimal(0),
         "last_incoming_amount_usd": None,
         "last_incoming_at": None,
         "last_outgoing_at": None,
         "has_reverse_tx": False,
         "sub_7d_count": 0,
-        "sub_7d_amount_usd": Decimal("0"),
-        "conduit_inflow_24h_usd": Decimal("20000"),
-        "conduit_outflow_24h_usd": Decimal("0"),
+        "sub_7d_amount_usd": Decimal(0),
+        "conduit_inflow_24h_usd": Decimal(20000),
+        "conduit_outflow_24h_usd": Decimal(0),
     }
 
     checkout_count = 0

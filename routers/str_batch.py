@@ -209,8 +209,8 @@ async def transmit_str_batch(
                 logger.exception("STR batch gateway transmission failed for %s", batch_id)
                 try:
                     await mark_str_batch_failed_repo(batch_id, str(tenant_id), conn_factory=get_async_db_conn)
-                except Exception:
-                    pass
+                except Exception as mark_err:  # noqa: BLE001
+                    logger.warning("Failed to mark STR batch %s as FAILED: %s", batch_id, mark_err)
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
                     detail="Regulatory gateway transmission failed.",

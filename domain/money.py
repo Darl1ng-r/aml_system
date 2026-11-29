@@ -13,10 +13,11 @@ Policy (Enterprise Hybrid):
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext  # noqa: F401
-from typing import Any, Mapping
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation, localcontext  # noqa: F401
+from typing import Any
 
 # ISO 4217 currency minor-unit decimal exponents (default = 2)
 CURRENCY_EXPONENTS: Mapping[str, int] = {
@@ -157,9 +158,9 @@ def to_decimal(
         raise InvalidMoneyError(
             f"{field_name} magnitude {dec} exceeds maximum ledger capacity ({max_magnitude})"
         )
-    if not allow_negative and dec < Decimal("0"):
+    if not allow_negative and dec < Decimal(0):
         raise InvalidMoneyError(f"{field_name} cannot be negative (got {dec})")
-    if not allow_zero and dec == Decimal("0"):
+    if not allow_zero and dec == Decimal(0):
         raise InvalidMoneyError(f"{field_name} must be strictly positive (got {dec})")
 
     return dec
@@ -195,7 +196,7 @@ def parse_decimal_amount(
 
 
 def quantize_amount(
-    amount: Decimal | str | int | float,
+    amount: Decimal | str | float,
     currency: str = "USD",
     *,
     rounding: str = ROUND_HALF_EVEN,
@@ -224,10 +225,10 @@ def invert_fx_rate(base_to_quote_rate: Any) -> Decimal:
     try:
         with localcontext() as ctx:
             ctx.prec = 60
-            inverted = (Decimal("1") / rate_dec).quantize(FX_RATE_QUANTUM, rounding=ROUND_HALF_EVEN)
+            inverted = (Decimal(1) / rate_dec).quantize(FX_RATE_QUANTUM, rounding=ROUND_HALF_EVEN)
     except InvalidOperation as exc:
         raise InvalidMoneyError(f"cannot invert extreme FX rate: {rate_dec}") from exc
-    if inverted <= Decimal("0"):
+    if inverted <= Decimal(0):
         raise InvalidMoneyError(f"inverted FX rate underflowed to zero for rate {rate_dec}")
     return inverted
 
@@ -246,11 +247,11 @@ class Money:
         object.__setattr__(self, "amount", dec)
 
     @classmethod
-    def of(cls, amount: Decimal | str | int | float, currency: str = "USD") -> "Money":
+    def of(cls, amount: Decimal | str | float, currency: str = "USD") -> Money:
         return cls(amount=to_decimal(amount, field_name="amount"), currency=currency)
 
     @classmethod
-    def from_minor_units(cls, minor_units: int, currency: str = "USD") -> "Money":
+    def from_minor_units(cls, minor_units: int, currency: str = "USD") -> Money:
         if isinstance(minor_units, bool) or not isinstance(minor_units, int):
             raise InvalidMoneyError(f"minor_units must be an integer, got {minor_units!r}")
         curr = normalize_currency(currency)
@@ -262,21 +263,21 @@ class Money:
         quantized = self.quantize(rounding=rounding)
         return int((quantized.amount * (Decimal(10) ** exp)).to_integral_exact())
 
-    def quantize(self, *, rounding: str = ROUND_HALF_EVEN) -> "Money":
+    def quantize(self, *, rounding: str = ROUND_HALF_EVEN) -> Money:
         return Money(quantize_amount(self.amount, self.currency, rounding=rounding), self.currency)
 
-    def _assert_same_currency(self, other: "Money") -> None:
+    def _assert_same_currency(self, other: Money) -> None:
         if self.currency != other.currency:
             raise InvalidMoneyError(
                 f"Cannot combine different currencies without explicit FX conversion: "
                 f"{self.currency} vs {other.currency}"
             )
 
-    def __add__(self, other: "Money") -> "Money":
+    def __add__(self, other: Money) -> Money:
         self._assert_same_currency(other)
         return Money(self.amount + other.amount, self.currency)
 
-    def __sub__(self, other: "Money") -> "Money":
+    def __sub__(self, other: Money) -> Money:
         self._assert_same_currency(other)
         return Money(self.amount - other.amount, self.currency)
 
@@ -296,9 +297,9 @@ class FxConversionResult:
 
 
 def convert_money(
-    amount: Decimal | str | int | float,
+    amount: Decimal | str | float,
     currency: str,
-    fx_rate_to_base: Decimal | str | int | float,
+    fx_rate_to_base: Decimal | str | float,
     *,
     base_currency: str = "USD",
     source: str = "ISO_FALLBACK",
@@ -320,7 +321,7 @@ def convert_money(
             quantized_rate = rate_dec.quantize(FX_RATE_QUANTUM, rounding=ROUND_HALF_EVEN)
     except InvalidOperation as exc:
         raise InvalidMoneyError(f"cannot quantize FX rate {rate_dec}") from exc
-    if quantized_rate <= Decimal("0"):
+    if quantized_rate <= Decimal(0):
         raise InvalidMoneyError(f"FX rate {rate_dec} quantized to non-positive value ({quantized_rate})")
 
     if src_curr == dst_curr and quantized_rate == Decimal("1.00000000"):
@@ -330,7 +331,7 @@ def convert_money(
             original_currency=src_curr,
             amount_base=converted,
             base_currency=dst_curr,
-            fx_rate_applied=Decimal("1"),
+            fx_rate_applied=Decimal(1),
             source="SAME_CURRENCY",
             quoted_at=quoted_at,
             rounding_mode=rounding,

@@ -143,7 +143,7 @@ async def _screen_corporate_and_ubos(company_name: str, ubos: list[UboDetail]) -
             if ubo_screen.get("match_found"):
                 corp_risk_score = 0.95
                 break
-    except Exception as ex_es:
+    except Exception as ex_es:  # noqa: BLE001
         logger.warning("Sanctions screening failed during corporate onboarding: %s", ex_es)
         corp_risk_score = 1.0
         corp_screening_failed = True

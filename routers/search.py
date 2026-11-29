@@ -8,7 +8,7 @@ All PostgreSQL SQL lives in `repositories/analytics_repo.py`.
 
 import asyncio
 import logging
-from typing import Any, Dict, List
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 
@@ -35,13 +35,13 @@ async def global_search(
         RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])
     ),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Searches Accounts, Cases, Alerts, and SAR Drafts in parallel under strict tenant RLS."""
     tenant_id = enforce_tenant_data_scope(current_user)
     escaped_q = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     pattern = f"%{escaped_q}%"
 
-    async def _search_accounts() -> List[Dict[str, Any]]:
+    async def _search_accounts() -> list[dict[str, Any]]:
         try:
             rows = await search_accounts_global_repo(
                 tenant_id=str(tenant_id),
@@ -60,11 +60,11 @@ async def global_search(
                 }
                 for r in rows
             ]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug("Global search accounts error: %s", exc)
             return []
 
-    async def _search_cases() -> List[Dict[str, Any]]:
+    async def _search_cases() -> list[dict[str, Any]]:
         try:
             rows = await search_cases_global_repo(
                 tenant_id=str(tenant_id),
@@ -83,11 +83,11 @@ async def global_search(
                 }
                 for r in rows
             ]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug("Global search cases error: %s", exc)
             return []
 
-    async def _search_alerts() -> List[Dict[str, Any]]:
+    async def _search_alerts() -> list[dict[str, Any]]:
         try:
             rows = await search_alerts_global_repo(
                 tenant_id=str(tenant_id),
@@ -106,11 +106,11 @@ async def global_search(
                 }
                 for r in rows
             ]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug("Global search alerts error: %s", exc)
             return []
 
-    async def _search_sars() -> List[Dict[str, Any]]:
+    async def _search_sars() -> list[dict[str, Any]]:
         try:
             rows = await search_sars_global_repo(
                 tenant_id=str(tenant_id),
@@ -129,7 +129,7 @@ async def global_search(
                 }
                 for r in rows
             ]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug("Global search sars error: %s", exc)
             return []
 

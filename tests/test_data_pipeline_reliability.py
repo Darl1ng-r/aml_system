@@ -24,29 +24,29 @@ import json
 import os
 import tempfile
 import uuid
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
-from main import app
-from services.auth import create_access_token
-from services.iso20022 import parse_pacs008_message
-from services.behavioral import calculate_customer_baseline, _build_default_baseline
-from services.evidence_storage import LocalEvidenceBackend, get_evidence_storage_backend
-from services.siem_forwarder import siem_service, dispatch_siem_outbox_event
-from services.webhooks import dispatch_webhook_outbox_event
-from services.str_batch_engine import STRBatchEngine
 from database.outbox import (
-    record_outbox_event,
+    OutboxRelayEngine,
     fetch_pending_outbox_events,
     mark_outbox_event_failed,
-    OutboxRelayEngine,
+    record_outbox_event,
 )
+from main import app
 from observability.middleware import correlation_id_var
 from scripts.sync_worker import _process_single_message, sync_transaction_to_neo4j
-from workers.scoring_worker import score_transaction, process_raw_message
+from services.auth import create_access_token
+from services.behavioral import _build_default_baseline, calculate_customer_baseline
+from services.evidence_storage import LocalEvidenceBackend, get_evidence_storage_backend
+from services.iso20022 import parse_pacs008_message
+from services.siem_forwarder import dispatch_siem_outbox_event, siem_service
+from services.str_batch_engine import STRBatchEngine
+from services.webhooks import dispatch_webhook_outbox_event
+from workers.scoring_worker import process_raw_message, score_transaction
 
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
 
@@ -247,7 +247,7 @@ async def test_v02_rfi_upload_uses_put_object_canonical_columns_and_cleans_up_on
     raw_token, _ = generate_rfi_token(TENANT_ID)
     rfi_id = uuid.uuid4()
     case_id = uuid.uuid4()
-    expires = datetime.now(timezone.utc) + timedelta(days=2)
+    expires = datetime.now(UTC) + timedelta(days=2)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         real_backend = LocalEvidenceBackend(tmpdir)
@@ -362,8 +362,8 @@ async def test_v03_siem_forward_event_writes_outbox_and_dispatches_https():
 @pytest.mark.asyncio
 async def test_v04_neo4j_corporate_onboarding_and_alert_graph_scope_by_tenant_id():
     """Corporate Neo4j MERGE and alert graph MATCH queries must scope Company, Account, and Person by tenant_id."""
-    from routers.onboarding import _persist_neo4j_corporate_graph, CorporateOnboard, UboDetail
     from routers.alerts import _build_alert_graph_from_neo4j
+    from routers.onboarding import CorporateOnboard, UboDetail, _persist_neo4j_corporate_graph
 
     captured_cyphers = []
     mock_session = AsyncMock()
@@ -590,7 +590,7 @@ async def test_v08_sync_worker_parses_z_timestamp_strictly_utc():
             mock_driver,
         )
         assert ok is True
-        expected_epoch = int(datetime(2026, 11, 24, 0, 0, 0, tzinfo=timezone.utc).timestamp())
+        expected_epoch = int(datetime(2026, 11, 24, 0, 0, 0, tzinfo=UTC).timestamp())
         assert captured_params["epoch"] == expected_epoch
         assert captured_params["amount_base_usd"] == pytest.approx(108.0)
 

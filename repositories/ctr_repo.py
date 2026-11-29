@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Mapping, Optional
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from typing import Any
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from domain.state_machine import CTRFilingStatus, validate_ctr_transition_pure
@@ -25,8 +26,8 @@ async def list_ctr_filings_repo(
     tenant_id: Any,
     limit: int,
     offset: int,
-    status_filter: Optional[str] = None,
-    cursor: Optional[str] = None,
+    status_filter: str | None = None,
+    cursor: str | None = None,
 ) -> list[Any]:
     from database.pagination import decode_keyset_cursor, validate_legacy_offset
 
@@ -101,7 +102,7 @@ async def submit_ctr_filing_atomic(
     ctr_uuid: uuid.UUID,
     tenant_id: Any,
     current_user: Mapping[str, Any],
-) -> Optional[dict[str, Any]]:
+) -> dict[str, Any] | None:
     """
     Atomically locks the CTR record `FOR UPDATE`, validates `PENDING -> FILED` via
     the pure domain FSM, assigns an immutable FinCEN CTR tracking ID, and writes a
@@ -111,7 +112,7 @@ async def submit_ctr_filing_atomic(
     Raises `CorruptedDomainStateError` or `DomainStateTransitionError` on illegal transitions.
     """
     tenant_uuid = uuid.UUID(str(tenant_id))
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     tracking_id = f"CTR-{now_utc.year}-{uuid.uuid4().hex[:10].upper()}"
     user_uuid = uuid.UUID(str(current_user["id"])) if current_user.get("id") else None
     username = str(current_user.get("username") or "mlro")

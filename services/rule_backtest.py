@@ -16,9 +16,9 @@ import json
 import logging
 import uuid
 from collections import defaultdict, deque
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from database.postgres import get_async_db_read_conn
 from domain.money import quantize_amount, to_decimal
@@ -63,15 +63,15 @@ def _dec(val: Any, default: str = "0") -> Decimal:
 
 def evaluate_rule_on_tx_row(
     rule_name: str,
-    cfg: Dict[str, Any],
-    tx: Dict[str, Any],
-    sender_24h_sum: Decimal | float = Decimal("0"),
+    cfg: dict[str, Any],
+    tx: dict[str, Any],
+    sender_24h_sum: Decimal | float = Decimal(0),
     sender_7d_sub_count: int = 0,
-    sender_7d_sub_sum: Decimal | float = Decimal("0"),
+    sender_7d_sub_sum: Decimal | float = Decimal(0),
     *,
     sender_24h_count: int | None = None,
-    sender_24h_prior_amounts: Optional[List[Decimal]] = None,
-) -> Tuple[bool, str]:
+    sender_24h_prior_amounts: list[Decimal] | None = None,
+) -> tuple[bool, str]:
     """
     Pure single-rule evaluator delegating to `domain/rules_core.py` for 100% math
     parity (exact Decimal ROUND_HALF_UP thresholds, min_tx_count, abs() TBML variance).
@@ -84,7 +84,7 @@ def evaluate_rule_on_tx_row(
     raw_base = tx.get("amount_base_usd")
     raw_amt = raw_base if raw_base is not None else tx.get("amount")
     amount_raw = _dec(raw_amt, "0")
-    if amount_raw < Decimal("0"):
+    if amount_raw < Decimal(0):
         return False, ""
     amount = quantize_amount(amount_raw, "USD", rounding=ROUND_HALF_UP)
 
@@ -120,14 +120,14 @@ def evaluate_rule_on_tx_row(
             if sender_24h_count is not None
             else (2 if sum_24h > amount else 1)
         )
-        if Decimal("0") < amount < threshold and sum_24h >= threshold and effective_count >= min_tx_count:
+        if Decimal(0) < amount < threshold and sum_24h >= threshold and effective_count >= min_tx_count:
             return True, f"24h_sum={sum_24h:.2f} >= threshold={threshold:.2f} count={effective_count} >= {min_tx_count}"
         return False, ""
 
     if rname == "STRUCTURING_EXTENDED_7D":
         # Note: sender_7d_sub_count & sender_7d_sub_sum may already include the current tx when called from replay
         prior_count = max(0, int(sender_7d_sub_count) - 1) if sender_7d_sub_count > 0 else 0
-        prior_sum = max(Decimal("0"), sum_7d - amount) if sum_7d >= amount else sum_7d
+        prior_sum = max(Decimal(0), sum_7d - amount) if sum_7d >= amount else sum_7d
         snap = AccountRuleSnapshot(sub_7d_count=prior_count, sub_7d_amount_usd=prior_sum)
         hits = check_structuring_extended_7d_pure(wrapped_cfg, amount, Decimal("1.00"), snap)
         if hits:
@@ -137,10 +137,10 @@ def evaluate_rule_on_tx_row(
     if rname == "AMOUNT_ANOMALY_HEURISTICS":
         priors = list(sender_24h_prior_amounts or [])
         threshold_ref = _dec(cfg.get("just_below_max", "10000.00"), "10000.00")
-        ent_below = ([amount] if Decimal("0") < amount < threshold_ref else []) + [
-            p for p in priors if Decimal("0") < p < threshold_ref
+        ent_below = ([amount] if Decimal(0) < amount < threshold_ref else []) + [
+            p for p in priors if Decimal(0) < p < threshold_ref
         ]
-        total_ent = sum(ent_below, Decimal("0"))
+        total_ent = sum(ent_below, Decimal(0))
         hits = check_amount_anomaly_pure(wrapped_cfg, amount_raw, total_ent, ent_below)
         if hits:
             return True, f"amount_anomaly={','.join(hits)} amount={amount:.2f}"
@@ -182,11 +182,11 @@ def evaluate_rule_on_tx_row(
 class _SlidingDecimalWindow:
     """O(1)-amortized sliding time window maintaining exact Decimal running sum & entries."""
 
-    __slots__ = ("_entries", "_sum", "_delta")
+    __slots__ = ("_delta", "_entries", "_sum")
 
     def __init__(self, delta: timedelta) -> None:
-        self._entries: Deque[Tuple[datetime, Decimal]] = deque()
-        self._sum: Decimal = Decimal("0")
+        self._entries: deque[tuple[datetime, Decimal]] = deque()
+        self._sum: Decimal = Decimal(0)
         self._delta = delta
 
     def evict_before(self, now: datetime) -> None:
@@ -207,11 +207,11 @@ class _SlidingDecimalWindow:
     def count(self) -> int:
         return len(self._entries)
 
-    def prior_amounts(self) -> List[Decimal]:
+    def prior_amounts(self) -> list[Decimal]:
         return [amt for _, amt in self._entries]
 
 
-def _compute_classification_metrics(tp: int, fp: int, tn: int, fn: int) -> Dict[str, Any]:
+def _compute_classification_metrics(tp: int, fp: int, tn: int, fn: int) -> dict[str, Any]:
     precision = round(tp / (tp + fp), 4) if (tp + fp) > 0 else None
     recall = round(tp / (tp + fn), 4) if (tp + fn) > 0 else None
     f1 = (
@@ -233,12 +233,12 @@ def _compute_classification_metrics(tp: int, fp: int, tn: int, fn: int) -> Dict[
 def _run_backtest_replay_sync(
     norm_rule: str,
     lookback_days: int,
-    champion_cfg: Dict[str, Any],
-    challenger_cfg: Dict[str, Any],
-    tx_list: List[Dict[str, Any]],
+    champion_cfg: dict[str, Any],
+    challenger_cfg: dict[str, Any],
+    tx_list: list[dict[str, Any]],
     *,
-    eval_start: Optional[datetime] = None,
-) -> Dict[str, Any]:
+    eval_start: datetime | None = None,
+) -> dict[str, Any]:
     """O(N) pure-CPU Champion vs Challenger replay with configurable windows, warm-up & F1 metrics."""
     champ_thresh = _dec(champion_cfg.get("threshold", "10000.00"), "10000.00")
     chall_thresh = _dec(challenger_cfg.get("threshold", "10000.00"), "10000.00")
@@ -250,16 +250,16 @@ def _run_backtest_replay_sync(
     champ_win_d = max(1, int(champion_cfg.get("window_days", 7)))
     chall_win_d = max(1, int(challenger_cfg.get("window_days", 7)))
 
-    champ_24h_windows: Dict[str, _SlidingDecimalWindow] = defaultdict(
+    champ_24h_windows: dict[str, _SlidingDecimalWindow] = defaultdict(
         lambda: _SlidingDecimalWindow(timedelta(hours=champ_win_h))
     )
-    chall_24h_windows: Dict[str, _SlidingDecimalWindow] = defaultdict(
+    chall_24h_windows: dict[str, _SlidingDecimalWindow] = defaultdict(
         lambda: _SlidingDecimalWindow(timedelta(hours=chall_win_h))
     )
-    champ_7d_windows: Dict[str, _SlidingDecimalWindow] = defaultdict(
+    champ_7d_windows: dict[str, _SlidingDecimalWindow] = defaultdict(
         lambda: _SlidingDecimalWindow(timedelta(days=champ_win_d))
     )
-    chall_7d_windows: Dict[str, _SlidingDecimalWindow] = defaultdict(
+    chall_7d_windows: dict[str, _SlidingDecimalWindow] = defaultdict(
         lambda: _SlidingDecimalWindow(timedelta(days=chall_win_d))
     )
 
@@ -267,8 +267,8 @@ def _run_backtest_replay_sync(
     challenger_hits = 0
     evaluated_count = 0
     warmup_count = 0
-    newly_triggered: List[Dict[str, Any]] = []
-    suppressed: List[Dict[str, Any]] = []
+    newly_triggered: list[dict[str, Any]] = []
+    suppressed: list[dict[str, Any]] = []
     captured_historical_sars = 0
     missed_historical_sars = 0
     avoided_false_positives = 0
@@ -280,12 +280,12 @@ def _run_backtest_replay_sync(
 
     for tx in tx_list:
         sender_key = str(tx.get("sender_account_id") or "")
-        ts = tx.get("timestamp") or datetime.now(timezone.utc)
+        ts = tx.get("timestamp") or datetime.now(UTC)
         if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=timezone.utc)
+            ts = ts.replace(tzinfo=UTC)
         raw_base = tx.get("amount_base_usd")
         amt_raw = _dec(raw_base if raw_base is not None else tx.get("amount"), "0")
-        amt = quantize_amount(amt_raw, "USD", rounding=ROUND_HALF_UP) if amt_raw >= Decimal("0") else Decimal("0")
+        amt = quantize_amount(amt_raw, "USD", rounding=ROUND_HALF_UP) if amt_raw >= Decimal(0) else Decimal(0)
 
         c24 = champ_24h_windows[sender_key]
         x24 = chall_24h_windows[sender_key]
@@ -301,9 +301,9 @@ def _run_backtest_replay_sync(
         c24_priors = c24.prior_amounts()
         x24_priors = x24.prior_amounts()
 
-        if Decimal("0") < amt < champ_thresh:
+        if Decimal(0) < amt < champ_thresh:
             c24.add(ts, amt)
-        if Decimal("0") < amt < chall_thresh:
+        if Decimal(0) < amt < chall_thresh:
             x24.add(ts, amt)
         if champ_min_sub <= amt < champ_thresh:
             c7.add(ts, amt)
@@ -416,10 +416,10 @@ def _run_backtest_replay_sync(
 async def backtest_rule_config(
     tenant_id: str,
     rule_name: str,
-    candidate_config: Dict[str, Any],
+    candidate_config: dict[str, Any],
     lookback_days: int = 30,
     sample_limit: int = 2000,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Executes read-only Champion vs. Challenger replay across the most recent historical
     tenant transactions (plus 7-day warm-up prefix) to measure precision, recall, F1,
@@ -429,12 +429,12 @@ async def backtest_rule_config(
     lookback_days = max(1, min(int(lookback_days), 180))
     sample_limit = max(10, min(int(sample_limit), 5000))
 
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     eval_start = now_utc - timedelta(days=lookback_days)
     warmup_cutoff = eval_start - timedelta(days=7)
 
     default_rules = get_rules_config().get("rules", {})
-    champion_cfg: Dict[str, Any] = dict(default_rules.get(norm_rule, {"enabled": True}))
+    champion_cfg: dict[str, Any] = dict(default_rules.get(norm_rule, {"enabled": True}))
 
     async with get_async_db_read_conn(tenant_id=tenant_id) as conn:
         row_cfg = await conn.fetchrow(
@@ -502,16 +502,16 @@ async def evaluate_shadow_rules(
     transaction_id: str | uuid.UUID,
     sender_account_id: str | uuid.UUID | None,
     amount_base_usd: float | Decimal,
-    country: Optional[str] = None,
-    channel: Optional[str] = None,
-) -> List[str]:
+    country: str | None = None,
+    channel: str | None = None,
+) -> list[str]:
     """
     Evaluates tenant rules in `SHADOW` mode (or with a non-null `shadow_config`)
     and writes matches into `rule_shadow_hits` without emitting live analyst alerts.
     Loads live 24h & 7d sub-threshold aggregates in ONE query ONLY when a structuring
     shadow rule is present.
     """
-    matched_shadow_rules: List[str] = []
+    matched_shadow_rules: list[str] = []
     try:
         rows = await conn.fetch(
             """
@@ -572,10 +572,10 @@ async def evaluate_shadow_rules(
                     tx_uuid,
                 )
                 if agg_row:
-                    sum_24h = _dec(agg_row["prior_24h_sum"], "0") + (amt_dec if amt_dec < Decimal("10000") else Decimal("0"))
-                    cnt_24h = int(agg_row["prior_24h_count"] or 0) + (1 if Decimal("0") < amt_dec < Decimal("10000") else 0)
-                    sum_7d = _dec(agg_row["prior_7d_sum"], "0") + (amt_dec if Decimal("2500") <= amt_dec < Decimal("10000") else Decimal("0"))
-                    cnt_7d = int(agg_row["prior_7d_count"] or 0) + (1 if Decimal("2500") <= amt_dec < Decimal("10000") else 0)
+                    sum_24h = _dec(agg_row["prior_24h_sum"], "0") + (amt_dec if amt_dec < Decimal(10000) else Decimal(0))
+                    cnt_24h = int(agg_row["prior_24h_count"] or 0) + (1 if Decimal(0) < amt_dec < Decimal(10000) else 0)
+                    sum_7d = _dec(agg_row["prior_7d_sum"], "0") + (amt_dec if Decimal(2500) <= amt_dec < Decimal(10000) else Decimal(0))
+                    cnt_7d = int(agg_row["prior_7d_count"] or 0) + (1 if Decimal(2500) <= amt_dec < Decimal(10000) else 0)
             except Exception as agg_err:
                 logger.debug("Shadow structuring aggregate query bypassed: %s", agg_err)
 

@@ -9,8 +9,9 @@ spoofing and IP-based denial-of-service vectors.
 import ipaddress
 import logging
 import os
-from starlette.types import ASGIApp, Receive, Scope, Send
+
 from fastapi import Request
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
 

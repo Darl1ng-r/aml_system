@@ -29,7 +29,7 @@ import json
 import os
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -372,7 +372,7 @@ async def test_authn02_oidc_callback_blocks_missing_state_cookie_and_unverified_
             "iss": issuer,
             "sub": "attacker-sub",
             "aud": "cid-1",
-            "exp": int((datetime.now(timezone.utc) + timedelta(minutes=5)).timestamp()),
+            "exp": int((datetime.now(UTC) + timedelta(minutes=5)).timestamp()),
             "nonce": nonce_2,
             "email": "admin@bank.com",
             "email_verified": False,
@@ -425,9 +425,8 @@ async def test_authn07_oidc_discovery_blocks_nested_ssrf_endpoints():
     async def fake_get(self, url, **kwargs):
         return EvilDiscoveryResp()
 
-    with patch.object(httpx.AsyncClient, "get", new=fake_get):
-        with pytest.raises(ValueError):
-            await fetch_oidc_discovery("https://evil-idp.example.invalid")
+    with patch.object(httpx.AsyncClient, "get", new=fake_get), pytest.raises(ValueError):
+        await fetch_oidc_discovery("https://evil-idp.example.invalid")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -535,7 +534,7 @@ def test_authn04_strict_jwt_algorithm_enforcement_rejects_hs256_when_rs256_requi
             "sub": str(uuid.uuid4()),
             "role": "SUPER_ADMIN",
             "tenant_id": TENANT_A,
-            "exp": datetime.now(timezone.utc) + timedelta(minutes=10),
+            "exp": datetime.now(UTC) + timedelta(minutes=10),
         },
         "default_development_secret_change_in_prod",
         algorithm="HS256",

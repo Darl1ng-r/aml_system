@@ -10,10 +10,11 @@ and marks them as PUBLISHED once confirmed by the broker.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -23,9 +24,9 @@ async def record_outbox_event(
     aggregate_type: str,
     aggregate_id: str,
     event_type: str,
-    payload: Dict[str, Any],
-    tenant_id: Optional[str] = None,
-    headers: Optional[Dict[str, str]] = None,
+    payload: dict[str, Any],
+    tenant_id: str | None = None,
+    headers: dict[str, str] | None = None,
 ) -> str:
     """
     Atomically records an event into the transactional outbox.
@@ -36,13 +37,11 @@ async def record_outbox_event(
 
     # Propagate request Correlation-ID across async worker boundaries (T-06)
     if "correlation_id" not in headers_dict:
-        try:
+        with contextlib.suppress(ImportError, LookupError, AttributeError):
             from observability.middleware import correlation_id_var
             cid = correlation_id_var.get()
             if cid:
                 headers_dict["correlation_id"] = cid
-        except Exception:
-            pass
 
     # Automatically capture OpenTelemetry traceparent if not explicitly supplied
     if "traceparent" not in headers_dict:
@@ -53,8 +52,8 @@ async def record_outbox_event(
             if ctx.is_valid:
                 traceparent = f"00-{ctx.trace_id:032x}-{ctx.span_id:016x}-{ctx.trace_flags:02x}"
                 headers_dict["traceparent"] = traceparent
-        except Exception:
-            pass
+        except Exception as trace_exc:  # noqa: BLE001
+            logger.debug("Skipping outbox traceparent injection: %s", trace_exc)
 
     # Normalize tenant_id if provided
     tid_param = tenant_id if tenant_id else None
@@ -87,8 +86,8 @@ async def record_outbox_event(
 
 
 async def fetch_pending_outbox_events(
-    conn, limit: int = 50, lease_id: Optional[str] = None
-) -> List[Dict[str, Any]]:
+    conn, limit: int = 50, lease_id: str | None = None
+) -> list[dict[str, Any]]:
     """
     Fetches up to `limit` pending outbox events using SKIP LOCKED concurrency protection
     and atomically transitions them to 'PROCESSING' with a lease_id and timestamp inside
@@ -246,14 +245,14 @@ class OutboxRelayEngine:
         self._running = False
         self._last_prune_time = 0.0
 
-    async def _wait_for_next_poll(self, shutdown_event: Optional[asyncio.Event]) -> bool:
+    async def _wait_for_next_poll(self, shutdown_event: asyncio.Event | None) -> bool:
         if not shutdown_event:
             await asyncio.sleep(self.poll_interval)
             return False
         try:
             await asyncio.wait_for(shutdown_event.wait(), timeout=self.poll_interval)
             return True
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return False
 
     async def _fetch_pending_batch(self, pool: Any) -> list[dict]:
@@ -362,7 +361,7 @@ class OutboxRelayEngine:
             async with sem:
                 try:
                     return await asyncio.wait_for(self._publish_single_event(ev), timeout=15.0)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     logger.warning("Outbox event %s dispatch timed out after 15s", eid)
                     return eid, False, "Event dispatch timed out after 15s"
 
@@ -387,7 +386,7 @@ class OutboxRelayEngine:
                     await prune_published_outbox_events(
                         conn, retention_hours=self.retention_hours
                     )
-            except Exception as prune_exc:
+            except Exception as prune_exc:  # noqa: BLE001
                 logger.warning("Error during periodic outbox pruning: %s", prune_exc)
 
     async def _execute_relay_cycle(self, pool: Any) -> int:
@@ -396,8 +395,8 @@ class OutboxRelayEngine:
             try:
                 from observability.prometheus import set_outbox_pending_events
                 set_outbox_pending_events(len(events))
-            except Exception:
-                pass
+            except Exception as metric_exc:  # noqa: BLE001
+                logger.debug("Failed to record outbox pending metric: %s", metric_exc)
             if events:
                 processed_count = await self._dispatch_events_batch(pool, events)
             else:
@@ -408,7 +407,7 @@ class OutboxRelayEngine:
             logger.exception("Outbox relay loop encountered error")
             return 0
 
-    async def run(self, shutdown_event: Optional[asyncio.Event] = None):
+    async def run(self, shutdown_event: asyncio.Event | None = None):
         self._running = True
         logger.info(f"Starting Transactional Outbox Relay Engine ({self.worker_id})...")
         import database.postgres as _pg
@@ -430,9 +429,8 @@ class OutboxRelayEngine:
 
                 processed_count = await self._execute_relay_cycle(pool)
 
-                if processed_count < self.batch_size:
-                    if await self._wait_for_next_poll(shutdown_event):
-                        break
+                if processed_count < self.batch_size and await self._wait_for_next_poll(shutdown_event):
+                    break
         except asyncio.CancelledError:
             self._running = False
             logger.info("Transactional Outbox Relay Engine task cancelled.")

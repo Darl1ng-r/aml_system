@@ -10,7 +10,8 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from typing import Any, Callable, Mapping, Optional
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from fastapi import HTTPException, status
 
@@ -48,7 +49,7 @@ async def patch_rule_config_atomic(
     payload: Any,
     request: Any,
     user_id: Any,
-    user_uuid: Optional[uuid.UUID],
+    user_uuid: uuid.UUID | None,
     username: str,
     actor_role: str,
     compute_updates_fn: Callable[[Any, Any], tuple[bool, dict, int]],
@@ -158,7 +159,7 @@ async def patch_rule_config_atomic(
                 tenant_id=str(tenant_id),
                 details={"rule_name": rule_name, "version": new_version, "enabled": new_enabled, "mode": new_mode},
             )
-        except Exception as audit_err:
+        except Exception as audit_err:  # noqa: BLE001
             logger.warning("Transactional audit write skipped in patch_rule: %s", audit_err)
 
         from services.cache_aside import build_cache_key, record_cache_invalidation_outbox
@@ -174,7 +175,7 @@ async def patch_rule_config_atomic(
                 tenant_id=str(tenant_id),
                 namespace="rules_config",
             )
-        except Exception as inv_err:
+        except Exception as inv_err:  # noqa: BLE001
             logger.debug("Outbox cache invalidation skipped in patch_rule: %s", inv_err)
 
     # Strictly POST-COMMIT cache invalidation (never before COMMIT!)
@@ -238,7 +239,7 @@ async def persist_global_rules_config_atomic(
     *,
     payload: Mapping[str, Any],
     current_user: Mapping[str, Any],
-    tenant_id: Optional[str],
+    tenant_id: str | None,
     conn_factory: Any = None,
 ) -> None:
     factory = conn_factory or get_async_db_conn
@@ -263,5 +264,5 @@ async def persist_global_rules_config_atomic(
                 tenant_id=tenant_id,
                 details={"rule_keys": list((payload.get("rules") or {}).keys())},
             )
-        except Exception:
-            pass
+        except Exception as audit_err:  # noqa: BLE001
+            logger.warning("Transactional audit write skipped in save_rules_config: %s", audit_err)

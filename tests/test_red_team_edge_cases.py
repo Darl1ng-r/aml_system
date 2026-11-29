@@ -11,11 +11,12 @@ Validates all hardened defenses against:
 7. AUDIT-01: In-transaction crash-proof immutable audit logging.
 """
 
-import pytest
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
+
 import httpx
+import pytest
 
 from main import app
 from routers.screening import levenshtein_ratio, normalize_screening_name
@@ -108,7 +109,7 @@ async def test_receiver_cip_pending_rejected():
                     "receiver_account": "ACC_RECV_UNVERIFIED",
                     "amount": 2500.0,
                     "currency": "USD",
-                    "timestamp": datetime.now(timezone.utc).isoformat()
+                    "timestamp": datetime.now(UTC).isoformat()
                 }
             )
             assert resp.status_code == 400
@@ -177,7 +178,7 @@ async def test_sub_threshold_structuring_triggers_ctr():
                     "amount": 800.0,
                     "currency": "USD",
                     "channel": "CASH",
-                    "timestamp": datetime.now(timezone.utc).isoformat()
+                    "timestamp": datetime.now(UTC).isoformat()
                 }
             )
             assert resp.status_code == 201

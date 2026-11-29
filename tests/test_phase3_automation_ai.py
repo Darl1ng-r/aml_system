@@ -14,16 +14,17 @@ Validates all Phase 3 deliverables across:
 - Phase 3 Frontend route authentication redirects (Task 3.10)
 """
 
-import uuid
 import json
-from datetime import datetime, timezone
+import uuid
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
+
 import httpx
 import pytest
 
 from main import app
-from services.rules import RulesEngine
 from services.auth import create_access_token
+from services.rules import RulesEngine
 
 
 @pytest.fixture
@@ -75,7 +76,7 @@ def auditor_token():
 @pytest.mark.anyio
 async def test_tbml_detection_rule():
     """Verify TRADE_BASED_ML_OVER_UNDER_INVOICING fires on abnormal commodity price variance."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     # 1. High price variance on high-risk commodity (Precious Metals, unit variance 45% > 35%)
     flagged = await RulesEngine.evaluate_transaction(
@@ -111,7 +112,7 @@ async def test_tbml_detection_rule():
 @pytest.mark.anyio
 async def test_crypto_fiat_vasp_structuring_rule():
     """Verify CRYPTO_FIAT_VASP_STRUCTURING flags Travel Rule threshold gaps and rapid conversions."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     # 1. Missing Travel Rule information on amount >= $1,000 via VASP
     flagged_gap = await RulesEngine.evaluate_transaction(
@@ -152,7 +153,7 @@ async def test_cryptographic_audit_hash_chain_verification(auditor_token):
     mock_conn.fetch.return_value = [
         {
             "id": uuid.uuid4(),
-            "created_at": datetime.now(timezone.utc),
+            "created_at": datetime.now(UTC),
             "actor_id": "auditor_user",
             "action": "CONFIG_UPDATE",
             "resource_type": "RULE",
@@ -161,7 +162,7 @@ async def test_cryptographic_audit_hash_chain_verification(auditor_token):
         },
         {
             "id": uuid.uuid4(),
-            "created_at": datetime.now(timezone.utc),
+            "created_at": datetime.now(UTC),
             "actor_id": "mlro_user",
             "action": "APPROVE_SAR",
             "resource_type": "SAR",

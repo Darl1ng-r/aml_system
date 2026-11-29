@@ -1,4 +1,5 @@
 import numpy as np
+
 from services.isolation_forest import IsolationForestScratch, c_factor
 
 

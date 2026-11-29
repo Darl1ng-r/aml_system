@@ -16,11 +16,12 @@ import hmac
 import logging
 import os
 import struct
-from datetime import datetime, timedelta, timezone
-from typing import Any, Protocol, Tuple
+from datetime import UTC, datetime, timedelta
+from typing import Any, Protocol
 from urllib.parse import quote, urlparse
 
 import httpx
+
 from config import settings
 
 logger = logging.getLogger("aml.evidence_storage")
@@ -38,7 +39,7 @@ def compute_sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-async def scan_bytes_for_malware(data: bytes) -> Tuple[bool, str]:
+async def scan_bytes_for_malware(data: bytes) -> tuple[bool, str]:
     """
     Scans uploaded evidence bytes for malware.
     Returns: (is_clean: bool, scan_status_label: str)
@@ -78,9 +79,9 @@ async def scan_bytes_for_malware(data: bytes) -> Tuple[bool, str]:
             writer.close()
             try:
                 await writer.wait_closed()
-            except Exception:
-                pass
-    except Exception as exc:
+            except Exception as close_exc:  # noqa: BLE001
+                logger.debug("ClamAV writer close ignored: %s", close_exc)
+    except Exception as exc:  # noqa: BLE001
         logger.error("ClamAV scan connection failed (%s:%s): %s", host, port, exc)
         if getattr(settings, "is_hardened", settings.is_production):
             return False, "SCAN_UNAVAILABLE_FAIL_CLOSED"
@@ -204,7 +205,7 @@ class S3EvidenceBackend:
         payload: bytes = b"",
         extra_headers: dict[str, str] | None = None,
     ) -> tuple[str, dict[str, str]]:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         amz_date = now.strftime("%Y%m%dT%H%M%SZ")
         date_stamp = now.strftime("%Y%m%d")
         url, host, canonical_uri = self._resolve_object_url_parts(s3_key)
@@ -255,7 +256,7 @@ class S3EvidenceBackend:
             raise ValueError("S3 evidence credentials are required to mint pre-signed URLs.")
 
         ttl = max(PRESIGN_MIN_EXPIRY_SECONDS, min(PRESIGN_MAX_EXPIRY_SECONDS, int(expires_in)))
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         amz_date = now.strftime("%Y%m%dT%H%M%SZ")
         date_stamp = now.strftime("%Y%m%d")
         credential_scope = f"{date_stamp}/{self.region}/s3/aws4_request"
@@ -381,7 +382,7 @@ class S3EvidenceBackend:
             extra["x-amz-server-side-encryption"] = "AES256"
 
         if self.worm_enabled:
-            retain_until = (datetime.now(timezone.utc) + timedelta(days=365 * 5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            retain_until = (datetime.now(UTC) + timedelta(days=365 * 5)).strftime("%Y-%m-%dT%H:%M:%SZ")
             extra["x-amz-object-lock-mode"] = "COMPLIANCE"
             extra["x-amz-object-lock-retain-until-date"] = retain_until
 

@@ -1,18 +1,20 @@
 import json
-import pytest
 from unittest.mock import AsyncMock, patch
+
 import httpx
+import pytest
 import yaml
+
 from main import app
+from observability.logging import JsonFormatter
 from services.auth import hash_password
 from services.mfa import (
-    generate_totp_secret,
-    generate_totp_code,
-    verify_totp_code,
     generate_recovery_codes,
+    generate_totp_code,
+    generate_totp_secret,
     verify_and_consume_recovery_code,
+    verify_totp_code,
 )
-from observability.logging import JsonFormatter
 
 
 def test_totp_generation_and_verification():

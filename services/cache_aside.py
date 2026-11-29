@@ -26,7 +26,8 @@ import math
 import random
 import time
 import uuid
-from typing import Any, Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Any
 
 from database.redis_db import get_async_cache_redis_client
 from observability.prometheus import record_cache_operation
@@ -66,7 +67,7 @@ def build_cache_key(
 def compute_jittered_ttl(base_ttl: int, *, jitter_ratio: float = 0.15) -> int:
     """Applies positive random jitter (+0..jitter_ratio) to prevent cache avalanches."""
     base = max(1, int(base_ttl))
-    spread = max(1, int(round(base * max(0.0, float(jitter_ratio)))))
+    spread = max(1, round(base * max(0.0, float(jitter_ratio))))
     return base + random.randint(0, spread)
 
 
@@ -120,7 +121,7 @@ def _decode_envelope(raw: Any) -> tuple[bool, bool, Any, float, float]:
     text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
     try:
         parsed = json.loads(text)
-    except Exception:
+    except (json.JSONDecodeError, TypeError, ValueError):
         return False, False, None, 0.0, 0.0
 
     if isinstance(parsed, dict) and parsed.get("__sentinel__") == NEGATIVE_SENTINEL:
@@ -164,7 +165,7 @@ class CacheAsideClient:
     async def _get_client(self) -> Any:
         try:
             return await asyncio.wait_for(self._redis_factory(), timeout=self._op_timeout)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug("Cache client unavailable (fail-open): %s", exc)
             return None
 
@@ -173,14 +174,14 @@ class CacheAsideClient:
         try:
             raw = await asyncio.wait_for(client.get(key), timeout=self._op_timeout)
             return True, raw
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug("Cache GET failed open key=%s err=%s", key, exc)
             return False, None
 
     async def _safe_set(self, client: Any, key: str, value: str, *, ttl: int) -> None:
         try:
             await asyncio.wait_for(client.set(key, value, ex=max(1, int(ttl))), timeout=self._op_timeout)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug("Cache SET skipped key=%s err=%s", key, exc)
 
     async def _safe_acquire_lock(self, client: Any, lock_key: str, token: str) -> bool | None:
@@ -192,7 +193,7 @@ class CacheAsideClient:
                     timeout=self._op_timeout,
                 )
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
             return None
 
     async def _safe_release_lock(self, client: Any, lock_key: str, token: str) -> None:
@@ -204,8 +205,8 @@ class CacheAsideClient:
                 )
             else:
                 await asyncio.wait_for(client.delete(lock_key), timeout=self._op_timeout)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Cache lock release skipped key=%s err=%s", lock_key, exc)
 
     def _schedule_per_refresh(
         self,
@@ -251,7 +252,7 @@ class CacheAsideClient:
                         ttl=ttl,
                     )
                 record_cache_operation(namespace, "per_refresh")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 logger.debug("Background PER refresh failed for %s: %s", cache_key, exc)
             finally:
                 await self._safe_release_lock(client, lock_key, token)
@@ -392,7 +393,7 @@ class CacheAsideClient:
             deleted = await asyncio.wait_for(client.delete(*cleaned), timeout=self._op_timeout)
             record_cache_operation(namespace, "invalidate")
             return int(deleted or 0)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("Post-commit cache invalidation failed for %s: %s", cleaned, exc)
             record_cache_operation(namespace, "error_failopen")
             return 0
@@ -451,5 +452,5 @@ async def dispatch_cache_invalidation_outbox_event(event: dict[str, Any]) -> tup
         await asyncio.wait_for(client.delete(*[str(k) for k in keys]), timeout=0.5)
         record_cache_operation(namespace, "outbox_invalidate")
         return True, None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return False, str(exc)

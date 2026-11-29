@@ -5,9 +5,10 @@ Revises: 009
 Create Date: 2026-09-09 17:30:00.000000
 
 """
-from typing import Sequence
-from alembic import op
+from collections.abc import Sequence
+
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.

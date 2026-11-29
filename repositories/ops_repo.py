@@ -12,7 +12,8 @@ import asyncio
 import logging
 import time
 import uuid
-from typing import Any, Callable, Mapping, Optional
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from fastapi import HTTPException, status
 
@@ -108,7 +109,7 @@ async def delete_webhook_atomic(
                 tenant_id=str(tenant_id),
                 details={"deleted": True},
             )
-        except Exception as audit_err:
+        except Exception as audit_err:  # noqa: BLE001
             logger.warning("Transactional audit write skipped in delete_webhook: %s", audit_err)
 
 
@@ -176,7 +177,7 @@ async def create_qa_sample_repo(
 async def fetch_qa_queue_repo(
     *,
     tenant_id: str,
-    status_filter: Optional[str],
+    status_filter: str | None,
     limit: int,
     read_conn_factory: Any = None,
 ) -> tuple[list[Any], Any]:
@@ -306,7 +307,7 @@ async def submit_qa_review_atomic(
                 tenant_id=str(tenant_id),
                 details={"alert_id": str(row["alert_id"]), "decision": decision, "reopened": reopened},
             )
-        except Exception as audit_err:
+        except Exception as audit_err:  # noqa: BLE001
             logger.warning("Transactional audit write skipped in submit_qa_review: %s", audit_err)
 
     return {"alert_id": str(row["alert_id"]), "reopened": reopened}
@@ -317,7 +318,7 @@ async def submit_qa_review_atomic(
 async def list_notifications_repo(
     *,
     tenant_id: str,
-    user_uuid: Optional[uuid.UUID],
+    user_uuid: uuid.UUID | None,
     user_role: str,
     unread_only: bool,
     limit: int,
@@ -359,7 +360,7 @@ async def mark_notification_read_repo(
     *,
     nid: uuid.UUID,
     tenant_id: str,
-    user_uuid: Optional[uuid.UUID],
+    user_uuid: uuid.UUID | None,
     user_role: str,
     conn_factory: Any = None,
 ) -> Any:
@@ -385,7 +386,7 @@ async def mark_notification_read_repo(
 async def mark_all_notifications_read_repo(
     *,
     tenant_id: str,
-    user_uuid: Optional[uuid.UUID],
+    user_uuid: uuid.UUID | None,
     user_role: str,
     conn_factory: Any = None,
 ) -> None:
@@ -474,8 +475,8 @@ async def fetch_queue_health_counts_repo(
                 )
                 if isinstance(alerts_60s, (int, float)):
                     alert_rate_per_sec = round(float(alerts_60s) / 60.0, 2)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Health throughput query degraded: %s", exc)
     return pending_outbox, tx_rate_per_sec, alert_rate_per_sec
 
 
@@ -496,7 +497,7 @@ async def fetch_pep_watchlist_status_repo(
 async def query_pep_entities_pg_repo(
     *,
     name: str,
-    tenant_id: Optional[str],
+    tenant_id: str | None,
     columns: str,
     read_conn_factory: Any = None,
 ) -> list[Any]:

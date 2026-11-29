@@ -7,10 +7,9 @@ Provides text sanitization and security constraints for input fields:
   - Automatic Pydantic Field Sanitization: Trims whitespace and strips dangerous characters.
 """
 
-import re
 import html
+import re
 from typing import Any
-
 
 _HTML_TAG_RE = re.compile(r"<[^<>]*?>")
 # Control characters, ASCII unprintable, and Trojan Source bidirectional override / zero-width characters

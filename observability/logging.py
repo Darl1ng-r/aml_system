@@ -16,8 +16,8 @@ import json
 import logging
 import re
 import sys
-from datetime import datetime, timezone
-from typing import Any, Dict
+from datetime import UTC, datetime
+from typing import Any
 
 from observability.middleware import correlation_id_var, tenant_id_var, user_id_var
 
@@ -50,7 +50,7 @@ def mask_sensitive_text(text: str) -> str:
     return text
 
 
-def sentry_before_send_scrubber(event: Dict[str, Any], hint: Any = None) -> Dict[str, Any]:
+def sentry_before_send_scrubber(event: dict[str, Any], hint: Any = None) -> dict[str, Any]:
     """Sentry before_send hook stripping PII, IBANs, SSNs, JWTs, cookies, and SAR narratives."""
     if not isinstance(event, dict):
         return event
@@ -99,8 +99,8 @@ class JsonFormatter(logging.Formatter):
         raw_message = record.getMessage()
         masked_message = mask_sensitive_text(raw_message)
 
-        log_payload: Dict[str, Any] = {
-            "timestamp": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
+        log_payload: dict[str, Any] = {
+            "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "message": masked_message,
@@ -180,7 +180,7 @@ class _CorrelationFilter(logging.Filter):
             else:
                 record.trace_id = ""
                 record.span_id = ""
-        except Exception:
+        except Exception:  # noqa: BLE001
             record.trace_id = ""
             record.span_id = ""
 
@@ -247,8 +247,8 @@ def log_audit_event(
     try:
         from observability.prometheus import record_audit_event
         record_audit_event(event_type)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).debug("Audit Prometheus metric skipped: %s", exc)
 
     try:
         from services.audit import queue_audit_event
@@ -261,6 +261,6 @@ def log_audit_event(
             tenant_id=tenant_id,
             details=details
         )
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).debug("Async audit queue enqueue skipped: %s", exc)
 

@@ -18,8 +18,9 @@ import functools
 import logging
 import os
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, TypeVar
+from typing import Any, TypeVar
 
 from observability.prometheus import update_executor_active_tasks
 
@@ -109,7 +110,7 @@ def shutdown_compute_executors(wait: bool = False) -> None:
         try:
             ex.shutdown(wait=wait, cancel_futures=True)
             logger.info("Compute bulkhead executor '%s' shut down cleanly.", name)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("Compute bulkhead executor '%s' shutdown error: %s", name, exc)
 
 

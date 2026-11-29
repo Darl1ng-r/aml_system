@@ -1,8 +1,9 @@
-import pytest
 import numpy as np
-from services.isolation_forest import IsolationForestScratch
-from services.dynamic_scorer import compute_dynamic_risk
+import pytest
+
 from database.postgres import get_async_db_conn
+from services.dynamic_scorer import compute_dynamic_risk
+from services.isolation_forest import IsolationForestScratch
 
 
 def test_custom_isolation_forest_algorithm():

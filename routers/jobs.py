@@ -13,7 +13,7 @@ import json
 import logging
 import re
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field, model_validator
@@ -41,7 +41,7 @@ _MAX_JOB_PAYLOAD_DEPTH = 4
 _MAX_JOB_PAYLOAD_BYTES = 32 * 1024
 
 
-def _validate_job_payload_bounds(payload: Dict[str, Any]) -> None:
+def _validate_job_payload_bounds(payload: dict[str, Any]) -> None:
     if len(payload) > _MAX_JOB_PAYLOAD_KEYS:
         raise ValueError(f"Job payload cannot exceed {_MAX_JOB_PAYLOAD_KEYS} top-level keys.")
 
@@ -66,10 +66,10 @@ def _validate_job_payload_bounds(payload: Dict[str, Any]) -> None:
 
 class AsyncJobCreateRequest(BaseModel):
     job_type: str = Field(..., min_length=3, max_length=64)
-    payload: Dict[str, Any] = Field(default_factory=dict)
+    payload: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def validate_typed_payload(self) -> "AsyncJobCreateRequest":
+    def validate_typed_payload(self) -> AsyncJobCreateRequest:
         _validate_job_payload_bounds(self.payload)
         jt = self.job_type.upper().strip()
 
@@ -96,11 +96,10 @@ class AsyncJobCreateRequest(BaseModel):
                 lb = self.payload["lookback_days"]
                 if not isinstance(lb, int) or isinstance(lb, bool) or not (1 <= lb <= 180):
                     raise ValueError("RULE_BACKTEST_ANALYTICS 'lookback_days' must be an integer between 1 and 180.")
-        elif jt == "ALERT_PDF_EXPORT":
-            if "limit" in self.payload:
-                lim = self.payload["limit"]
-                if not isinstance(lim, int) or isinstance(lim, bool) or not (1 <= lim <= 5000):
-                    raise ValueError("ALERT_PDF_EXPORT 'limit' must be an integer between 1 and 5000.")
+        elif jt == "ALERT_PDF_EXPORT" and "limit" in self.payload:
+            lim = self.payload["limit"]
+            if not isinstance(lim, int) or isinstance(lim, bool) or not (1 <= lim <= 5000):
+                raise ValueError("ALERT_PDF_EXPORT 'limit' must be an integer between 1 and 5000.")
 
         return self
 
@@ -108,7 +107,7 @@ class AsyncJobCreateRequest(BaseModel):
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 async def enqueue_async_job(
     body: AsyncJobCreateRequest,
-    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     current_user: dict = Depends(RoleChecker(["ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -158,8 +157,8 @@ async def enqueue_async_job(
 @router.get("")
 async def list_async_jobs(
     limit: int = Query(default=25, ge=1, le=100),
-    cursor: Optional[str] = Query(default=None),
-    status_filter: Optional[str] = Query(default=None, alias="status"),
+    cursor: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
     current_user: dict = Depends(RoleChecker(["ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
@@ -200,7 +199,7 @@ async def get_async_job_status(
     if not job:
         raise HTTPException(status_code=404, detail="Async job not found.")
 
-    download_url: Optional[str] = None
+    download_url: str | None = None
     storage_key = job.get("artifact_storage_key")
     if job["status"] == "COMPLETED" and storage_key and str(storage_key).startswith("s3://"):
         try:
@@ -213,8 +212,8 @@ async def get_async_job_status(
                 download_filename=job.get("artifact_filename"),
             )
             download_url = signed["url"]
-        except Exception:
-            logger.debug("Pre-signed download URL generation skipped for job %s", job_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Pre-signed download URL generation skipped for job %s: %s", job_id, exc)
 
     return {
         **job,

@@ -10,8 +10,9 @@ Validates the following fixes:
 6. Sentry APM settings configuration and graceful initialization
 """
 
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
-from unittest.mock import MagicMock, patch, AsyncMock
 from starlette.requests import Request
 
 

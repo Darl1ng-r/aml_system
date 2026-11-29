@@ -23,8 +23,8 @@ Test matrix:
   T12 _renewal_loop() calls _fetch_all after sleeping
 """
 
-import pytest
 import httpx
+import pytest
 
 try:
     import respx
@@ -99,7 +99,7 @@ async def test_approle_auth_stores_token():
 
 @pytest.mark.asyncio
 async def test_approle_auth_failure_raises_vault_auth_error():
-    from services.vault_client import VaultClient, VaultAuthError
+    from services.vault_client import VaultAuthError, VaultClient
 
     with respx.mock:
         respx.post(APPROLE_LOGIN_URL).mock(

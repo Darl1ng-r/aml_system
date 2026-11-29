@@ -14,7 +14,6 @@ Fallback:  If Redpanda is unreachable, the payload is logged at WARNING
 import asyncio
 import json
 import logging
-from typing import Optional
 
 from config import KAFKA_BOOTSTRAP_SERVERS, TRANSACTIONS_TOPIC
 
@@ -24,7 +23,7 @@ _background_tasks: set[asyncio.Future] = set()
 
 
 # ── OpenTelemetry trace-context helpers ────────────────────────────────────────
-def _inject_trace_headers(correlation_id: Optional[str] = None) -> list[tuple[str, bytes]]:
+def _inject_trace_headers(correlation_id: str | None = None) -> list[tuple[str, bytes]]:
     """Returns Kafka headers carrying the current W3C traceparent and X-Correlation-ID."""
     headers: list[tuple[str, bytes]] = []
     try:
@@ -58,6 +57,7 @@ def build_kafka_security_kwargs() -> dict:
     Supports PLAINTEXT (local dev), SSL (TLS-only), and SASL_SSL (SCRAM-SHA-512 + TLS).
     """
     import os
+
     from config import settings
     from services.tls_manager import get_ssl_context
 
@@ -123,9 +123,9 @@ async def _get_producer():
 
 async def publish_transaction_async(
     transaction_payload: dict,
-    key: Optional[str] = None,
-    topic: Optional[str] = None,
-    correlation_id: Optional[str] = None,
+    key: str | None = None,
+    topic: str | None = None,
+    correlation_id: str | None = None,
 ) -> bool:
     """
     Async version: publishes an event to Redpanda/Kafka.
@@ -173,8 +173,8 @@ async def publish_transaction_async(
 
 def publish_transaction(
     transaction_payload: dict,
-    key: Optional[str] = None,
-    topic: Optional[str] = None
+    key: str | None = None,
+    topic: str | None = None
 ):
     """
     Sync wrapper — called by FastAPI BackgroundTasks (which run in the event loop).

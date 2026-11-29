@@ -14,7 +14,8 @@ import asyncio
 import json
 import logging
 import uuid
-from typing import Any, Callable, Mapping, Optional
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from fastapi import HTTPException, status
 
@@ -214,7 +215,7 @@ async def list_tenant_users_repo(
     tenant_id: str,
     limit: int,
     offset: int,
-    cursor: Optional[str] = None,
+    cursor: str | None = None,
     conn_factory: Any = None,
 ) -> list[Any]:
     from database.pagination import decode_keyset_cursor, validate_legacy_offset
@@ -296,7 +297,7 @@ async def bump_user_token_version_on_compromise_repo(
     sub: str,
     tenant_id: str,
     conn_factory: Any = None,
-) -> Optional[int]:
+) -> int | None:
     factory = _write_factory(conn_factory)
     async with factory(tenant_id=tenant_id, auth_lookup=True) as conn:
         new_ver = await conn.fetchval(
@@ -362,7 +363,7 @@ async def fetch_target_user_for_session_revoke_repo(
 async def fetch_user_mfa_state_repo(
     *,
     user_id: str,
-    tenant_id: Optional[str],
+    tenant_id: str | None,
     conn_factory: Any = None,
 ) -> Any:
     factory = _write_factory(conn_factory)
@@ -376,7 +377,7 @@ async def fetch_user_mfa_state_repo(
 async def enable_user_mfa_repo(
     *,
     user_id: str,
-    tenant_id: Optional[str],
+    tenant_id: str | None,
     encrypted_secret: str,
     hashed_codes: list[str],
     conn_factory: Any = None,
@@ -406,7 +407,7 @@ async def verify_user_mfa_ticket_atomic(
     ticket_key: str,
     attempts_key: str,
     max_attempts: int,
-    decrypt_secret_fn: Callable[[str, Optional[str]], str],
+    decrypt_secret_fn: Callable[[str, str | None], str],
     verify_totp_or_recovery_fn: Callable[..., Any],
     record_failed_login_fn: Callable[..., Any],
     conn_factory: Any = None,
@@ -456,7 +457,7 @@ async def update_user_recovery_codes_tx(conn: Any, user_id: str, remaining_hashe
 async def disable_user_mfa_atomic(
     *,
     user_id: str,
-    tenant_id: Optional[str],
+    tenant_id: str | None,
     username: str,
     password: str,
     verify_password_fn: Callable[[str, str], bool],
@@ -591,7 +592,7 @@ async def fetch_enabled_sso_provider_repo(
     p_uuid: uuid.UUID,
     tenant_id: str,
     read_conn_factory: Any = None,
-) -> Optional[dict[str, Any]]:
+) -> dict[str, Any] | None:
     factory = _read_factory(read_conn_factory)
     async with factory(tenant_id=tenant_id) as conn:
         row = await conn.fetchrow(

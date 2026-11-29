@@ -12,7 +12,8 @@ import asyncio
 import inspect
 import logging
 import uuid
-from typing import Any, Callable, Mapping, Optional
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from fastapi import HTTPException, status
 
@@ -46,9 +47,9 @@ def get_row_field(row: Any, field: str, default: Any = None) -> Any:
 
 def build_alert_filter_clauses(
     tenant_id: Any,
-    severity: Optional[str],
-    status_filter: Optional[str],
-    search: Optional[str],
+    severity: str | None,
+    status_filter: str | None,
+    search: str | None,
 ) -> tuple[str, list[Any], int]:
     where_clauses = ["a.tenant_id = $1"]
     params: list[Any] = [tenant_id]
@@ -83,11 +84,11 @@ async def list_alerts_page_repo(
     tenant_id: Any,
     page: int,
     limit: int,
-    search: Optional[str],
-    severity: Optional[str],
-    status_filter: Optional[str],
+    search: str | None,
+    severity: str | None,
+    status_filter: str | None,
     include_explainability: bool,
-    cursor: Optional[str] = None,
+    cursor: str | None = None,
     read_conn_factory: Any = None,
 ) -> tuple[int, list[Any]]:
     from database.pagination import decode_keyset_cursor, validate_legacy_offset
@@ -160,7 +161,7 @@ async def list_alerts_page_repo(
 async def fetch_alert_sender_receiver_repo(
     *,
     alert_uuid: uuid.UUID,
-    tenant_id: Optional[str],
+    tenant_id: str | None,
     read_conn_factory: Any = None,
 ) -> tuple[str, str]:
     factory = read_conn_factory or get_async_db_read_conn
@@ -185,7 +186,7 @@ async def fetch_alert_pg_graph_rows_repo(
     *,
     sender: str,
     receiver: str,
-    tenant_id: Optional[str],
+    tenant_id: str | None,
     read_conn_factory: Any = None,
 ) -> list[Any]:
     factory = read_conn_factory or get_async_db_read_conn
@@ -362,7 +363,7 @@ async def escalate_alert_atomic(
     *,
     alert_uuid: uuid.UUID,
     tenant_id: Any,
-    user_uuid: Optional[uuid.UUID],
+    user_uuid: uuid.UUID | None,
     username: str,
     justification: str,
     conn_factory: Any = None,
@@ -411,7 +412,7 @@ async def escalate_alert_atomic(
                 username,
                 justification,
             )
-        except Exception as esc_err:
+        except Exception as esc_err:  # noqa: BLE001
             logger.warning("Could not persist alert_escalations entry: %s", esc_err)
 
         correlated_case = None
@@ -449,7 +450,7 @@ async def escalate_alert_atomic(
                         actor_id=user_uuid,
                         actor_username=username,
                     )
-        except Exception as corr_err:
+        except Exception as corr_err:  # noqa: BLE001
             logger.debug("Auto-correlation skipped on escalation: %s", corr_err)
 
         return correlated_case
@@ -460,7 +461,7 @@ async def claim_alert_atomic(
     alert_uuid: uuid.UUID,
     alert_id: str,
     tenant_id: Any,
-    user_uuid: Optional[uuid.UUID],
+    user_uuid: uuid.UUID | None,
     current_user_id: Any,
     validate_fn: Callable[[Any, Any, Any, str], None],
     conn_factory: Any = None,
@@ -599,7 +600,7 @@ async def _fetch_counterparties_tx(conn: Any, sender_id: Any) -> list[dict[str, 
             """,
             sender_id,
         )
-    except Exception as e_cp:
+    except Exception as e_cp:  # noqa: BLE001
         logger.warning("Could not load linked counterparties for alert details: %s", e_cp)
 
     linked_entities = []
@@ -700,7 +701,8 @@ async def fetch_alert_workbench_bundle_repo(
                     )
                     or []
                 )
-            except Exception:
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Optional escalation history lookup skipped: %s", exc)
                 esc_rows = []
             try:
                 ev_val = await _run_optional_query(
@@ -715,7 +717,8 @@ async def fetch_alert_workbench_bundle_repo(
                     )
                 )
                 evidence_count = int(ev_val or 0)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Optional evidence count lookup skipped: %s", exc)
                 evidence_count = 0
 
     return {
@@ -734,7 +737,7 @@ async def bulk_claim_or_assign_alerts_atomic(
     tenant_id: Any,
     alert_uuids: list[uuid.UUID],
     action: str,
-    assignee_username: Optional[str],
+    assignee_username: str | None,
     current_user: Mapping[str, Any],
     conn_factory: Any = None,
 ) -> int:

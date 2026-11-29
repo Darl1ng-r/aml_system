@@ -1,7 +1,9 @@
+from unittest.mock import MagicMock, patch
+
 import pytest
-from unittest.mock import patch, MagicMock
+
 from config import settings
-from services.tls_manager import validate_mtls_configuration, get_ssl_context
+from services.tls_manager import get_ssl_context, validate_mtls_configuration
 
 
 def test_validate_mtls_configuration_disabled():
@@ -17,18 +19,16 @@ def test_validate_mtls_configuration_enabled_missing_certs():
     """When TLS is enabled but certificate files are missing, raise RuntimeError."""
     with patch.object(settings, "enable_tls", True), \
          patch.object(settings, "strict_mtls", False), \
-         patch("os.path.exists", return_value=False):
-        with pytest.raises(RuntimeError, match="mTLS validation failure"):
-            validate_mtls_configuration()
+         patch("os.path.exists", return_value=False), pytest.raises(RuntimeError, match="mTLS validation failure"):
+        validate_mtls_configuration()
 
 
 def test_validate_mtls_configuration_strict_missing_certs():
     """When strict mode is passed, missing certificate files raise RuntimeError."""
     with patch.object(settings, "enable_tls", False), \
          patch.object(settings, "strict_mtls", False), \
-         patch("os.path.exists", return_value=False):
-        with pytest.raises(RuntimeError, match="mTLS validation failure"):
-            validate_mtls_configuration(strict=True)
+         patch("os.path.exists", return_value=False), pytest.raises(RuntimeError, match="mTLS validation failure"):
+        validate_mtls_configuration(strict=True)
 
 
 def test_validate_mtls_configuration_mounted_dir_missing_certs():

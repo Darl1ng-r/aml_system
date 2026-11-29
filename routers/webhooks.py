@@ -8,8 +8,7 @@ All PostgreSQL SQL lives in `repositories/ops_repo.py`.
 
 import logging
 import uuid
-from datetime import datetime, timezone
-from typing import List
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, HttpUrl
@@ -42,7 +41,7 @@ router = APIRouter(prefix="/api/v1/admin/webhooks", tags=["Core-Banking Webhooks
 class WebhookCreateRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=150)
     url: HttpUrl
-    subscribed_events: List[str] = Field(
+    subscribed_events: list[str] = Field(
         default_factory=lambda: ["ACCOUNT_FROZEN", "ACCOUNT_UNFROZEN", "TRANSACTION_HELD", "SAR_FILED"],
         max_length=20,
     )
@@ -211,7 +210,7 @@ async def test_webhook_delivery(
         "event_id": str(uuid.uuid4()),
         "event_type": "WEBHOOK_TEST_PROBE",
         "tenant_id": str(tenant_id),
-        "occurred_at": datetime.now(timezone.utc).isoformat(),
+        "occurred_at": datetime.now(UTC).isoformat(),
         "data": {"message": "AML Sentinel HMAC-SHA256 signed webhook verification probe."},
     }
     ok, http_status, last_error = await deliver_single_webhook(

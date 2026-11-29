@@ -4,7 +4,7 @@ import logging
 import math
 from collections import OrderedDict
 from concurrent.futures import ProcessPoolExecutor
-from datetime import timezone
+from datetime import UTC
 
 import numpy as np
 
@@ -132,7 +132,7 @@ class IsolationForestScratch:
             self.trees.append(tree)
 
         digest = hashlib.sha256(
-            f"{self.n_estimators}:{subsample_size}:{self.seed}:{X.shape}".encode("utf-8")
+            f"{self.n_estimators}:{subsample_size}:{self.seed}:{X.shape}".encode()
             + np.ascontiguousarray(X, dtype=np.float64).tobytes()[:4096]
         ).hexdigest()[:12]
         self.model_version = f"iforest-v2-{digest}"
@@ -235,7 +235,7 @@ def _extract_training_features(rows: list, high_risk_countries: list) -> np.ndar
         receiver_risk = float(row["receiver_risk"]) if row["receiver_risk"] is not None else 0.1
         ts = row["timestamp"]
         if ts.tzinfo is not None:
-            ts = ts.astimezone(timezone.utc)
+            ts = ts.astimezone(UTC)
         hour = ts.hour
 
         is_geo = 0
@@ -331,9 +331,10 @@ async def get_iforest_score(
     if model is None:
         return 0.5
 
-    from services.compute_executor import run_ml_compute
-    from observability.prometheus import record_ml_inference_duration
     import time as _time
+
+    from observability.prometheus import record_ml_inference_duration
+    from services.compute_executor import run_ml_compute
 
     t0 = _time.monotonic()
     try:
@@ -348,7 +349,7 @@ async def get_iforest_score(
         score = await run_ml_compute(model.compute_anomaly_score, x, timeout=1.5)
         record_ml_inference_duration("isolation_forest", "ok", _time.monotonic() - t0)
         return float(score)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         record_ml_inference_duration("isolation_forest", "timeout", _time.monotonic() - t0)
         logger.warning("Isolation Forest inference timed out (1.5s); returning neutral 0.5 fallback.")
         return 0.5

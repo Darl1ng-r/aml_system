@@ -15,16 +15,16 @@ import hashlib
 import logging
 import uuid
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Dict, Any, List
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from database.postgres import get_async_db_conn
 
 logger = logging.getLogger(__name__)
 
 
-def _alert_usd_decimal(alert: Dict[str, Any]) -> Decimal:
+def _alert_usd_decimal(alert: dict[str, Any]) -> Decimal:
     """Single authoritative USD amount extractor shared between XML compilation and DB storage."""
     raw = alert.get("amount_base_usd")
     if raw is None:
@@ -38,11 +38,11 @@ class STRBatchEngine:
     """Engine responsible for compiling, validating, and sealing regulatory STR batch packages."""
 
     @staticmethod
-    def construct_batch_xml(batch_id: str, alerts: List[Dict[str, Any]]) -> str:
+    def construct_batch_xml(batch_id: str, alerts: list[dict[str, Any]]) -> str:
         """Compiles individual alert SAR payloads into a single multi-record Batch Filing Container."""
         root = ET.Element("BatchSuspiciousActivityReport")
         root.set("batch_id", batch_id)
-        root.set("generated_at", datetime.now(timezone.utc).isoformat())
+        root.set("generated_at", datetime.now(UTC).isoformat())
         root.set("total_records", str(len(alerts)))
 
         header = ET.SubElement(root, "BatchHeader")
@@ -52,7 +52,7 @@ class STRBatchEngine:
 
         reports = ET.SubElement(root, "Reports")
         # Sum exact unrounded Decimals first, then quantize once (100% parity with DB total_amount)
-        exact_total_usd = Decimal("0")
+        exact_total_usd = Decimal(0)
 
         for alert in alerts:
             raw_amt_val = alert.get("amount")
@@ -92,7 +92,7 @@ class STRBatchEngine:
         xml_bytes = ET.tostring(root, encoding="utf-8")
         return xml_bytes.decode("utf-8")
 
-    async def generate_batch(self, tenant_id: str) -> Dict[str, Any]:
+    async def generate_batch(self, tenant_id: str) -> dict[str, Any]:
         """
         Queries all un-batched CLOSED_SAR alerts using `FOR UPDATE OF a SKIP LOCKED` (T-05)
         to prevent concurrent duplicate batches, sums exposure strictly in USD (V-06),
@@ -124,14 +124,14 @@ class STRBatchEngine:
                 }
 
             alerts_data = [dict(row) for row in rows]
-            batch_id = f"STR-BATCH-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:8].upper()}"
+            batch_id = f"STR-BATCH-{datetime.now(UTC).strftime('%Y%m%d')}-{uuid.uuid4().hex[:8].upper()}"
             batch_xml = self.construct_batch_xml(batch_id, alerts_data)
 
             # Compute SHA-256 Checksum & USD Decimal sum (identical sum-then-round helper as XML)
             checksum = hashlib.sha256(batch_xml.encode("utf-8")).hexdigest()
             total_amount_dec = sum(
                 (_alert_usd_decimal(r) for r in alerts_data),
-                Decimal("0"),
+                Decimal(0),
             ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             total_amount = float(total_amount_dec)
 
@@ -166,7 +166,7 @@ class STRBatchEngine:
                 "total_amount": total_amount,
                 "checksum": checksum,
                 "status": "GENERATED",
-                "generated_at": datetime.now(timezone.utc).isoformat()
+                "generated_at": datetime.now(UTC).isoformat()
             }
 
 

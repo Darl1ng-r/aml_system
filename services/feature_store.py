@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import logging
 import time
-from decimal import Decimal, ROUND_HALF_EVEN
-from typing import Any, Dict, Optional
+from decimal import ROUND_HALF_EVEN, Decimal
+from typing import Any
 
 from database.redis_db import get_async_redis_client
 from domain.money import InvalidMoneyError, to_decimal
@@ -19,12 +19,12 @@ from domain.money import InvalidMoneyError, to_decimal
 logger = logging.getLogger(__name__)
 
 
-def _feature_key(account_id: str, tenant_id: Optional[str] = None) -> str:
+def _feature_key(account_id: str, tenant_id: str | None = None) -> str:
     tid = str(tenant_id).strip() if tenant_id else "global"
     return f"fs:tx:{tid}:{account_id}"
 
 
-def _parse_member_amount(raw_member: Any) -> Optional[Decimal]:
+def _parse_member_amount(raw_member: Any) -> Decimal | None:
     """Safely decodes bytes/str Redis sorted-set members formatted as `<tx_id>:<amount>` using rsplit."""
     text = raw_member.decode("utf-8", errors="ignore") if isinstance(raw_member, (bytes, bytearray)) else str(raw_member)
     if ":" not in text:
@@ -42,7 +42,7 @@ async def record_transaction_feature_event(
     tx_id: str,
     ts_epoch: float | None = None,
     *,
-    tenant_id: Optional[str] = None,
+    tenant_id: str | None = None,
 ) -> None:
     """
     Appends a validated transaction event to the tenant-scoped account Redis sorted set.
@@ -64,7 +64,7 @@ async def record_transaction_feature_event(
             prune_cutoff = min(float(ts_epoch), time.time()) - (30 * 86400)
             await redis.zremrangebyscore(key, "-inf", prune_cutoff)
         await redis.expire(key, 30 * 86400)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Feature store record bypassed: %s", e)
 
 
@@ -72,8 +72,8 @@ async def get_rolling_window_features(
     account_id: str,
     current_epoch: float | None = None,
     *,
-    tenant_id: Optional[str] = None,
-) -> Dict[str, Any]:
+    tenant_id: str | None = None,
+) -> dict[str, Any]:
     """
     Computes rolling 1h, 24h, and 7d velocity and exact Decimal total amounts from a
     single atomic `ZRANGEBYSCORE ... WITHSCORES` call, guaranteeing monotonic window
@@ -101,7 +101,7 @@ async def get_rolling_window_features(
             key, min=seven_days_ago, max=current_epoch, withscores=True
         )
         vel_1h = vel_24h = vel_7d = 0
-        amt_1h = amt_24h = amt_7d = Decimal("0")
+        amt_1h = amt_24h = amt_7d = Decimal(0)
 
         for entry in (items_7d or ()):
             if isinstance(entry, tuple) and len(entry) == 2:
@@ -134,6 +134,6 @@ async def get_rolling_window_features(
             "velocity_7d": vel_7d,
             "amount_7d": float(amt_7d.quantize(q, rounding=ROUND_HALF_EVEN)),
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Feature store retrieval bypassed: %s", e)
         return empty

@@ -13,11 +13,14 @@ import json
 import logging
 import re
 import uuid
-from datetime import datetime, timedelta as _timedelta, timezone
-from typing import Any, List, Optional
+from datetime import UTC, datetime
+from datetime import timedelta as _timedelta
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status as _status
-from pydantic import BaseModel, Field as _Field
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import status as _status
+from pydantic import BaseModel
+from pydantic import Field as _Field
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.logging import log_audit_event
@@ -80,12 +83,12 @@ async def list_audit_logs(
     response: Response,
     page: int = Query(default=1, ge=1, le=1000),
     limit: int = Query(default=50, ge=1, le=200),
-    cursor: Optional[str] = Query(None, max_length=512, description="Opaque keyset pagination cursor"),
-    actor: Optional[str] = Query(None, description="Username or Actor ID filter"),
-    action: Optional[str] = Query(None, description="Action filter (e.g. UPDATE_RULE, ACCOUNT_FROZEN)"),
-    resource_type: Optional[str] = Query(None, description="Target resource type (e.g. ALERT, CASE, RULE, ACCOUNT)"),
-    date_from: Optional[str] = Query(None, description="ISO timestamp start filter"),
-    date_to: Optional[str] = Query(None, description="ISO timestamp end filter"),
+    cursor: str | None = Query(None, max_length=512, description="Opaque keyset pagination cursor"),
+    actor: str | None = Query(None, description="Username or Actor ID filter"),
+    action: str | None = Query(None, description="Action filter (e.g. UPDATE_RULE, ACCOUNT_FROZEN)"),
+    resource_type: str | None = Query(None, description="Target resource type (e.g. ALERT, CASE, RULE, ACCOUNT)"),
+    date_from: str | None = Query(None, description="ISO timestamp start filter"),
+    date_to: str | None = Query(None, description="ISO timestamp end filter"),
     current_user: dict = Depends(RoleChecker(["AUDITOR", "GLOBAL_AUDITOR", "ADMIN", "MLRO"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
@@ -155,7 +158,7 @@ async def verify_audit_hash_chain(
                 "chain_head": "GENESIS_EMPTY_CHAIN_00000000000000000000000000000000",
                 "tampered": False,
                 "tampered_record_id": None,
-                "verified_at": datetime.now(timezone.utc).isoformat(),
+                "verified_at": datetime.now(UTC).isoformat(),
             }
 
         from services.audit import GENESIS_AUDIT_HASH, compute_audit_record_hash
@@ -166,8 +169,8 @@ async def verify_audit_hash_chain(
         unhashed_records = 0
 
         for r in rows:
-            stored_prev = r["prev_hash"] if "prev_hash" in r else None
-            stored_hash = r["record_hash"] if "record_hash" in r else None
+            stored_prev = r.get("prev_hash", None)
+            stored_hash = r.get("record_hash", None)
 
             # `record_audit_event_tx` chains strictly across rows with `record_hash IS NOT NULL`.
             # Pre-migration / unhashed rows must not advance `prev_hash` and corrupt subsequent valid links.
@@ -179,8 +182,8 @@ async def verify_audit_hash_chain(
             if isinstance(raw_details, str):
                 try:
                     raw_details = json.loads(raw_details)
-                except Exception:
-                    pass
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    logger.debug("Audit record %s details is non-JSON string; hashing raw string", r["id"])
             created_iso = r["created_at"].isoformat() if r["created_at"] else ""
             expected_hash = compute_audit_record_hash(
                 prev_hash=prev_hash,
@@ -201,7 +204,7 @@ async def verify_audit_hash_chain(
                     "tampered": True,
                     "tampered_record_id": str(r["id"]),
                     "reason": "Broken prev_hash link in audit chain",
-                    "verified_at": datetime.now(timezone.utc).isoformat(),
+                    "verified_at": datetime.now(UTC).isoformat(),
                 }
             if stored_hash is not None:
                 persisted_hash_count += 1
@@ -214,7 +217,7 @@ async def verify_audit_hash_chain(
                         "tampered": True,
                         "tampered_record_id": str(r["id"]),
                         "reason": "Stored SHA-256 record_hash mismatch",
-                        "verified_at": datetime.now(timezone.utc).isoformat(),
+                        "verified_at": datetime.now(UTC).isoformat(),
                     }
             prev_hash = expected_hash
 
@@ -227,7 +230,7 @@ async def verify_audit_hash_chain(
             "chain_head": prev_hash,
             "tampered": False,
             "tampered_record_id": None,
-            "verified_at": datetime.now(timezone.utc).isoformat(),
+            "verified_at": datetime.now(UTC).isoformat(),
         }
     except Exception:
         logger.exception("Audit hash chain verification failed")
@@ -237,9 +240,9 @@ async def verify_audit_hash_chain(
 @router.get("/logs/export")
 async def export_audit_logs(
     format: str = Query(default="csv", pattern=r"^(csv|json)$"),
-    actor: Optional[str] = None,
-    action: Optional[str] = None,
-    resource_type: Optional[str] = None,
+    actor: str | None = None,
+    action: str | None = None,
+    resource_type: str | None = None,
     current_user: dict = Depends(RoleChecker(["AUDITOR", "GLOBAL_AUDITOR", "ADMIN", "MLRO"])),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):
@@ -252,7 +255,7 @@ async def export_audit_logs(
         resource_type=resource_type,
         read_conn_factory=get_async_db_read_conn,
     )
-    timestamp_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    timestamp_str = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
 
     if format.lower() == "json":
         items = [
@@ -323,7 +326,7 @@ def _parse_json_field(val: Any) -> Any:
     if isinstance(val, str):
         try:
             return json.loads(val)
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             return val
     return val
 
@@ -380,7 +383,7 @@ async def get_audit_log_detail(
 class AuditorRoomCreateRequest(BaseModel):
     room_name: str = _Field(..., min_length=3, max_length=180)
     examiner_org: str = _Field(default="Regulatory Examiner", min_length=2, max_length=180)
-    allowed_case_ids: List[str] = _Field(..., min_length=1, max_length=50)
+    allowed_case_ids: list[str] = _Field(..., min_length=1, max_length=50)
     expires_in_hours: int = _Field(default=72, ge=1, le=720)
 
 
@@ -400,6 +403,7 @@ async def export_signed_examiner_packet(
     tenant_id = enforce_tenant_data_scope(current_user)
     if async_mode:
         from fastapi.responses import JSONResponse
+
         from repositories.jobs_repo import enqueue_async_job_atomic
         from services.async_jobs import JOBS_EXPORTS_TOPIC
 
@@ -472,7 +476,7 @@ async def create_auditor_room(
 
     tenant_id = enforce_tenant_data_scope(current_user)
     raw_token, token_hash = generate_auditor_room_token(tenant_id)
-    expires_at = datetime.now(timezone.utc) + _timedelta(hours=payload.expires_in_hours)
+    expires_at = datetime.now(UTC) + _timedelta(hours=payload.expires_in_hours)
     safe_name = sanitize_text(payload.room_name)
     safe_org = sanitize_text(payload.examiner_org)
 

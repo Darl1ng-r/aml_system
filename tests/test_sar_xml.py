@@ -1,6 +1,7 @@
-import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
 import uuid
+import xml.etree.ElementTree as ET
+from datetime import UTC, datetime
+
 from routers.alerts import generate_sar_xml
 
 
@@ -14,7 +15,7 @@ def test_generate_sar_xml_valid_structure():
         0.95,
         9900.00,
         "USD",
-        datetime.now(timezone.utc),
+        datetime.now(UTC),
         "DE89370400440532013000",
         "Alice Schmidt",
         "US91280039201938210392",

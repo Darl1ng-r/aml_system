@@ -9,14 +9,15 @@ import asyncio
 import json
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 
 from services.whitelisting import (
-    is_entity_whitelisted,
-    add_to_whitelist,
-    start_redis_whitelist_listener,
     _LOCAL_WHITELIST_STORE,
     WHITELIST_PUBSUB_CHANNEL,
+    add_to_whitelist,
+    is_entity_whitelisted,
+    start_redis_whitelist_listener,
 )
 
 

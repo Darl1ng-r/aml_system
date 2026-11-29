@@ -26,7 +26,7 @@ import json
 import logging
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 # Add parent directory to sys.path so we can import project modules
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -53,7 +53,7 @@ def _extract_trace_context(headers):
             for key, value in headers:
                 carrier[key] = value.decode("utf-8") if isinstance(value, bytes) else value
         return extract(carrier)
-    except Exception:
+    except (ImportError, UnicodeDecodeError, ValueError, TypeError, KeyError, AttributeError):
         return None
 
 
@@ -100,12 +100,12 @@ async def sync_transaction_to_neo4j(tx_payload: dict, neo4j_driver) -> bool:
             ts = ts[:-1] + "+00:00"
         dt = datetime.fromisoformat(ts)
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=UTC)
         else:
-            dt = dt.astimezone(timezone.utc)
+            dt = dt.astimezone(UTC)
         epoch = int(dt.timestamp())
-    except Exception:
-        epoch = int(datetime.now(timezone.utc).timestamp())
+    except (ValueError, TypeError, OverflowError):
+        epoch = int(datetime.now(UTC).timestamp())
 
     # MERGE on transaction_id guarantees idempotency with tenant isolation (B4)
     query = """
@@ -167,8 +167,8 @@ async def sync_transaction_to_neo4j(tx_payload: dict, neo4j_driver) -> bool:
                 "receiver_account": receiver_acc,
                 "amount": amount
             }, target_tenant_id=t_id)
-        except Exception:
-            pass
+        except Exception as ws_err:  # noqa: BLE001
+            logger.debug("WebSocket GRAPH_SYNCED broadcast skipped: %s", ws_err)
         return True
     except Exception:
         logger.exception(f"[Neo4j] Write failed for tx {tx_id}")
@@ -181,7 +181,7 @@ async def send_to_dlq(producer, payload: dict, error: str) -> bool:
     dlq_payload = {
         "original_payload": payload,
         "error": str(error),
-        "failed_at": datetime.now(timezone.utc).isoformat(),
+        "failed_at": datetime.now(UTC).isoformat(),
         "source_topic": TRANSACTIONS_TOPIC,
     }
     try:
@@ -250,7 +250,7 @@ def _decode_sync_payload(raw_value) -> tuple[dict | None, str | None]:
         if not isinstance(parsed, dict):
             return None, f"Expected JSON object payload, got {type(parsed).__name__}"
         return parsed, None
-    except Exception as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
         return None, f"Malformed JSON poison-pill payload: {type(exc).__name__}: {exc}"
 
 
@@ -307,10 +307,10 @@ async def _poll_next_batch(consumer) -> dict | None:
             consumer.getmany(timeout_ms=POLL_INTERVAL_MS, max_records=50),
             timeout=2.0,
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return None
-    except Exception as e:
-        logger.exception(f"Consumer poll error: {e}. Sleeping 2s...")
+    except Exception:
+        logger.exception("Consumer poll error. Sleeping 2s...")
         await asyncio.sleep(2)
         return None
 
@@ -345,6 +345,7 @@ async def run_kafka_consumer(neo4j_driver, shutdown_event: asyncio.Event):
     - Exits cleanly when shutdown_event is set
     """
     from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+
     from services.redpanda import build_kafka_security_kwargs
 
     logger.info(
@@ -405,19 +406,19 @@ async def run_kafka_consumer(neo4j_driver, shutdown_event: asyncio.Event):
     except asyncio.CancelledError:
         logger.info("Consumer task cancelled — shutting down.")
         raise
-    except Exception as e:
-        logger.exception(f"Consumer loop fatal error: {e}")
+    except Exception:
+        logger.exception("Consumer loop fatal error")
         raise
     finally:
         logger.info("Stopping consumer and DLQ producer...")
         try:
             await consumer.stop()
-        except Exception:
-            pass
+        except Exception as stop_err:  # noqa: BLE001
+            logger.debug("Kafka consumer stop warning: %s", stop_err)
         try:
             await dlq_producer.stop()
-        except Exception:
-            pass
+        except Exception as stop_err:  # noqa: BLE001
+            logger.debug("DLQ producer stop warning: %s", stop_err)
         logger.info("Redpanda consumer stopped cleanly.")
 
 
@@ -444,7 +445,7 @@ async def run_postgres_poll_fallback(neo4j_driver, shutdown_event: asyncio.Event
                 "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS neo4j_synced BOOLEAN DEFAULT FALSE;"
             )
         logger.info("PostgreSQL migration: neo4j_synced column ready.")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Could not apply neo4j_synced migration: %s", e)
 
     while not shutdown_event.is_set():
@@ -492,8 +493,8 @@ async def run_postgres_poll_fallback(neo4j_driver, shutdown_event: asyncio.Event
                     )
                     logger.info(f"[Postgres Fallback] Synced {len(synced_ids)} transactions to Neo4j.")
 
-        except Exception as e:
-            logger.exception(f"PostgreSQL polling error: {e}")
+        except Exception:
+            logger.exception("PostgreSQL polling error")
 
         await asyncio.sleep(POSTGRES_POLL_INTERVAL_S)
 
@@ -514,9 +515,9 @@ async def main(shutdown_event: asyncio.Event | None = None):
     await asyncio.sleep(3)  # give databases time to be ready on startup
 
     # Connect to Neo4j
-    from services.vault_loader import VaultSecretsLoader
-    from services.redpanda import build_kafka_security_kwargs
     from services.http_client import full_jitter_backoff
+    from services.redpanda import build_kafka_security_kwargs
+    from services.vault_loader import VaultSecretsLoader
 
     if os.getenv("VAULT_ADDR", "").strip() and not os.getenv("PYTEST_CURRENT_TEST"):
         await VaultSecretsLoader.bootstrap()
@@ -524,8 +525,8 @@ async def main(shutdown_event: asyncio.Event | None = None):
     try:
         neo4j_driver = await get_async_neo4j_driver()
         logger.info("Neo4j connection established.")
-    except Exception as e:
-        logger.exception("Cannot connect to Neo4j — worker cannot start: %s", e)
+    except Exception:
+        logger.exception("Cannot connect to Neo4j — worker cannot start")
         return
 
     # Probe Redpanda availability before committing to the consumer
@@ -542,7 +543,7 @@ async def main(shutdown_event: asyncio.Event | None = None):
         await probe.stop()
         use_kafka = True
         logger.info("Redpanda is reachable — using Kafka consumer.")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Redpanda unreachable (%s). Falling back to PostgreSQL polling sync.", e)
 
     attempt = 0
@@ -551,20 +552,20 @@ async def main(shutdown_event: asyncio.Event | None = None):
             try:
                 await run_kafka_consumer(neo4j_driver, shutdown_event)
                 break
-            except Exception as e:
+            except Exception:
                 delay = full_jitter_backoff(2.0, attempt, cap=30.0)
                 attempt += 1
-                logger.exception("Redpanda consumer crashed: %s. Reconnecting in %.1fs...", e, delay)
+                logger.exception("Redpanda consumer crashed. Reconnecting in %.1fs...", delay)
                 await asyncio.sleep(delay)
     else:
         while not shutdown_event.is_set():
             try:
                 await run_postgres_poll_fallback(neo4j_driver, shutdown_event)
                 break
-            except Exception as e:
+            except Exception:
                 delay = full_jitter_backoff(2.0, attempt, cap=30.0)
                 attempt += 1
-                logger.exception("PostgreSQL polling worker crashed: %s. Reconnecting in %.1fs...", e, delay)
+                logger.exception("PostgreSQL polling worker crashed. Reconnecting in %.1fs...", delay)
                 await asyncio.sleep(delay)
 
 

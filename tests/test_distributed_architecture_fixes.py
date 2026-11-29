@@ -13,13 +13,13 @@ import asyncio
 import json
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
-import pytest
+
 import httpx
+import pytest
 
 from main import app, lifespan
-from services.rate_limiter import RateLimiter
 from services.auth import create_access_token
-
+from services.rate_limiter import RateLimiter
 
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
 
@@ -257,6 +257,7 @@ async def test_fincen_sar_submit_preflight_duplicate_check_returns_409():
 async def test_websocket_ping_pong_heartbeat():
     """Verify WebSocket endpoint responds to client 'ping' with 'pong'."""
     from fastapi import WebSocket
+
     from routers.metrics import websocket_live_stream
 
     mock_ws = AsyncMock(spec=WebSocket)
@@ -288,6 +289,7 @@ async def test_websocket_ping_pong_heartbeat():
 async def test_websocket_idle_timeout_closes_cleanly():
     """Verify WebSocket closes with code 1000 when idle timeout expires without messages."""
     from fastapi import WebSocket
+
     from routers.metrics import websocket_live_stream
 
     mock_ws = AsyncMock(spec=WebSocket)
@@ -296,7 +298,7 @@ async def test_websocket_idle_timeout_closes_cleanly():
     with patch("services.secrets_manager.decode_jwt_with_rotation") as mock_decode, \
          patch("routers.metrics.ws_manager.connect", new_callable=AsyncMock), \
          patch("routers.metrics.ws_manager.disconnect"), \
-         patch("asyncio.wait_for", side_effect=asyncio.TimeoutError()):
+         patch("asyncio.wait_for", side_effect=TimeoutError()):
 
         mock_decode.return_value = {
             "sub": "user-123",

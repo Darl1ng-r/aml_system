@@ -17,7 +17,6 @@ import secrets
 import struct
 import time
 import urllib.parse
-from typing import List, Tuple
 
 
 def generate_totp_secret(length: int = 20) -> str:
@@ -106,7 +105,7 @@ def _hash_recovery_code_hmac(code: str) -> str:
     return f"hmac_v1:{digest}"
 
 
-def generate_recovery_codes(count: int = 8) -> Tuple[List[str], List[str]]:
+def generate_recovery_codes(count: int = 8) -> tuple[list[str], list[str]]:
     """
     Generates single-use backup recovery codes with 80 bits of CSPRNG entropy (10 bytes)
     and stores server-peppered HMAC-SHA256 digests (`hmac_v1:<hex>`).
@@ -125,7 +124,7 @@ def generate_recovery_codes(count: int = 8) -> Tuple[List[str], List[str]]:
     return plaintext_codes, hashed_codes
 
 
-def verify_and_consume_recovery_code(entered_code: str, stored_hashes: List[str]) -> Tuple[bool, List[str]]:
+def verify_and_consume_recovery_code(entered_code: str, stored_hashes: list[str]) -> tuple[bool, list[str]]:
     """
     Verifies a backup recovery code (supports keyed `hmac_v1:` digests and legacy SHA-256).
     If valid, removes the consumed code from the stored list and returns (True, updated_hashes).

@@ -9,7 +9,8 @@ Changes:
   2. Row Level Security policy for multi-tenant isolation.
   3. Indexes for fast lookup by case_id and tenant_id.
 """
-from typing import Sequence
+from collections.abc import Sequence
+
 from alembic import op
 
 revision: str = '023'

@@ -15,19 +15,19 @@ Features:
 
 import asyncio
 import hashlib
+import inspect
 import logging
 import os
-import inspect
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
-from typing import Dict, Any, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 try:
     import httpx
 except ImportError:
     httpx = None
 
-from config import SANCTIONS_INDEX, PEP_INDEX, settings
+from config import PEP_INDEX, SANCTIONS_INDEX, settings
 from database.elasticsearch_db import get_async_elasticsearch_client
 
 logger = logging.getLogger(__name__)
@@ -117,6 +117,7 @@ async def _fetch_feed_content(url: str, client=None) -> bytes | None:
     if httpx is None:
         return None
     from urllib.parse import urljoin
+
     from services.http_client import (
         _ORIGINAL_ASYNC_CLIENT,
         is_httpx_patched,
@@ -164,7 +165,7 @@ async def _fetch_feed_content(url: str, client=None) -> bytes | None:
     return None
 
 
-def _parse_ofac_entry(entry, now_iso: str) -> Optional[Dict[str, Any]]:
+def _parse_ofac_entry(entry, now_iso: str) -> dict[str, Any] | None:
     uid = entry.findtext(".//{*}uid") or ""
     first_name = entry.findtext(".//{*}firstName") or ""
     last_name = entry.findtext(".//{*}lastName") or ""
@@ -189,10 +190,10 @@ def _parse_ofac_entry(entry, now_iso: str) -> Optional[Dict[str, Any]]:
     return rec
 
 
-def _parse_ofac_xml(content: bytes) -> List[Dict[str, Any]]:
+def _parse_ofac_xml(content: bytes) -> list[dict[str, Any]]:
     root = _safe_parse_xml_root(content)
     entries = []
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
     for entry in root.findall(".//{*}sdnEntry"):
         rec = _parse_ofac_entry(entry, now_iso)
         if rec:
@@ -200,7 +201,7 @@ def _parse_ofac_xml(content: bytes) -> List[Dict[str, Any]]:
     return entries
 
 
-def _parse_un_individual(ind, now_iso: str) -> Optional[Dict[str, Any]]:
+def _parse_un_individual(ind, now_iso: str) -> dict[str, Any] | None:
     dataid = ind.findtext("DATAID") or ""
     first_name = ind.findtext("FIRST_NAME") or ""
     second_name = ind.findtext("SECOND_NAME") or ""
@@ -221,7 +222,7 @@ def _parse_un_individual(ind, now_iso: str) -> Optional[Dict[str, Any]]:
     return rec
 
 
-def _parse_un_entity(ent, now_iso: str) -> Optional[Dict[str, Any]]:
+def _parse_un_entity(ent, now_iso: str) -> dict[str, Any] | None:
     dataid = ent.findtext("DATAID") or ""
     first_name = ent.findtext("FIRST_NAME") or ""
     program = ent.findtext("UN_LIST_TYPE") or "UN-CONSOLIDATED"
@@ -239,10 +240,10 @@ def _parse_un_entity(ent, now_iso: str) -> Optional[Dict[str, Any]]:
     return rec
 
 
-def _parse_un_xml(content: bytes) -> List[Dict[str, Any]]:
+def _parse_un_xml(content: bytes) -> list[dict[str, Any]]:
     root = _safe_parse_xml_root(content)
     entries = []
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
     for ind in root.findall(".//INDIVIDUAL"):
         rec = _parse_un_individual(ind, now_iso)
         if rec:
@@ -254,7 +255,7 @@ def _parse_un_xml(content: bytes) -> List[Dict[str, Any]]:
     return entries
 
 
-def _parse_eu_entry(entity, now_iso: str) -> Optional[Dict[str, Any]]:
+def _parse_eu_entry(entity, now_iso: str) -> dict[str, Any] | None:
     logical_id = entity.get("logicalId") or ""
     name_node = entity.find(".//{*}nameAlias")
     name = name_node.get("wholeName") if name_node is not None else ""
@@ -274,10 +275,10 @@ def _parse_eu_entry(entity, now_iso: str) -> Optional[Dict[str, Any]]:
     return rec
 
 
-def _parse_eu_xml(content: bytes) -> List[Dict[str, Any]]:
+def _parse_eu_xml(content: bytes) -> list[dict[str, Any]]:
     root = _safe_parse_xml_root(content)
     entries = []
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
     for entity in root.findall(".//{*}sanctionEntity"):
         rec = _parse_eu_entry(entity, now_iso)
         if rec:
@@ -321,11 +322,11 @@ class WatchlistSyncEngine:
     def _record_feed_success(feed_name: str) -> None:
         if WATCHLIST_LAST_SUCCESS_TS is not None:
             try:
-                WATCHLIST_LAST_SUCCESS_TS.labels(feed=feed_name).set(datetime.now(timezone.utc).timestamp())
+                WATCHLIST_LAST_SUCCESS_TS.labels(feed=feed_name).set(datetime.now(UTC).timestamp())
             except Exception:
                 pass
 
-    async def fetch_ofac_sdn_feed(self, client=None) -> List[Dict[str, Any]]:
+    async def fetch_ofac_sdn_feed(self, client=None) -> list[dict[str, Any]]:
         """Downloads and parses the official U.S. Treasury OFAC SDN XML feed."""
         logger.info("Downloading official OFAC SDN XML feed from %s...", OFAC_SDN_URL)
         try:
@@ -348,7 +349,7 @@ class WatchlistSyncEngine:
             {"name": "Al-Nusra Front Syndicate", "source_list": OFAC_SDN_LIST_NAME, "entity_type": "Group", "program": "SDGT-TERRORISM"}
         ]
 
-    async def fetch_un_sanctions_feed(self, client=None) -> List[Dict[str, Any]]:
+    async def fetch_un_sanctions_feed(self, client=None) -> list[dict[str, Any]]:
         """Downloads and parses the official United Nations Security Council Consolidated Sanctions XML feed."""
         logger.info("Downloading official UN Consolidated Sanctions XML feed from %s...", UN_SANCTIONS_URL)
         try:
@@ -370,7 +371,7 @@ class WatchlistSyncEngine:
             {"name": "General Security Bureau Committee", "source_list": UN_SANCTIONS_LIST_NAME, "entity_type": "Group", "program": "DPRK-SANCTIONS"}
         ]
 
-    async def fetch_eu_sanctions_feed(self, client=None) -> List[Dict[str, Any]]:
+    async def fetch_eu_sanctions_feed(self, client=None) -> list[dict[str, Any]]:
         """Downloads and parses the official European Union Financial Sanctions Files (FSF) Asset Freeze XML feed."""
         logger.info("Downloading official EU Financial Sanctions XML feed from %s...", EU_SANCTIONS_URL)
         try:
@@ -391,7 +392,7 @@ class WatchlistSyncEngine:
             {"name": "St. Petersburg Maritime Navigation Gmbh", "source_list": EU_SANCTIONS_LIST_NAME, "entity_type": "Entity", "program": "EU-RUSSIA-DESTABILISATION"}
         ]
 
-    async def fetch_worldcheck_feed(self) -> List[Dict[str, Any]]:
+    async def fetch_worldcheck_feed(self) -> list[dict[str, Any]]:
         """Simulates Refinitiv World-Check Gateway API integration with HMAC authentication."""
         await asyncio.sleep(0)
         logger.info("Syncing Refinitiv World-Check PEP & Sanctions Gateway...")
@@ -401,7 +402,7 @@ class WatchlistSyncEngine:
             {"name": "Alice Schmidt Holdings", "source_list": "Refinitiv World-Check Blocklist", "entity_type": "Entity", "country": "DE"}
         ]
 
-    async def fetch_dowjones_feed(self) -> List[Dict[str, Any]]:
+    async def fetch_dowjones_feed(self) -> list[dict[str, Any]]:
         """Simulates Dow Jones Risk & Compliance Watchlist Feed API integration."""
         await asyncio.sleep(0)
         logger.info("Syncing Dow Jones Risk & Compliance Watchlist API...")
@@ -410,7 +411,7 @@ class WatchlistSyncEngine:
             {"name": "Dmitry Volkov", "source_list": "Dow Jones PEP Watchlist", "pep_tier": "TIER_1_HEAD_OF_STATE", "position": "Governor", "country": "KZ"}
         ]
 
-    async def ensure_indices_and_seed(self, es=None) -> Dict[str, Any]:
+    async def ensure_indices_and_seed(self, es=None) -> dict[str, Any]:
         """
         Guarantees that `sanctions_list` and `pep_list` indices exist in Elasticsearch
         with phonetic and keyword mappings, and automatically triggers initial sync if empty.
@@ -470,7 +471,7 @@ class WatchlistSyncEngine:
         dowjones = await self.fetch_dowjones_feed()
         return ofac, un, eu, worldcheck, dowjones
 
-    async def sync_all_watchlists(self) -> Dict[str, Any]:
+    async def sync_all_watchlists(self) -> dict[str, Any]:
         """
         Executes parallel sync across OFAC, UN, EU, World-Check, and Dow Jones data sources
         and indexes normalized records into Elasticsearch `sanctions_list` and `pep_list`
@@ -506,7 +507,7 @@ class WatchlistSyncEngine:
             "dowjones_count": len(dowjones_records),
             "indexed_sanctions": indexed_sanctions,
             "indexed_pep": indexed_pep,
-            "synced_at": datetime.now(timezone.utc).isoformat()
+            "synced_at": datetime.now(UTC).isoformat()
         }
 
 
@@ -579,7 +580,7 @@ async def _invalidate_screening_cache() -> None:
 watchlist_sync_engine = WatchlistSyncEngine()
 
 
-async def _rescreen_single_account(acc: dict, es, conn, tenant_id: str | None) -> Optional[dict]:
+async def _rescreen_single_account(acc: dict, es, conn, tenant_id: str | None) -> dict | None:
     owner = acc.get("owner_name")
     if not owner or not es:
         return None
@@ -636,8 +637,8 @@ async def trigger_ongoing_cdd_rescreening(tenant_id: str | None = None) -> dict:
     Re-evaluates active customer accounts against updated Sanctions and PEP indices.
     Flags accounts that match high-risk watchlist entities and raises EDD requirements.
     """
-    from database.postgres import get_async_db_conn
     from database.elasticsearch_db import get_async_elasticsearch_client
+    from database.postgres import get_async_db_conn
 
     es = await get_async_elasticsearch_client()
     accounts_checked = 0
@@ -700,7 +701,7 @@ async def trigger_ongoing_cdd_rescreening(tenant_id: str | None = None) -> dict:
         "accounts_checked": accounts_checked,
         "hits_detected": hits_detected,
         "escalated_accounts": escalated_accounts,
-        "timestamp": datetime.now(timezone.utc).isoformat()
+        "timestamp": datetime.now(UTC).isoformat()
     }
 
 
@@ -725,7 +726,7 @@ async def schedule_periodic_watchlist_sync(interval_seconds: int = 86400, shutdo
                 break
             else:
                 await asyncio.sleep(interval_seconds)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             continue
         except Exception as e:
             logger.warning(f"Watchlist sync scheduler sleep interrupted: {e}")

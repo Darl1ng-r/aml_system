@@ -16,13 +16,13 @@ import hashlib
 import logging
 import secrets
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Tuple
+from datetime import UTC, datetime
+from typing import Any
 
 logger = logging.getLogger("aml.rfi")
 
 
-def generate_rfi_token(tenant_id: str | uuid.UUID) -> Tuple[str, str]:
+def generate_rfi_token(tenant_id: str | uuid.UUID) -> tuple[str, str]:
     """Generates `(raw_token, sha256_token_hash)` embedding tenant UUID hex for strict RLS lookup."""
     tenant_hex = uuid.UUID(str(tenant_id)).hex
     secret_part = secrets.token_urlsafe(24)
@@ -31,7 +31,7 @@ def generate_rfi_token(tenant_id: str | uuid.UUID) -> Tuple[str, str]:
     return raw_token, token_hash
 
 
-def parse_rfi_token(raw_token: str) -> Tuple[Optional[str], str]:
+def parse_rfi_token(raw_token: str) -> tuple[str | None, str]:
     """Extracts `(tenant_id_str, sha256_token_hash)` from an external RFI token."""
     if not raw_token or not raw_token.startswith("rfi_") or "." not in raw_token:
         return None, ""
@@ -44,17 +44,17 @@ def parse_rfi_token(raw_token: str) -> Tuple[Optional[str], str]:
     return tenant_id, token_hash
 
 
-def compute_sla_pause_delta_seconds(sla_paused_at: Optional[datetime], now_utc: Optional[datetime] = None) -> int:
+def compute_sla_pause_delta_seconds(sla_paused_at: datetime | None, now_utc: datetime | None = None) -> int:
     """Computes elapsed seconds a case SLA clock was paused while awaiting RFI response."""
     if sla_paused_at is None:
         return 0
-    now = now_utc or datetime.now(timezone.utc)
+    now = now_utc or datetime.now(UTC)
     if sla_paused_at.tzinfo is None:
-        sla_paused_at = sla_paused_at.replace(tzinfo=timezone.utc)
+        sla_paused_at = sla_paused_at.replace(tzinfo=UTC)
     return max(0, int((now - sla_paused_at).total_seconds()))
 
 
-def serialize_public_rfi_safe(row: Any) -> Dict[str, Any]:
+def serialize_public_rfi_safe(row: Any) -> dict[str, Any]:
     """
     Strictly customer-safe projection for the unauthenticated external RFI portal.
     NEVER exposes case_id, internal case titles, rule names, risk scores, or SAR indicators.

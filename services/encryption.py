@@ -6,13 +6,14 @@ Provides NIST-compliant AES-256-GCM authenticated field encryption for sensitive
 """
 
 import base64
+import logging
 import os
 import secrets
-from typing import Optional
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-import logging
+
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -27,14 +28,14 @@ class DecryptionError(ValueError):
 def _derive_aes_key(
     key_material: str,
     info: bytes = b"aml-pii-field-encryption-v1",
-    tenant_id: Optional[str] = None,
+    tenant_id: str | None = None,
 ) -> bytes:
     """
     Derives a 256-bit (32-byte) AES key from raw key material using RFC 5869 HKDF-SHA256.
     Supports optional per-tenant domain separation salt (NIST SP 800-57).
     """
     salt = (
-        f"aml-system-pii-salt-2026:{tenant_id}".encode("utf-8")
+        f"aml-system-pii-salt-2026:{tenant_id}".encode()
         if tenant_id
         else b"aml-system-pii-salt-2026"
     )
@@ -47,7 +48,7 @@ def _derive_aes_key(
     return hkdf.derive(key_material.encode("utf-8"))
 
 
-def _get_encryption_key(tenant_id: Optional[str] = None) -> bytes:
+def _get_encryption_key(tenant_id: str | None = None) -> bytes:
     """
     Derives a 256-bit AES-GCM encryption key dedicated strictly to PII encryption.
     Resolution priority:
@@ -63,8 +64,8 @@ def _get_encryption_key(tenant_id: Optional[str] = None) -> bytes:
         vault_key = SecretStore.get("encryption.pii_key") or SecretStore.get("encryption.field_key")
         if vault_key:
             return _derive_aes_key(vault_key, tenant_id=tenant_id)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Vault PII key lookup skipped: %s", exc)
 
     # 2. Mounted secret file
     secret_file = "/var/run/secrets/pii_encryption_key"
@@ -74,7 +75,7 @@ def _get_encryption_key(tenant_id: Optional[str] = None) -> bytes:
                 val = f.read().strip()
                 if val:
                     return _derive_aes_key(val, tenant_id=tenant_id)
-        except Exception as e:
+        except (OSError, ValueError) as e:
             logger.warning(f"Failed to read mounted secret {secret_file}: {e}")
 
     # 3. Dedicated environment variable or config setting
@@ -103,7 +104,7 @@ def _get_encryption_key(tenant_id: Optional[str] = None) -> bytes:
     )
 
 
-def encrypt_pii(plaintext: Optional[str], tenant_id: Optional[str] = None) -> Optional[str]:
+def encrypt_pii(plaintext: str | None, tenant_id: str | None = None) -> str | None:
     """
     Encrypts a sensitive PII string using AES-256-GCM.
     Returns:
@@ -120,10 +121,10 @@ def encrypt_pii(plaintext: Optional[str], tenant_id: Optional[str] = None) -> Op
 
 
 def decrypt_pii(
-    ciphertext_b64: Optional[str],
-    tenant_id: Optional[str] = None,
+    ciphertext_b64: str | None,
+    tenant_id: str | None = None,
     allow_legacy_plaintext: bool = False,
-) -> Optional[str]:
+) -> str | None:
     """
     Decrypts and authenticates an AES-256-GCM ciphertext payload.
     Raises DecryptionError on tampered or corrupted authenticated ciphertexts

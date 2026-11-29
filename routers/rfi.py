@@ -8,8 +8,8 @@ All PostgreSQL SQL lives in `repositories/rfi_repo.py`.
 
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
@@ -56,7 +56,7 @@ class RFICreateRequest(BaseModel):
         min_length=10,
         max_length=2000,
     )
-    requested_docs: List[str] = Field(
+    requested_docs: list[str] = Field(
         default_factory=lambda: ["Source of Funds Statement", "Commercial Invoice / Contract"],
         max_length=10,
     )
@@ -75,7 +75,7 @@ async def create_case_rfi(
     request: Request,
     current_user: dict = Depends(RoleChecker(["L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Issues a tokenized external RFI link, pauses SLA, and commits WORM audit inside one ACID tx."""
     try:
         case_uuid = uuid.UUID(case_id)
@@ -86,7 +86,7 @@ async def create_case_rfi(
 
     async def _execute_create():
         raw_token, token_hash = generate_rfi_token(tenant_id)
-        expires_at = datetime.now(timezone.utc) + timedelta(hours=payload.expires_in_hours)
+        expires_at = datetime.now(UTC) + timedelta(hours=payload.expires_in_hours)
         safe_docs = [sanitize_text(d) for d in payload.requested_docs if str(d).strip()]
 
         rfi_id = await create_case_rfi_atomic(
@@ -151,7 +151,7 @@ async def list_case_rfis(
     case_id: str,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     try:
         case_uuid = uuid.UUID(case_id)
     except ValueError:
@@ -188,7 +188,7 @@ async def cancel_rfi(
     request: Request = None,
     current_user: dict = Depends(RoleChecker(["L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     try:
         rfi_uuid = uuid.UUID(rfi_id)
     except ValueError:
@@ -221,7 +221,7 @@ async def get_public_rfi_prompt(
     token: str,
     response: Response,
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Unauthenticated token-gated RFI metadata endpoint (strictly customer-safe)."""
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Cache-Control"] = "no-store"
@@ -239,8 +239,8 @@ async def get_public_rfi_prompt(
 
     expires = row["expires_at"]
     if expires and expires.tzinfo is None:
-        expires = expires.replace(tzinfo=timezone.utc)
-    if row["status"] == "OPEN" and expires and expires < datetime.now(timezone.utc):
+        expires = expires.replace(tzinfo=UTC)
+    if row["status"] == "OPEN" and expires and expires < datetime.now(UTC):
         raise HTTPException(status_code=status.HTTP_410_GONE, detail="This documentation request link has expired.")
     if row["status"] in ("CANCELLED", "EXPIRED"):
         raise HTTPException(status_code=status.HTTP_410_GONE, detail="This documentation request link is no longer active.")
@@ -253,9 +253,9 @@ async def submit_public_rfi_response(
     token: str,
     response: Response,
     response_notes: str = Form(..., min_length=3, max_length=4000),
-    file: Optional[UploadFile] = File(default=None),
+    file: UploadFile | None = File(default=None),
     _rate_limit=Depends(RateLimiter(limit=15, window=60)),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Accepts external Customer/RM RFI response + optional malware-scanned document upload."""
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Cache-Control"] = "no-store"

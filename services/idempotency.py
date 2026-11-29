@@ -13,7 +13,8 @@ import hashlib
 import json
 import logging
 import re
-from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from fastapi import HTTPException, Request, status
 from fastapi.encoders import jsonable_encoder
@@ -32,7 +33,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_IDEMPOTENCY_TTL_SECONDS = 86400  # 24 Hours retention per financial compliance requirements
 
 
-def _split_scope_and_key(raw_scoped_key: str) -> Tuple[str, str]:
+def _split_scope_and_key(raw_scoped_key: str) -> tuple[str, str]:
     if ":" in raw_scoped_key:
         scope, key = raw_scoped_key.split(":", 1)
         return scope[:64], key[:128]
@@ -41,10 +42,10 @@ def _split_scope_and_key(raw_scoped_key: str) -> Tuple[str, str]:
 
 async def check_idempotency(
     key: str,
-    tenant_id: Optional[str] = None,
-    request_hash: Optional[str] = None,
+    tenant_id: str | None = None,
+    request_hash: str | None = None,
     ttl_seconds: int = DEFAULT_IDEMPOTENCY_TTL_SECONDS,
-) -> Tuple[bool, Optional[Dict[str, Any]]]:
+) -> tuple[bool, dict[str, Any] | None]:
     """
     Checks if an idempotency key is already registered across L1 (Redis) and L2 (PostgreSQL).
     Returns:
@@ -65,7 +66,7 @@ async def check_idempotency(
     try:
         redis_client = await get_async_redis_client()
         if redis_client:
-            in_flight_payload: Dict[str, Any] = {"status": "IN_FLIGHT"}
+            in_flight_payload: dict[str, Any] = {"status": "IN_FLIGHT"}
             if request_hash:
                 in_flight_payload["request_hash"] = request_hash
 
@@ -147,9 +148,9 @@ async def check_idempotency(
 async def save_idempotency_result(
     key: str,
     status_code: int,
-    body: Dict[str, Any],
-    tenant_id: Optional[str] = None,
-    request_hash: Optional[str] = None,
+    body: dict[str, Any],
+    tenant_id: str | None = None,
+    request_hash: str | None = None,
     ttl_seconds: int = DEFAULT_IDEMPOTENCY_TTL_SECONDS,
 ) -> None:
     """Stores the final response payload and status code in both L2 PostgreSQL and L1 Redis."""
@@ -175,7 +176,7 @@ async def save_idempotency_result(
         if not r:
             return
 
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "status": "COMPLETED",
             "status_code": status_code,
             "body": body,
@@ -225,7 +226,7 @@ async def _clear_redis_only(redis_key: str, redis_client: Any = None) -> None:
 
 async def clear_idempotency_key(
     key: str,
-    tenant_id: Optional[str] = None,
+    tenant_id: str | None = None,
 ) -> None:
     """
     Atomically clears an in-flight idempotency key from both L1 Redis and L2 PostgreSQL
@@ -248,7 +249,7 @@ async def clear_idempotency_key(
 _IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 
 
-async def extract_idempotency_key(request: Optional[Request] = None, body_key: Optional[str] = None) -> Optional[str]:
+async def extract_idempotency_key(request: Request | None = None, body_key: str | None = None) -> str | None:
     """Extracts idempotency key from headers (Idempotency-Key or X-Idempotency-Key) or body."""
     await asyncio.sleep(0)
     header_key = None
@@ -269,8 +270,8 @@ def _hash_idempotent_body(body: Any) -> str:
 
 async def run_idempotent_operation(
     *,
-    request: Optional[Request],
-    tenant_id: Optional[str],
+    request: Request | None,
+    tenant_id: str | None,
     scope: str,
     body: Any,
     handler: Callable[[], Awaitable[Any]],

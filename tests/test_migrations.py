@@ -1,6 +1,6 @@
 import sys
 import types
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 # Setup mock alembic and sqlalchemy modules if not installed in environment
 if "alembic" not in sys.modules:

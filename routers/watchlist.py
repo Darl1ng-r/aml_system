@@ -76,7 +76,7 @@ async def get_watchlist_status(
     try:
         pg_pep_count, pg_last_sync = await fetch_pep_watchlist_status_repo(tenant_id=str(tenant_id))
         pg_status = "SYNCED" if pg_pep_count > 0 else "EMPTY"
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("PostgreSQL pep_entities status query failed: %s", e)
 
     es_sanctions_count = 0
@@ -88,15 +88,17 @@ async def get_watchlist_status(
             try:
                 s_res = await es.count(index="sanctions_list")
                 es_sanctions_count = int(s_res.get("count", 0))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Elasticsearch sanctions_list count unavailable: %s", exc)
                 es_sanctions_count = 0
             try:
                 p_res = await es.count(index="pep_entities")
                 es_pep_count = int(p_res.get("count", 0))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Elasticsearch pep_entities count unavailable: %s", exc)
                 es_pep_count = 0
             es_status = "CONNECTED"
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Elasticsearch watchlist count query failed: %s", e)
 
     overall = "ONLINE" if (pg_status == "SYNCED" or es_status == "CONNECTED") else "DEGRADED"

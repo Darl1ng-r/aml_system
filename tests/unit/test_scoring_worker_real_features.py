@@ -3,9 +3,12 @@ Unit test verifying real feature processing in scoring_worker.py (GAP-14)
 =========================================================================
 """
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
-from unittest.mock import patch, AsyncMock
+
 from workers.scoring_worker import score_transaction
+
 
 @pytest.mark.asyncio
 async def test_scoring_worker_passes_real_features():

@@ -6,14 +6,15 @@ and zero-trust protection against internal header spoofing.
 """
 
 from unittest.mock import MagicMock
+
 import httpx
 import pytest
-from fastapi import Request, HTTPException
+from fastapi import HTTPException, Request
 
+from config import settings
+from services.auth import create_access_token
 from services.iam.app import iam_app
 from services.iam.client import DownstreamAuthValidator, UserClaims
-from services.auth import create_access_token
-from config import settings
 
 
 def test_iam_service_routes_registered():

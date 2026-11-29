@@ -16,7 +16,6 @@ import os
 import re
 import xml.etree.ElementTree as ET
 from decimal import Decimal, InvalidOperation
-from typing import List, Tuple
 
 _XXE_FORBIDDEN_RE = re.compile(r"<!\s*(DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _ISO_CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
@@ -52,8 +51,8 @@ def _parse_strict_non_negative_decimal(raw_text: str, field_label: str) -> tuple
     return val, None
 
 
-def _validate_fincen_single_report(report_root: ET.Element) -> List[str]:
-    errors: List[str] = []
+def _validate_fincen_single_report(report_root: ET.Element) -> list[str]:
+    errors: list[str] = []
     if len(list(report_root)) == 0:
         errors.append("FinCEN SAR XML is empty; missing required child sections (Header / ActivitySummary / Narrative).")
         return errors
@@ -82,8 +81,8 @@ def _validate_fincen_single_report(report_root: ET.Element) -> List[str]:
     return errors
 
 
-def _validate_fincen_batch(root: ET.Element) -> List[str]:
-    errors: List[str] = []
+def _validate_fincen_batch(root: ET.Element) -> list[str]:
+    errors: list[str] = []
     reports_node = next((c for c in root if _strip_ns(c.tag) == "Reports"), None)
     if reports_node is None:
         errors.append("BatchSuspiciousActivityReport missing required <Reports> container.")
@@ -106,7 +105,7 @@ def _validate_fincen_batch(root: ET.Element) -> List[str]:
         except ValueError:
             errors.append(f"Invalid total_records attribute '{declared_count_str}'.")
 
-    child_usd_sum = Decimal("0")
+    child_usd_sum = Decimal(0)
     for idx, child in enumerate(child_reports):
         child_errs = _validate_fincen_single_report(child)
         errors.extend([f"Report[{idx}]: {e}" for e in child_errs])
@@ -136,7 +135,7 @@ def _validate_fincen_batch(root: ET.Element) -> List[str]:
     return errors
 
 
-def _validate_fincen_structure(root: ET.Element) -> List[str]:
+def _validate_fincen_structure(root: ET.Element) -> list[str]:
     root_name = _strip_ns(root.tag)
     if root_name == "BatchSuspiciousActivityReport":
         return _validate_fincen_batch(root)
@@ -148,8 +147,8 @@ def _validate_fincen_structure(root: ET.Element) -> List[str]:
     return _validate_fincen_single_report(root)
 
 
-def _validate_goaml_structure(root: ET.Element) -> List[str]:
-    errors: List[str] = []
+def _validate_goaml_structure(root: ET.Element) -> list[str]:
+    errors: list[str] = []
     root_name = _strip_ns(root.tag)
     if root_name != "report":
         errors.append(f"Invalid goAML root element '<{root_name}>'; expected <report>.")
@@ -192,7 +191,7 @@ def _validate_goaml_structure(root: ET.Element) -> List[str]:
     return errors
 
 
-def _try_optional_xsd_validation(xml_str: str, fiu_format: str) -> List[str]:
+def _try_optional_xsd_validation(xml_str: str, fiu_format: str) -> list[str]:
     """Runs full xmlschema XSD validation if xmlschema is installed and XSD file exists."""
     xsd_dir = os.getenv("REGULATORY_XSD_DIR", "")
     if not xsd_dir:
@@ -213,7 +212,7 @@ def _try_optional_xsd_validation(xml_str: str, fiu_format: str) -> List[str]:
     return []
 
 
-def validate_regulatory_xml(xml_str: str, fiu_format: str | None = None) -> Tuple[bool, List[str]]:
+def validate_regulatory_xml(xml_str: str, fiu_format: str | None = None) -> tuple[bool, list[str]]:
     """
     Validates a FinCEN SAR or UNODC goAML 5.0 XML document.
     Returns: (is_valid: bool, errors: list[str])
@@ -251,7 +250,7 @@ def validate_regulatory_xml(xml_str: str, fiu_format: str | None = None) -> Tupl
 async def validate_sar_xml_async(
     xml_payload: str,
     fiu_format: str | None = None,
-) -> Tuple[bool, List[str]]:
+) -> tuple[bool, list[str]]:
     """Non-blocking wrapper offloading XML/XSD parsing onto the bounded analytics compute pool."""
     from services.compute_executor import run_analytics_compute
 

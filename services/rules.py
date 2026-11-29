@@ -15,14 +15,14 @@ import logging
 import os
 import time
 import uuid
-from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from config import settings
 from database.elasticsearch_db import get_async_elasticsearch_client
-from database.postgres import get_async_db_conn as _real_get_async_db_conn
 from database.postgres import get_async_db_conn
+from database.postgres import get_async_db_conn as _real_get_async_db_conn
 from database.redis_db import get_async_redis_client
 from domain.money import quantize_amount, to_decimal
 from domain.rules_core import (
@@ -52,8 +52,8 @@ _MAX_TENANT_RULES_CACHE = 500
 def _ensure_utc(dt: datetime | None, fallback: datetime) -> datetime:
     target = dt or fallback
     if target.tzinfo is None:
-        return target.replace(tzinfo=timezone.utc)
-    return target.astimezone(timezone.utc)
+        return target.replace(tzinfo=UTC)
+    return target.astimezone(UTC)
 
 
 def _dec(val: Any, default: str = "0") -> Decimal:
@@ -496,7 +496,7 @@ class RulesEngine:
         (`ruleset_hash`, `evaluated_at`, `triggered_rules`, `degraded_rules`, `tier_discount`).
         """
         t0 = time.monotonic()
-        eval_utc = _ensure_utc(evaluated_at, datetime.now(timezone.utc))
+        eval_utc = _ensure_utc(evaluated_at, datetime.now(UTC))
         tx_utc = _ensure_utc(timestamp, eval_utc)
         amount_usd = _dec(amount)
         config = await get_rules_config_async(tenant_id=tenant_id)
@@ -639,6 +639,7 @@ class RulesEngine:
 async def start_redis_rules_listener(shutdown_event=None):
     """Listens for distributed rules cache invalidation events using dedicated Pub/Sub client (P2-23)."""
     import asyncio
+
     from database.redis_db import get_async_redis_pubsub_client
     from services.http_client import full_jitter_backoff
 

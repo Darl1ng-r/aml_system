@@ -9,9 +9,9 @@ generation. All PostgreSQL SQL lives in `repositories/fincen_repo.py`.
 import logging
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, List, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
@@ -33,8 +33,10 @@ from repositories.fincen_repo import (
     persist_fincen_receipt_atomic,
     preflight_and_lock_alert_for_filing_atomic,
     review_sar_draft_atomic,
-    sar_draft_etag as _sar_draft_etag,
     update_sar_draft_atomic,
+)
+from repositories.fincen_repo import (
+    sar_draft_etag as _sar_draft_etag,
 )
 from services.auth import PermissionChecker, RoleChecker, enforce_tenant_data_scope
 from services.fincen_efiling import fincen_client
@@ -105,7 +107,7 @@ class SARPreviewRequest(BaseModel):
     alert_id: str | None = Field(None, max_length=64)
     narrative: str = Field(..., min_length=5, max_length=10000)
     format: str = Field("FINCEN", pattern=r"^(FINCEN|GOAML)$")
-    amount: Decimal | None = Field(None, ge=Decimal("0"), le=Decimal("1000000000000"))
+    amount: Decimal | None = Field(None, ge=Decimal(0), le=Decimal(1000000000000))
     currency: str | None = Field("USD", max_length=8)
     sender_name: str | None = Field(None, max_length=200)
     receiver_name: str | None = Field(None, max_length=200)
@@ -148,8 +150,8 @@ async def _execute_fincen_gateway_submission(
             await mark_alert_filing_failed_repo(
                 alert_uuid=alert_uuid, tenant_id=tenant_id, conn_factory=get_async_db_conn
             )
-        except Exception:
-            pass
+        except Exception as mark_err:  # noqa: BLE001
+            logger.warning("Failed to mark alert %s filing status as FAILED: %s", alert_uuid, mark_err)
         await clear_idempotency_key(idemp_key, tenant_id=str(tenant_id) if tenant_id else None)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -273,7 +275,7 @@ async def submit_sar_to_fincen(
         )
     except HTTPException:
         raise
-    except Exception as db_err:
+    except Exception as db_err:  # noqa: BLE001
         logger.error("Pre-flight FinCEN compliance verification failed (fail-closed): %s", db_err)
         await clear_idempotency_key(idemp_key, tenant_id=str(tenant_id) if tenant_id else None)
         raise HTTPException(
@@ -293,8 +295,8 @@ async def submit_sar_to_fincen(
                     tenant_id=tenant_id,
                     conn_factory=get_async_db_conn,
                 )
-            except Exception:
-                pass
+            except Exception as fallback_err:  # noqa: BLE001
+                logger.debug("Fallback draft XML lookup failed for draft %s: %s", payload.draft_id, fallback_err)
         if not resolved_xml:
             raise HTTPException(status_code=400, detail="SAR XML payload is required for FinCEN filing.")
         payload.sar_xml = resolved_xml
@@ -374,7 +376,7 @@ async def create_sar_draft(
             except ValueError:
                 user_uuid = None
 
-        now_utc = datetime.now(timezone.utc)
+        now_utc = datetime.now(UTC)
         statutory_deadline = now_utc + timedelta(days=30)
         xsd_ok = False
         if payload.xml_payload:
@@ -429,7 +431,7 @@ async def get_sar_statutory_deadlines(
 ):
     """Returns BSA 31 CFR § 1020.320 statutory 30-day filing deadlines and 90-day reviews."""
     tenant_id = enforce_tenant_data_scope(current_user)
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     pending_rows, continuing_rows = await fetch_sar_statutory_deadlines_repo(
         tenant_id=str(tenant_id),
         conn_factory=get_async_db_conn,
@@ -489,12 +491,12 @@ async def list_sar_drafts(
         status_filter=status_filter,
         conn_factory=get_async_db_conn,
     )
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     results = []
     for r in rows:
-        dl = r["statutory_deadline_at"] if "statutory_deadline_at" in r else None
+        dl = r.get("statutory_deadline_at", None)
         days_left = int((dl - now_utc).total_seconds() // 86400) if dl else None
-        cont_due = r["continuing_activity_due_at"] if "continuing_activity_due_at" in r else None
+        cont_due = r.get("continuing_activity_due_at", None)
         results.append(
             {
                 "draft_id": str(r["id"]),
@@ -505,13 +507,13 @@ async def list_sar_drafts(
                 "narrative": r["narrative"],
                 "reviewed_by_username": r["reviewed_by_username"],
                 "rejection_reason": r["rejection_reason"],
-                "fincen_tracking_id": r["fincen_tracking_id"] if "fincen_tracking_id" in r else None,
-                "fincen_filing_status": r["fincen_filing_status"] if "fincen_filing_status" in r else None,
+                "fincen_tracking_id": r.get("fincen_tracking_id", None),
+                "fincen_filing_status": r.get("fincen_filing_status", None),
                 "statutory_deadline_at": dl.isoformat() if dl else None,
                 "days_until_deadline": days_left,
                 "is_overdue": bool(days_left is not None and days_left < 0 and r["status"] != "FILED"),
                 "continuing_activity_due_at": cont_due.isoformat() if cont_due else None,
-                "xsd_validated": bool(r["xsd_validated"]) if "xsd_validated" in r else False,
+                "xsd_validated": bool(r.get("xsd_validated", False)),
                 "created_at": r["created_at"].isoformat() if r["created_at"] else None,
             }
         )
@@ -557,19 +559,11 @@ async def review_sar_draft(
 def _format_sar_draft_response(draft: Any) -> dict:
     created = draft["created_at"]
     updated = draft.get("updated_at")
-    dl = (
-        draft.get("statutory_deadline_at")
-        if hasattr(draft, "get")
-        else (draft["statutory_deadline_at"] if "statutory_deadline_at" in draft else None)
-    )
-    cont_due = (
-        draft.get("continuing_activity_due_at")
-        if hasattr(draft, "get")
-        else (draft["continuing_activity_due_at"] if "continuing_activity_due_at" in draft else None)
-    )
-    now_utc = datetime.now(timezone.utc)
+    dl = draft.get("statutory_deadline_at", None)
+    cont_due = draft.get("continuing_activity_due_at", None)
+    now_utc = datetime.now(UTC)
     if dl is not None and dl.tzinfo is None:
-        dl = dl.replace(tzinfo=timezone.utc)
+        dl = dl.replace(tzinfo=UTC)
     days_left = int((dl - now_utc).total_seconds() // 86400) if dl else None
     amt_raw = draft.get("amount")
     return {
@@ -587,9 +581,7 @@ def _format_sar_draft_response(draft: Any) -> dict:
         "days_until_deadline": days_left,
         "is_overdue": bool(days_left is not None and days_left < 0 and draft["status"] != "FILED"),
         "continuing_activity_due_at": cont_due.isoformat() if cont_due else None,
-        "xsd_validated": bool(draft.get("xsd_validated"))
-        if hasattr(draft, "get")
-        else bool(draft["xsd_validated"] if "xsd_validated" in draft else False),
+        "xsd_validated": bool(draft.get("xsd_validated", False)),
         "created_at": created.isoformat() if created else None,
         "updated_at": updated.isoformat() if updated else None,
         "alert_details": {
@@ -698,7 +690,7 @@ async def preview_sar_xml(
                     row["r_acc"],
                     row["r_owner"],
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.debug("Alert lookup for XML preview fallback to payload values: %s", e)
 
     if not alert_tuple:
@@ -709,7 +701,7 @@ async def preview_sar_xml(
             0.85,
             payload.amount if payload.amount is not None else Decimal("0.00"),
             payload.currency or "USD",
-            datetime.now(timezone.utc),
+            datetime.now(UTC),
             "UNKNOWN",
             payload.sender_name or "UNKNOWN",
             "UNKNOWN",
@@ -776,16 +768,16 @@ async def export_sar_draft_xml(
 
 
 class SARNarrativeGenerationRequest(BaseModel):
-    alert_id: Optional[str] = Field(None, max_length=64)
-    case_id: Optional[str] = Field(None, max_length=64)
-    subject_name: Optional[str] = Field(None, max_length=200)
-    account_number: Optional[str] = Field(None, max_length=64)
-    counterparty_name: Optional[str] = Field(None, max_length=200)
-    counterparty_account: Optional[str] = Field(None, max_length=64)
-    amount: Optional[Decimal] = Field(None, ge=Decimal("0"), le=Decimal("1000000000000"))
-    currency: Optional[str] = Field("USD", max_length=8)
-    typologies: Optional[List[str]] = Field(default_factory=list, max_length=25)
-    tone: Optional[str] = Field("FORMAL_REGULATORY", max_length=64)
+    alert_id: str | None = Field(None, max_length=64)
+    case_id: str | None = Field(None, max_length=64)
+    subject_name: str | None = Field(None, max_length=200)
+    account_number: str | None = Field(None, max_length=64)
+    counterparty_name: str | None = Field(None, max_length=200)
+    counterparty_account: str | None = Field(None, max_length=64)
+    amount: Decimal | None = Field(None, ge=Decimal(0), le=Decimal(1000000000000))
+    currency: str | None = Field("USD", max_length=8)
+    typologies: list[str] | None = Field(default_factory=list, max_length=25)
+    tone: str | None = Field("FORMAL_REGULATORY", max_length=64)
 
     @field_validator("amount", mode="before")
     @classmethod
@@ -801,12 +793,12 @@ class SARNarrativeGenerationRequest(BaseModel):
 
     @field_validator("subject_name", "account_number", "counterparty_name", "counterparty_account", "tone", mode="before")
     @classmethod
-    def sanitize_narrative_req_fields(cls, v: Optional[str]) -> Optional[str]:
+    def sanitize_narrative_req_fields(cls, v: str | None) -> str | None:
         return sanitize_text(v) if isinstance(v, str) else v
 
     @field_validator("typologies")
     @classmethod
-    def sanitize_typologies(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+    def sanitize_typologies(cls, v: list[str] | None) -> list[str] | None:
         if v is None:
             return []
         return [sanitize_text(str(item))[:80] for item in v if str(item).strip()]
@@ -848,7 +840,7 @@ async def _fetch_narrative_context(
         "currency": payload.currency or "USD",
         "typologies": list(payload.typologies) if payload.typologies else ["SUSPICIOUS_VELOCITY"],
         "risk_score": 0.88,
-        "tx_timestamp": datetime.now(timezone.utc).strftime("%B %d, %Y at %H:%M UTC"),
+        "tx_timestamp": datetime.now(UTC).strftime("%B %d, %Y at %H:%M UTC"),
     }
     if not alert_id:
         return ctx
@@ -861,7 +853,7 @@ async def _fetch_narrative_context(
         )
         if row:
             _populate_row_context(ctx, row)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.debug("DB lookup fallback in generate_sar_narrative: %s", e)
     return ctx
 
@@ -910,7 +902,7 @@ async def generate_sar_narrative(
         "word_count": len(narrative_text.split()),
         "character_count": len(narrative_text),
         "sections": ["PART I", "PART II", "PART III", "PART IV", "PART V"],
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "model_version": "AML-Sentinel-NarrativeGen-v3.1",
     }
 

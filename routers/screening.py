@@ -185,7 +185,7 @@ async def _eval_pg_sanctions(name: str, tenant_id: str | None) -> tuple[float, s
                 src_val = row.get("source_database") if hasattr(row, "get") else None
                 best_source_list = src_val or f"PostgreSQL Watchlist ({tier_val or 'PEP'})"
                 best_matched_name = p_name
-    except Exception as pg_err:
+    except Exception as pg_err:  # noqa: BLE001
         logger.warning("PostgreSQL sanctions query fallback warning: %s", pg_err)
     return best_similarity, best_source_list, best_matched_name
 
@@ -222,7 +222,7 @@ async def perform_sanctions_search(name: str, threshold: float, es=None, tenant_
                 es_sim, es_src, es_match = _eval_es_sanctions_hits(hits, name)
                 if es_sim > best_similarity:
                     best_similarity, best_source_list, best_matched_name = es_sim, es_src, es_match
-            except Exception as es_err:
+            except Exception as es_err:  # noqa: BLE001
                 logger.warning("Elasticsearch sanctions search offline/bypass (%s); falling back to PostgreSQL...", es_err)
 
         if not es_succeeded:
@@ -341,7 +341,7 @@ async def _search_pg_pep(name: str, threshold: float, tenant_id: str | None) -> 
                         "recommendation": "Enhanced Due Diligence (EDD) Required — Source of Wealth verification mandatory.",
                     },
                 }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("PostgreSQL PEP query fallback bypass: %s", e)
     return best_res
 
@@ -351,7 +351,7 @@ async def perform_pep_search(name: str, threshold: float, es, tenant_id: str | N
         es_res = await _search_es_pep(es, name, threshold)
         if es_res and es_res["match_found"]:
             return es_res
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Elasticsearch PEP search bypass/fallback: %s", e)
 
     pg_res = await _search_pg_pep(name, threshold, tenant_id)

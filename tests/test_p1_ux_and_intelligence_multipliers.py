@@ -11,7 +11,7 @@ Validates all 6 P1 deliverables:
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -94,7 +94,7 @@ async def test_p1_1_alerts_grouped_by_entity_endpoint():
             "total_exposure_usd": 48500.0,
             "alert_ids": [str(uuid.uuid4()), str(uuid.uuid4())],
             "rules_fired": ["STRUCTURING_SMURFING", "LARGE_TRANSACTION"],
-            "latest_alert_at": datetime.now(timezone.utc),
+            "latest_alert_at": datetime.now(UTC),
             "active_case_id": None,
         }
     ])
@@ -127,7 +127,7 @@ def test_p1_2_evaluate_rule_on_tx_row_logic():
 @pytest.mark.anyio
 async def test_p1_2_rule_backtest_endpoint_computes_delta_and_avoided_fps():
     token = _make_token(role="ADMIN", username="rule.admin")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     mock_conn = AsyncMock()
     mock_conn.fetchrow = AsyncMock(return_value={"enabled": True, "config": {"threshold": 10000.0}})
@@ -268,7 +268,7 @@ async def test_p1_3_global_search_and_bulk_triage_rbac():
 async def test_p1_4_sla_escalation_sweep_and_deduplication():
     alert_id = uuid.uuid4()
     sar_id = uuid.uuid4()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     mock_conn = AsyncMock()
     mock_conn.fetch = AsyncMock(side_effect=[

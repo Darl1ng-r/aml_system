@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Dict, Optional
+from typing import Any
 
 from fastapi import HTTPException, Request, Response, status
 from fastapi.encoders import jsonable_encoder
@@ -37,19 +37,19 @@ def build_version_etag(prefix: str, version: Any) -> str:
 def build_entity_etag(prefix: str, entity_id: Any, updated_at: Any, state: Any = "") -> str:
     """Builds a deterministic entity-state strong ETag for optimistic concurrency."""
     ts = updated_at.isoformat() if hasattr(updated_at, "isoformat") else str(updated_at or "")
-    raw = f"{prefix}:{entity_id}:{ts}:{state}".encode("utf-8")
+    raw = f"{prefix}:{entity_id}:{ts}:{state}".encode()
     digest = hashlib.sha256(raw).hexdigest()[:20]
     return f'"{prefix}-{digest}"'
 
 
 def _strip_weak_prefix(tag: str) -> str:
     t = tag.strip()
-    if t.startswith("W/") or t.startswith("w/"):
+    if t.startswith(("W/", "w/")):
         t = t[2:].strip()
     return t
 
 
-def etag_matches(header_value: Optional[str], current_etag: str) -> bool:
+def etag_matches(header_value: str | None, current_etag: str) -> bool:
     """Checks whether an `If-None-Match` or `If-Match` header matches `current_etag` (RFC 9110 §13.1)."""
     if not header_value:
         return False
@@ -66,12 +66,12 @@ def etag_matches(header_value: Optional[str], current_etag: str) -> bool:
 
 
 def build_conditional_json_response(
-    request: Optional[Request],
+    request: Request | None,
     payload: Any,
     *,
-    etag: Optional[str] = None,
+    etag: str | None = None,
     status_code: int = status.HTTP_200_OK,
-    extra_headers: Optional[Dict[str, str]] = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> Response:
     """
     Returns `304 Not Modified` if `request`'s `If-None-Match` matches the payload's strong ETag;
@@ -83,7 +83,7 @@ def build_conditional_json_response(
 
     encoded = jsonable_encoder(payload)
     computed_etag = etag or compute_etag(encoded)
-    headers: Dict[str, str] = {
+    headers: dict[str, str] = {
         "ETag": computed_etag,
         "Cache-Control": "no-store",
         "Pragma": "no-cache",
@@ -100,7 +100,7 @@ def build_conditional_json_response(
 
 
 def check_if_match(
-    request: Optional[Request],
+    request: Request | None,
     current_etag: str,
     *,
     resource_label: str = "resource",

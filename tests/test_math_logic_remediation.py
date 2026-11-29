@@ -23,7 +23,7 @@ import random
 import uuid
 from collections import namedtuple
 from collections.abc import Mapping
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -34,26 +34,30 @@ from fastapi import HTTPException, Request
 
 from domain.money import CURRENCY_EXPONENTS, FxRateUnavailableError, InvalidMoneyError, invert_fx_rate
 from domain.rules_core import (
+    AccountRuleSnapshot,
     check_newly_incorporated_pure,
     check_rapid_movement_pure,
     check_structuring_smurfing_pure,
     check_vasp_crypto_pure,
     evaluate_ctr_and_structuring_pure,
     evaluate_travel_rule_pure,
-    AccountRuleSnapshot,
 )
 from domain.scoring_core import TAINT_FLOOR_THRESHOLD, compute_dynamic_risk_pure
 from domain.ubo_core import resolve_ubo_ownership_tree_pure
 from services.behavioral import _calculate_frequencies, _compute_circular_hour_stats
 from services.feature_store import get_rolling_window_features, record_transaction_feature_event
 from services.feedback_loop import evaluate_challenger_promotion_gate
-from services.fx_rates import FALLBACK_RATES_AS_OF, FALLBACK_RATES_TO_USD_DECIMAL, get_fallback_fx_rate_decimal, get_fx_rate_with_provenance
+from services.fx_rates import (
+    FALLBACK_RATES_AS_OF,
+    FALLBACK_RATES_TO_USD_DECIMAL,
+    get_fallback_fx_rate_decimal,
+    get_fx_rate_with_provenance,
+)
 from services.isolation_forest import IsolationForestScratch, _generate_synthetic_training_data
 from services.network_analysis import _add_edge_to_graph, _compute_degree_fallback, compute_betweenness_centrality
 from services.rule_backtest import _run_backtest_replay_sync, evaluate_rule_on_tx_row
 from services.sar_validator import validate_regulatory_xml
 from services.str_batch_engine import STRBatchEngine
-
 
 # ── 1. UBO Absorbing Markov-Chain Solver (500 Seeded DAGs + Cross-Holdings + Closed Loop) ─
 
@@ -69,13 +73,13 @@ def _brute_force_dag_ubo(edges: list[dict], target: str) -> dict[str, Decimal]:
 
     def dfs(node: str, factor: Decimal):
         for p, ptype, pct in by_child.get(node, []):
-            nf = factor * (pct / Decimal("100"))
+            nf = factor * (pct / Decimal(100))
             if ptype == "PERSON" or not by_child.get(p):
-                stakes[p] = stakes.get(p, Decimal("0")) + nf * Decimal("100")
+                stakes[p] = stakes.get(p, Decimal(0)) + nf * Decimal(100)
             else:
                 dfs(p, nf)
 
-    dfs(target.lower(), Decimal("1"))
+    dfs(target.lower(), Decimal(1))
     return stakes
 
 
@@ -256,22 +260,22 @@ def test_network_analysis_simple_digraph_invariance_and_self_loop_exclusion():
 def test_ctr_boundary_grid_and_fail_closed_hostile_amounts():
     # Legitimate single >= $10k cash -> CTR required, NOT structuring
     for amt in (Decimal("10000.00"), Decimal("15000.00"), Decimal("9999.995")):
-        d = evaluate_ctr_and_structuring_pure(amt, "CASH", None, Decimal("0"), 0)
+        d = evaluate_ctr_and_structuring_pure(amt, "CASH", None, Decimal(0), 0)
         assert d.requires_ctr_filing is True
         assert d.structuring_detected is False
 
     # $0 cash after $10,000 prior cash must NOT trigger CTR or structuring
-    d_zero = evaluate_ctr_and_structuring_pure(Decimal("0"), "CASH", None, Decimal("10000"), 1)
+    d_zero = evaluate_ctr_and_structuring_pure(Decimal(0), "CASH", None, Decimal(10000), 1)
     assert d_zero.requires_ctr_filing is False
     assert d_zero.structuring_detected is False
 
     # $20,000 cash after $100 prior cash -> CTR required, NOT structuring
-    d_large = evaluate_ctr_and_structuring_pure(Decimal("20000"), "CASH", None, Decimal("100"), 1)
+    d_large = evaluate_ctr_and_structuring_pure(Decimal(20000), "CASH", None, Decimal(100), 1)
     assert d_large.requires_ctr_filing is True
     assert d_large.structuring_detected is False
 
     # Two sub-threshold legs ($5,000 + $5,000) -> BOTH CTR & structuring
-    d_smurf = evaluate_ctr_and_structuring_pure(Decimal("5000"), "CASH", None, Decimal("5000"), 1)
+    d_smurf = evaluate_ctr_and_structuring_pure(Decimal(5000), "CASH", None, Decimal(5000), 1)
     assert d_smurf.requires_ctr_filing is True
     assert d_smurf.structuring_detected is True
 
@@ -281,21 +285,21 @@ def test_ctr_boundary_grid_and_fail_closed_hostile_amounts():
             evaluate_ctr_and_structuring_pure(bad, "CASH", None)
 
     # Structuring pure rule does not trigger on $50k above-threshold transfer
-    trig, _, _ = check_structuring_smurfing_pure({}, Decimal("50000"), [Decimal("5500"), Decimal("5500")], [Decimal("5500"), Decimal("5500")])
+    trig, _, _ = check_structuring_smurfing_pure({}, Decimal(50000), [Decimal(5500), Decimal(5500)], [Decimal(5500), Decimal(5500)])
     assert trig == []
 
     # Rapid movement does not trigger on $0
-    now = datetime.now(timezone.utc)
-    assert check_rapid_movement_pure({}, Decimal("0"), now, AccountRuleSnapshot(last_incoming_amount_usd=Decimal("0"), last_incoming_at=now)) == []
+    now = datetime.now(UTC)
+    assert check_rapid_movement_pure({}, Decimal(0), now, AccountRuleSnapshot(last_incoming_amount_usd=Decimal(0), last_incoming_at=now)) == []
 
     # Backdated tx does not trigger newly incorporated
-    assert check_newly_incorporated_pure({}, Decimal("60000"), now - timedelta(days=5), AccountRuleSnapshot(account_created_at=now)) == []
+    assert check_newly_incorporated_pure({}, Decimal(60000), now - timedelta(days=5), AccountRuleSnapshot(account_created_at=now)) == []
 
     # VASP strict bool("false") == False and int(None) == 0
-    assert check_vasp_crypto_pure({}, Decimal("2000"), None, None, {"is_vasp_transfer": True, "travel_rule_complete": "false", "rapid_conversion_count": None}) == ["CRYPTO_FIAT_VASP_STRUCTURING"]
+    assert check_vasp_crypto_pure({}, Decimal(2000), None, None, {"is_vasp_transfer": True, "travel_rule_complete": "false", "rapid_conversion_count": None}) == ["CRYPTO_FIAT_VASP_STRUCTURING"]
 
     # Non-USD/EUR wire without amount_usd fails conservatively (requires Travel Rule fields)
-    ok_gbp, missing = evaluate_travel_rule_pure(Decimal("2500"), "GBP", "WIRE", {}, {}, amount_usd=None)
+    ok_gbp, missing = evaluate_travel_rule_pure(Decimal(2500), "GBP", "WIRE", {}, {}, amount_usd=None)
     assert ok_gbp is False and "originator_name" in missing
 
     # invert_fx_rate rejects underflow to 0E-8
@@ -475,6 +479,7 @@ async def test_auth_repo_handles_non_dict_record_mapping_for_is_active_and_mfa()
 async def test_outbox_partition_drop_fails_closed_under_nobypassrls():
     """Defense-in-depth: BOTH Python runner and PostgreSQL function block NOBYPASSRLS partition drops."""
     import asyncpg
+
     from scripts.maintain_partitions import run_partition_maintenance
     from services.secrets_manager import get_postgres_dsn
 
@@ -559,8 +564,8 @@ async def test_whitelist_customer_scope_never_poisons_tenant_entity_cache():
         "matched_rule": "SANCTIONS_HIT",
         "disposition": "FALSE_POSITIVE",
         "cleared_by": "mlro",
-        "cleared_at": datetime.now(timezone.utc),
-        "expires_at": datetime.now(timezone.utc) + timedelta(days=7),
+        "cleared_at": datetime.now(UTC),
+        "expires_at": datetime.now(UTC) + timedelta(days=7),
         "notes": "Cust-1 only",
     }
 
@@ -571,7 +576,7 @@ async def test_whitelist_customer_scope_never_poisons_tenant_entity_cache():
 
     with patch("services.whitelisting.get_async_redis_client", AsyncMock(return_value=None)):
         # Customer 1 matches L3
-        assert await _check_l3_db_whitelist(tenant, "SANCTIONS_HIT", "Sanctioned Shell LLC", "CUST-001", datetime.now(timezone.utc), conn=mock_conn_cust1) is True
+        assert await _check_l3_db_whitelist(tenant, "SANCTIONS_HIT", "Sanctioned Shell LLC", "CUST-001", datetime.now(UTC), conn=mock_conn_cust1) is True
         # Customer 2 MUST NOT be suppressed by L1 cache poisoning!
         assert await is_entity_whitelisted(tenant, "Sanctioned Shell LLC", "SANCTIONS_HIT", customer_id="CUST-002", conn=mock_conn_cust2) is False
 
@@ -648,10 +653,10 @@ def test_backtest_parity_metrics_behavioral_and_complete_fx_coverage():
     assert hit_dormant is False and "UNSUPPORTED_IN_BACKTEST" in reason_dormant
 
     # Replay warm-up + F1 metrics
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     txs = [
-        {"id": uuid.uuid4(), "sender_account_id": "s1", "amount_base_usd": Decimal("12000"), "timestamp": now - timedelta(hours=2), "historical_alert_status": "CLOSED_SAR"},
-        {"id": uuid.uuid4(), "sender_account_id": "s1", "amount_base_usd": Decimal("11000"), "timestamp": now - timedelta(hours=1), "historical_alert_status": "CLOSED_FALSE_POSITIVE"},
+        {"id": uuid.uuid4(), "sender_account_id": "s1", "amount_base_usd": Decimal(12000), "timestamp": now - timedelta(hours=2), "historical_alert_status": "CLOSED_SAR"},
+        {"id": uuid.uuid4(), "sender_account_id": "s1", "amount_base_usd": Decimal(11000), "timestamp": now - timedelta(hours=1), "historical_alert_status": "CLOSED_FALSE_POSITIVE"},
     ]
     replay = _run_backtest_replay_sync(
         "LARGE_TRANSACTION", 30, {"enabled": True, "threshold": 10000}, {"enabled": True, "threshold": 11500}, txs

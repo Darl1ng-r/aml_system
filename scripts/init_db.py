@@ -1,13 +1,14 @@
-import sys
-import os
 import asyncio
+import os
+import sys
+
 import asyncpg
 
 # Add parent directory to sys.path to import local modules
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from config import POSTGRES_DB, POSTGRES_HOST, POSTGRES_PASSWORD, POSTGRES_PORT, POSTGRES_USER, settings
 from database.neo4j_db import get_neo4j_driver
-from config import settings, POSTGRES_HOST, POSTGRES_PORT, POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD
 
 
 def _assert_dev_only() -> None:
@@ -187,7 +188,7 @@ def init_neo4j():
         for constraint in constraints:
             try:
                 session.run(constraint)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 print(f"Constraint execution warning (can be ignored if already exists): {e}")
     print("Neo4j unique constraints initialized.")
 
@@ -204,17 +205,17 @@ async def async_main():
     
     try:
         await init_postgres()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f"Error initializing PostgreSQL: {e}")
         
     try:
         init_neo4j()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f"Error initializing Neo4j: {e}")
         
     try:
         await init_elasticsearch()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f"Error initializing Elasticsearch: {e}")
         
     print("Database initialization finished.")

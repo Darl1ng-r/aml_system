@@ -11,6 +11,8 @@ from domain.scoring_core import (
     _compute_pep_elevation,
     _extract_top_drivers,
     _safe_float,
+)
+from domain.scoring_core import (
     compute_dynamic_risk_pure as compute_dynamic_risk,
 )
 

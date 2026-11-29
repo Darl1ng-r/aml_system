@@ -11,7 +11,8 @@ Changes:
   4. rule_configs — per-tenant, per-rule versioned rule configuration table with
      full audit trail, replacing the flat rules_configuration and JSON-file approach.
 """
-from typing import Sequence
+from collections.abc import Sequence
+
 from alembic import op
 
 revision: str = '022'

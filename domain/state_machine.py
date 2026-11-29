@@ -15,8 +15,9 @@ with zero coupling to FastAPI/HTTP transport.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import Enum, StrEnum
-from typing import Mapping, Set, Type, TypeVar
+from typing import TypeVar
 
 from domain.money import DomainError
 
@@ -99,7 +100,7 @@ class CaseStatus(StrEnum):
     CLOSED = "CLOSED"
 
 
-CASE_TRANSITIONS: Mapping[CaseStatus, Set[CaseStatus]] = {
+CASE_TRANSITIONS: Mapping[CaseStatus, set[CaseStatus]] = {
     CaseStatus.OPEN: {
         CaseStatus.IN_REVIEW,
         CaseStatus.INVESTIGATING,
@@ -144,7 +145,7 @@ class AlertStatus(StrEnum):
     CLOSED = "CLOSED"
 
 
-ALERT_TRANSITIONS: Mapping[AlertStatus, Set[AlertStatus]] = {
+ALERT_TRANSITIONS: Mapping[AlertStatus, set[AlertStatus]] = {
     AlertStatus.NEW: {
         AlertStatus.OPEN,
         AlertStatus.CLAIMED,
@@ -197,7 +198,7 @@ class SARDraftStatus(StrEnum):
     FILED = "FILED"
 
 
-SAR_DRAFT_TRANSITIONS: Mapping[SARDraftStatus, Set[SARDraftStatus]] = {
+SAR_DRAFT_TRANSITIONS: Mapping[SARDraftStatus, set[SARDraftStatus]] = {
     SARDraftStatus.DRAFT: {
         SARDraftStatus.PENDING_MLRO_REVIEW,
     },
@@ -231,7 +232,7 @@ class CTRFilingStatus(StrEnum):
     REJECTED = "REJECTED"
 
 
-CTR_TRANSITIONS: Mapping[CTRFilingStatus, Set[CTRFilingStatus]] = {
+CTR_TRANSITIONS: Mapping[CTRFilingStatus, set[CTRFilingStatus]] = {
     CTRFilingStatus.PENDING: {
         CTRFilingStatus.FILED,
         CTRFilingStatus.EXEMPT,
@@ -255,7 +256,7 @@ class RFIStatus(StrEnum):
     EXPIRED = "EXPIRED"
 
 
-RFI_TRANSITIONS: Mapping[RFIStatus, Set[RFIStatus]] = {
+RFI_TRANSITIONS: Mapping[RFIStatus, set[RFIStatus]] = {
     RFIStatus.OPEN: {
         RFIStatus.SUBMITTED,
         RFIStatus.CANCELLED,
@@ -269,8 +270,8 @@ RFI_TRANSITIONS: Mapping[RFIStatus, Set[RFIStatus]] = {
 
 def validate_transition(
     entity_type: str,
-    status_enum: Type[StatusT],
-    transition_matrix: Mapping[StatusT, Set[StatusT]],
+    status_enum: type[StatusT],
+    transition_matrix: Mapping[StatusT, set[StatusT]],
     current_status: str,
     target_status: str,
     *,

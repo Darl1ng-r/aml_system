@@ -4,31 +4,32 @@ Wave 1 Security & Multi-Tenant Isolation Regression Tests (S-1 through S-12)
 
 import io
 import uuid
-import jwt
-import pytest
-import httpx
-from httpx import ASGITransport
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from main import app
+import httpx
+import jwt
+import pytest
+from fastapi import HTTPException
+from httpx import ASGITransport
+from starlette.requests import Request
+
 from config import settings
+from database.postgres import get_async_db_read_conn
+from main import app
 from services.auth import (
+    RoleChecker,
+    _verify_supabase_user,
+    _verify_token_version,
     create_access_token,
     create_refresh_token,
-    RoleChecker,
-    _verify_token_version,
-    _verify_supabase_user,
 )
+from services.encryption import DecryptionError, decrypt_pii, encrypt_pii
+from services.rate_limiter import RateLimiter
 from services.secrets_manager import (
     decode_jwt_with_rotation,
     get_or_create_rsa_keypair,
 )
 from services.siem_forwarder import validate_siem_destination_url
-from services.encryption import encrypt_pii, decrypt_pii, DecryptionError
-from services.rate_limiter import RateLimiter
-from database.postgres import get_async_db_read_conn
-from fastapi import HTTPException
-from starlette.requests import Request
 
 
 @pytest.mark.anyio

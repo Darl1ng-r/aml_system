@@ -6,11 +6,11 @@ and TLS-aware OTLP gRPC export (fixes P0-03 & §4.4).
 """
 
 import logging
-import os
+from pathlib import Path
 
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.resources import Resource, SERVICE_NAME
+from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
@@ -30,18 +30,20 @@ def _build_otlp_exporter(endpoint: str) -> OTLPSpanExporter:
     credentials = None
     try:
         import grpc
+
         from services.tls_manager import get_tls_cert_paths
 
         ca_path, cert_path, key_path = get_tls_cert_paths()
-        root_certs = open(ca_path, "rb").read() if os.path.exists(ca_path) else None
-        cert_chain = open(cert_path, "rb").read() if os.path.exists(cert_path) else None
-        priv_key = open(key_path, "rb").read() if os.path.exists(key_path) else None
+        ca_file, cert_file, key_file = Path(ca_path), Path(cert_path), Path(key_path)
+        root_certs = ca_file.read_bytes() if ca_file.exists() else None
+        cert_chain = cert_file.read_bytes() if cert_file.exists() else None
+        priv_key = key_file.read_bytes() if key_file.exists() else None
         credentials = grpc.ssl_channel_credentials(
             root_certificates=root_certs,
             private_key=priv_key,
             certificate_chain=cert_chain,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("OTLP gRPC mTLS credentials unavailable (%s); falling back to default TLS trust.", exc)
 
     return OTLPSpanExporter(endpoint=endpoint, insecure=False, credentials=credentials, timeout=10)

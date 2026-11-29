@@ -5,13 +5,13 @@ Validates that OpenTelemetry spans, attributes, events, and W3C trace-context
 propagation function accurately for compliance auditability.
 """
 
+from opentelemetry import context as otel_context
+from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from opentelemetry.sdk.resources import Resource
-from opentelemetry.trace.status import StatusCode, Status
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
-from opentelemetry import context as otel_context
+from opentelemetry.trace.status import Status, StatusCode
 
 
 def test_opentelemetry_span_creation_and_attributes():

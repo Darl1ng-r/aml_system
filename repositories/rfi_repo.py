@@ -11,8 +11,9 @@ import hashlib
 import logging
 import os
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Callable, Mapping, Optional
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import HTTPException, status
 
@@ -91,7 +92,7 @@ async def create_case_rfi_atomic(
                     "expires_at": expires_at.isoformat(),
                 },
             )
-        except Exception as audit_err:
+        except Exception as audit_err:  # noqa: BLE001
             logger.warning("Transactional audit write skipped in create_case_rfi: %s", audit_err)
     return rfi_id
 
@@ -154,7 +155,7 @@ async def cancel_rfi_atomic(
                 tenant_id=str(tenant_id),
                 details={"case_id": str(existing["case_id"]), "sla_paused_seconds_added": resumed_secs},
             )
-        except Exception as audit_err:
+        except Exception as audit_err:  # noqa: BLE001
             logger.warning("Transactional audit write skipped in cancel_rfi: %s", audit_err)
     return resumed_secs
 
@@ -205,18 +206,18 @@ async def submit_public_rfi_atomic(
 
         expires = rfi["expires_at"]
         if expires and expires.tzinfo is None:
-            expires = expires.replace(tzinfo=timezone.utc)
-        if rfi["status"] != "OPEN" or (expires and expires < datetime.now(timezone.utc)):
+            expires = expires.replace(tzinfo=UTC)
+        if rfi["status"] != "OPEN" or (expires and expires < datetime.now(UTC)):
             raise HTTPException(
                 status_code=status.HTTP_410_GONE,
                 detail="This documentation request has expired or was already submitted.",
             )
 
         evidence_ids: list[uuid.UUID] = []
-        uploaded_sha256: Optional[str] = None
-        uploaded_filename: Optional[str] = None
+        uploaded_sha256: str | None = None
+        uploaded_filename: str | None = None
         stored_backend = None
-        stored_key: Optional[str] = None
+        stored_key: str | None = None
 
         try:
             if file is not None and file.filename:
@@ -354,13 +355,17 @@ async def submit_public_rfi_atomic(
             if stored_backend is not None and stored_key:
                 try:
                     await stored_backend.delete_object(str(tenant_id), stored_key)
-                except Exception:
-                    pass
+                except Exception as cleanup_err:  # noqa: BLE001
+                    logger.warning(
+                        "Failed to roll back uploaded RFI object %s after DB error: %s",
+                        stored_key,
+                        cleanup_err,
+                    )
             raise
 
     return {
         "status": "SUBMITTED",
-        "submitted_at": datetime.now(timezone.utc).isoformat(),
+        "submitted_at": datetime.now(UTC).isoformat(),
         "document_received": uploaded_filename,
         "sha256_receipt": uploaded_sha256,
         "message": "Thank you. Your response and supporting documentation have been securely received.",

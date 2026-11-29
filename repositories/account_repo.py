@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Any, Mapping, Optional
+from collections.abc import Mapping
+from typing import Any
 
 from fastapi import HTTPException, status
 
@@ -80,7 +81,7 @@ async def verify_account_cip_atomic(
                 after_state={"status": "ACTIVE"},
                 details={"document_type": document_type, "document_number_masked": masked_doc},
             )
-        except Exception as audit_err:
+        except Exception as audit_err:  # noqa: BLE001
             logger.warning("Audit log writing failed in verify_account_cip: %s", audit_err)
 
         logger.info(
@@ -104,7 +105,7 @@ async def freeze_account_atomic(
     acc_uuid: uuid.UUID,
     tenant_id: str,
     reason: str,
-    freezing_order_ref: Optional[str],
+    freezing_order_ref: str | None,
     current_user: Mapping[str, Any],
     conn_factory: Any = None,
     audit_fn: Any = None,
@@ -151,7 +152,7 @@ async def freeze_account_atomic(
                 after_state={"status": "FROZEN", "reason": reason, "ref": freezing_order_ref},
                 details={"account_number": acc["account_number"]},
             )
-        except Exception as audit_err:
+        except Exception as audit_err:  # noqa: BLE001
             logger.warning("Audit log writing failed in freeze_account: %s", audit_err)
 
         logger.warning(
@@ -240,7 +241,7 @@ async def unfreeze_account_atomic(
                     )
             except HTTPException:
                 raise
-            except Exception as fe_err:
+            except Exception as fe_err:  # noqa: BLE001
                 logger.debug("Four-Eyes audit lookup bypassed on mock/minimal DB: %s", fe_err)
 
         await conn.execute(
@@ -269,7 +270,7 @@ async def unfreeze_account_atomic(
                 after_state={"status": "ACTIVE"},
                 details={"account_id": acc_id_str},
             )
-        except Exception as audit_err:
+        except Exception as audit_err:  # noqa: BLE001
             logger.warning("Audit log writing failed in unfreeze_account: %s", audit_err)
 
         from services.webhooks import enqueue_webhook_event_tx
@@ -297,10 +298,10 @@ async def create_edd_request_atomic(
     *,
     tenant_id: str,
     acc_uuid: uuid.UUID,
-    case_uuid: Optional[uuid.UUID],
+    case_uuid: uuid.UUID | None,
     trigger_reason: str,
-    source_of_wealth: Optional[str],
-    source_of_funds: Optional[str],
+    source_of_wealth: str | None,
+    source_of_funds: str | None,
     current_user: Mapping[str, Any],
     conn_factory: Any = None,
 ) -> dict[str, Any]:
@@ -365,7 +366,7 @@ async def create_edd_request_atomic(
 async def list_edd_requests_repo(
     *,
     tenant_id: str,
-    status_filter: Optional[str] = None,
+    status_filter: str | None = None,
     read_conn_factory: Any = None,
 ) -> list[dict[str, Any]]:
     factory = read_conn_factory or get_async_db_read_conn

@@ -12,12 +12,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP, localcontext
-from typing import Any, Mapping, Sequence
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal, localcontext
+from typing import Any
 
-from domain.money import normalize_currency, quantize_amount, to_decimal
+from domain.money import InvalidMoneyError, normalize_currency, quantize_amount, to_decimal
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +40,8 @@ DEFAULT_HARD_HOLD_TRIGGERS: frozenset[str] = frozenset({
 
 def _ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def _amount_dec(val: Any, field: str = "amount") -> Decimal:
@@ -54,7 +55,7 @@ def _cfg_dec(val: Any, default: str = "0") -> Decimal:
         return Decimal(default)
     try:
         return to_decimal(val)
-    except Exception:
+    except (InvalidMoneyError, ValueError, TypeError, ArithmeticError):
         logger.warning("Malformed numeric rule config value %r; falling back to default %s", val, default)
         return Decimal(default)
 
@@ -118,24 +119,24 @@ class TransactionInput:
 class AccountRuleSnapshot:
     """Point-in-time read-only behavioral & ledger facts loaded by the Imperative Shell."""
 
-    velocity_avg_count: Decimal = Decimal("0")
-    velocity_std_count: Decimal = Decimal("0")
-    velocity_avg_amount_usd: Decimal = Decimal("0")
-    velocity_std_amount_usd: Decimal = Decimal("0")
+    velocity_avg_count: Decimal = Decimal(0)
+    velocity_std_count: Decimal = Decimal(0)
+    velocity_avg_amount_usd: Decimal = Decimal(0)
+    velocity_std_amount_usd: Decimal = Decimal(0)
     today_count: int = 0
-    today_amount_usd: Decimal = Decimal("0")
+    today_amount_usd: Decimal = Decimal(0)
     last_incoming_amount_usd: Decimal | None = None
     last_incoming_at: datetime | None = None
     last_outgoing_at: datetime | None = None
     has_reverse_tx: bool = False
     account_created_at: datetime | None = None
     sub_7d_count: int = 0
-    sub_7d_amount_usd: Decimal = Decimal("0")
-    conduit_inflow_24h_usd: Decimal = Decimal("0")
-    conduit_outflow_24h_usd: Decimal = Decimal("0")
+    sub_7d_amount_usd: Decimal = Decimal(0)
+    conduit_inflow_24h_usd: Decimal = Decimal(0)
+    conduit_outflow_24h_usd: Decimal = Decimal(0)
     structuring_24h_account_amounts: tuple[Decimal, ...] = ()
     structuring_24h_entity_amounts: tuple[Decimal, ...] = ()
-    prior_24h_cash_usd: Decimal = Decimal("0")
+    prior_24h_cash_usd: Decimal = Decimal(0)
     prior_24h_cash_count: int = 0
     sanctions_hit: bool = False
     sanctions_degraded: bool = False
@@ -229,29 +230,30 @@ def check_structuring_smurfing_pure(
         for a in items:
             try:
                 q = quantize_amount(_amount_dec(a, "prior_amount_usd"), "USD", rounding=ROUND_HALF_UP)
-                if Decimal("0") < q < threshold:
+                if Decimal(0) < q < threshold:
                     out.append(q)
-            except Exception:
+            except (InvalidMoneyError, ValueError, TypeError, ArithmeticError) as exc:
+                logger.debug("Skipping malformed prior structuring amount %r: %s", a, exc)
                 continue
         return out
 
-    entity_below = ([amt_checked] if Decimal("0") < amt_checked < threshold else []) + _quantize_prior_list(entity_prior_amounts)
-    total_entity = sum(entity_below, Decimal("0"))
+    entity_below = ([amt_checked] if Decimal(0) < amt_checked < threshold else []) + _quantize_prior_list(entity_prior_amounts)
+    total_entity = sum(entity_below, Decimal(0))
 
     if not cfg.get("enabled", True):
         return [], total_entity, entity_below
 
-    account_below = ([amt_checked] if Decimal("0") < amt_checked < threshold else []) + _quantize_prior_list(account_prior_amounts)
-    total_account = sum(account_below, Decimal("0"))
+    account_below = ([amt_checked] if Decimal(0) < amt_checked < threshold else []) + _quantize_prior_list(account_prior_amounts)
+    total_account = sum(account_below, Decimal(0))
 
     triggered: list[str] = []
     # Structuring only triggers on sub-threshold transactions (0 < tx < threshold);
     # transparent above-threshold transfers are captured by LARGE_TRANSACTION_THRESHOLD / CTR.
-    if Decimal("0") < amt_checked < threshold:
-        if (total_entity >= threshold and len(entity_below) >= min_tx_count) or (
-            total_account >= threshold and len(account_below) >= min_tx_count
-        ):
-            triggered.append("STRUCTURING_VELOCITY_24H")
+    if Decimal(0) < amt_checked < threshold and (
+        (total_entity >= threshold and len(entity_below) >= min_tx_count)
+        or (total_account >= threshold and len(account_below) >= min_tx_count)
+    ):
+        triggered.append("STRUCTURING_VELOCITY_24H")
 
     return triggered, total_entity, entity_below
 
@@ -264,7 +266,7 @@ def check_velocity_monitoring_pure(
     cfg = config.get("rules", {}).get("VELOCITY_MONITORING", {})
     if not cfg.get("enabled", True):
         return []
-    if snap.velocity_avg_count <= Decimal("0"):
+    if snap.velocity_avg_count <= Decimal(0):
         return []
 
     dev_threshold = _dec(cfg.get("deviation_threshold", "3.0"), "3.0")
@@ -295,8 +297,8 @@ def check_rapid_movement_pure(
     if (
         snap.last_incoming_amount_usd is None
         or snap.last_incoming_at is None
-        or snap.last_incoming_amount_usd <= Decimal("0")
-        or amount_usd <= Decimal("0")
+        or snap.last_incoming_amount_usd <= Decimal(0)
+        or amount_usd <= Decimal(0)
     ):
         return []
 
@@ -306,9 +308,11 @@ def check_rapid_movement_pure(
     inc_utc = _ensure_utc(snap.last_incoming_at)
     elapsed_seconds = Decimal(str((tx_utc - inc_utc).total_seconds()))
 
-    if Decimal("0") <= elapsed_seconds <= Decimal(window_minutes * 60):
-        if amount_usd >= snap.last_incoming_amount_usd * ratio_thresh:
-            return ["RAPID_MOVEMENT_FUNDS"]
+    if (
+        Decimal(0) <= elapsed_seconds <= Decimal(window_minutes * 60)
+        and amount_usd >= snap.last_incoming_amount_usd * ratio_thresh
+    ):
+        return ["RAPID_MOVEMENT_FUNDS"]
     return []
 
 
@@ -403,7 +407,7 @@ def check_tbml_pure(config: Mapping[str, Any], amount_usd: Decimal, meta: Mappin
     # Both over-invoicing (+%) and under-invoicing (-%) violate TBML controls
     has_price_var = abs(unit_price_variance) >= var_thresh
     has_inv_disc = invoice_val >= inv_thresh and (
-        abs(amount_usd - invoice_val) / max(invoice_val, Decimal("1")) >= Decimal("0.20")
+        abs(amount_usd - invoice_val) / max(invoice_val, Decimal(1)) >= Decimal("0.20")
     )
 
     if is_high_risk and (has_price_var or has_inv_disc):
@@ -449,9 +453,12 @@ def check_structuring_extended_7d_pure(
     target_thresh = _dec(cfg.get("threshold", "10000.00"), "10000.00") * tier_discount
     min_count = int(cfg.get("min_count", 3))
 
-    if min_sub <= amount_usd < target_thresh:
-        if (snap.sub_7d_count + 1) >= min_count and (snap.sub_7d_amount_usd + amount_usd) >= target_thresh:
-            return ["STRUCTURING_EXTENDED_7D"]
+    if (
+        min_sub <= amount_usd < target_thresh
+        and (snap.sub_7d_count + 1) >= min_count
+        and (snap.sub_7d_amount_usd + amount_usd) >= target_thresh
+    ):
+        return ["STRUCTURING_EXTENDED_7D"]
     return []
 
 
@@ -468,7 +475,7 @@ def check_conduit_passthrough_pure(
     min_ratio = _dec(cfg.get("min_ratio", "0.85"), "0.85")
     max_ratio = _dec(cfg.get("max_ratio", "1.15"), "1.15")
 
-    if snap.conduit_inflow_24h_usd > Decimal("0") and snap.conduit_inflow_24h_usd >= min_inflow:
+    if snap.conduit_inflow_24h_usd > Decimal(0) and snap.conduit_inflow_24h_usd >= min_inflow:
         total_out = snap.conduit_outflow_24h_usd + amount_usd
         ratio = total_out / snap.conduit_inflow_24h_usd
         if min_ratio <= ratio <= max_ratio:
@@ -490,7 +497,7 @@ def check_amount_anomaly_pure(
     jb_min = _cfg_dec(cfg.get("just_below_min", "9000.00"), "9000.00")
     jb_max = _cfg_dec(cfg.get("just_below_max", "10000.00"), "10000.00")
     rnd_min = _cfg_dec(cfg.get("round_number_min", "3000.00"), "3000.00")
-    divisor = max(_cfg_dec(cfg.get("round_divisor", "1000.00"), "1000.00"), Decimal("1"))
+    divisor = max(_cfg_dec(cfg.get("round_divisor", "1000.00"), "1000.00"), Decimal(1))
 
     amt_checked = quantize_amount(_amount_dec(amount_usd, "amount_usd"), "USD", rounding=ROUND_HALF_UP)
 
@@ -508,7 +515,7 @@ def check_amount_anomaly_pure(
 
     with localcontext() as ctx:
         ctx.prec = 60
-        is_round_div = amt_checked >= rnd_min and (amt_checked % divisor == Decimal("0"))
+        is_round_div = amt_checked >= rnd_min and (amt_checked % divisor == Decimal(0))
     if is_round_div:
         triggered.append("ROUND_NUMBER_ANOMALY_1K")
 
@@ -567,13 +574,13 @@ def evaluate_all_rules_pure(
 
 
 def evaluate_ctr_and_structuring_pure(
-    amount_base_usd: Decimal | str | int | float,
+    amount_base_usd: Decimal | str | float,
     channel: str | None,
     merchant: str | None,
-    prior_24h_cash_usd: Decimal | str | int | float = Decimal("0"),
+    prior_24h_cash_usd: Decimal | str | float = Decimal(0),
     prior_24h_cash_count: int = 0,
     *,
-    prior_24h_sub_threshold_cash_usd: Decimal | str | int | float | None = None,
+    prior_24h_sub_threshold_cash_usd: Decimal | str | float | None = None,
     prior_24h_sub_threshold_cash_count: int | None = None,
 ) -> CTRDecision:
     """
@@ -616,17 +623,17 @@ def evaluate_ctr_and_structuring_pure(
         else prior_count
     )
 
-    requires_ctr = tx_usd > Decimal("0") and (
+    requires_ctr = tx_usd > Decimal(0) and (
         tx_usd >= CTR_REPORTING_THRESHOLD_USD or total_agg >= CTR_REPORTING_THRESHOLD_USD
     )
     # 31 CFR 1010.313 structuring requires the current cash leg to be strictly below $10,000;
     # transparent >= $10,000 cash transactions are CTR-reportable, not structuring.
-    is_below_ctr = Decimal("0") < tx_usd < CTR_REPORTING_THRESHOLD_USD
+    is_below_ctr = Decimal(0) < tx_usd < CTR_REPORTING_THRESHOLD_USD
     is_just_below = CTR_STRUCTURING_LOW_USD <= tx_usd < CTR_REPORTING_THRESHOLD_USD
     structuring = bool(
         is_below_ctr
         and (
-            (is_just_below and (prior_sub_usd > Decimal("0") or prior_sub_count >= 1))
+            (is_just_below and (prior_sub_usd > Decimal(0) or prior_sub_count >= 1))
             or (prior_sub_count >= 1 and (tx_usd + prior_sub_usd) >= CTR_STRUCTURING_AGG_USD)
         )
     )
@@ -643,12 +650,12 @@ def evaluate_ctr_and_structuring_pure(
 
 
 def evaluate_travel_rule_pure(
-    amount: Decimal | str | int | float,
+    amount: Decimal | str | float,
     currency: str,
     channel: str | None,
     originator_info: Mapping[str, Any],
     beneficiary_info: Mapping[str, Any],
-    amount_usd: Decimal | str | int | float | None = None,
+    amount_usd: Decimal | str | float | None = None,
 ) -> tuple[bool, list[str]]:
     """
     Pure FATF Recommendation 16 / FinCEN ($3,000) & EU TFR (€1,000) Travel Rule verifier.

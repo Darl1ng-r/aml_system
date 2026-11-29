@@ -14,7 +14,7 @@ import html as _html
 import io
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from repositories.jobs_repo import (
@@ -80,7 +80,7 @@ def _render_alerts_html_report(rows: list[Any], requested_by: str, requested_rol
     doc = (
         "<!DOCTYPE html><html><head><title>AML Async Audit Report</title></head>"
         "<body><h1>AML Audit Report &amp; Case Ledger</h1>"
-        f"<p><strong>Generated At:</strong> {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}</p>"
+        f"<p><strong>Generated At:</strong> {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}</p>"
         f"<p><strong>Requested By:</strong> {_html.escape(requested_by)} ({_html.escape(requested_role)})</p>"
         "<table><thead><tr><th>Alert ID</th><th>Threat</th><th>Score</th><th>Rule</th>"
         "<th>Amount</th><th>Status</th><th>Assignee</th></tr></thead>"
@@ -250,7 +250,7 @@ async def execute_async_job(
                     "delivery_channel": "async_queue",
                     "recipient_domain": recipient.split("@", 1)[-1],
                     "subject": subject[:120],
-                    "delivered_at": datetime.now(timezone.utc).isoformat(),
+                    "delivered_at": datetime.now(UTC).isoformat(),
                 },
                 conn_factory=conn_factory,
             )

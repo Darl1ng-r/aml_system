@@ -13,7 +13,6 @@ import json
 import logging
 import secrets
 import uuid
-from typing import Dict, Optional
 from urllib.parse import urlencode
 
 import httpx
@@ -66,9 +65,9 @@ class SSOProviderCreate(BaseModel):
     provider_name: str = Field(..., min_length=2, max_length=120)
     issuer_url: HttpUrl
     client_id: str = Field(..., min_length=2, max_length=255)
-    client_secret: Optional[str] = Field(default="", max_length=512)
+    client_secret: str | None = Field(default="", max_length=512)
     scopes: str = Field(default="openid profile email groups", max_length=255)
-    group_role_mapping: Dict[str, str] = Field(default_factory=dict)
+    group_role_mapping: dict[str, str] = Field(default_factory=dict)
     default_role: str = Field(default="L1_ANALYST")
     enabled: bool = True
 
@@ -90,7 +89,8 @@ async def list_public_sso_providers(
             read_conn_factory=get_async_db_read_conn,
         )
         return [{"id": str(r["id"]), "provider_name": r["provider_name"]} for r in rows]
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Public SSO provider listing unavailable for tenant %s: %s", tenant_id, exc)
         return []
 
 
@@ -222,7 +222,7 @@ async def _load_provider_for_login(provider_id: str, tenant_id: str) -> dict:
 
 
 def _sso_state_cookie_digest(state: str) -> str:
-    return hashlib.sha256(f"sso-state-bind:{state}".encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"sso-state-bind:{state}".encode()).hexdigest()
 
 
 def _resolve_sso_redirect_uri(request: Request, provider_id: str) -> str:
@@ -348,7 +348,7 @@ async def sso_callback(
     if provider.get("client_secret_enc"):
         try:
             client_secret = decrypt_pii(provider["client_secret_enc"], tenant_id=tenant_id) or ""
-        except (DecryptionError, Exception):
+        except (DecryptionError, RuntimeError, ValueError, TypeError):
             logger.error("Failed to decrypt OIDC client_secret for provider %s", provider_id)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

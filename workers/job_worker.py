@@ -10,6 +10,7 @@ commit offsets when both execution and DLQ publishing fail (zero-loss guarantee)
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -17,8 +18,9 @@ import signal
 import sys
 import tempfile
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import StrEnum
+from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -46,7 +48,7 @@ async def send_job_to_dlq(producer, source_topic: str, payload: dict, error: str
     dlq_payload = {
         "original_payload": payload,
         "error": str(error),
-        "failed_at": datetime.now(timezone.utc).isoformat(),
+        "failed_at": datetime.now(UTC).isoformat(),
         "source_topic": source_topic,
     }
     try:
@@ -82,7 +84,7 @@ def _decode_job_payload(raw_value: Any) -> tuple[dict | None, str | None]:
         if not isinstance(parsed, dict):
             return None, f"Expected JSON object payload, got {type(parsed).__name__}"
         return parsed, None
-    except Exception as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as exc:
         return None, f"Malformed JSON poison-pill payload: {type(exc).__name__}: {exc}"
 
 
@@ -118,7 +120,7 @@ async def process_job_message_with_outcome(msg, tp, dlq_producer, consumer) -> M
             await execute_async_job(payload)
             await consumer.commit({tp: msg.offset + 1})
             return MessageOutcome.COMMITTED
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             last_error = f"{type(exc).__name__}: {exc}"
             logger.warning(
                 "[JOB RETRY %d/%d] job=%s failed: %s",
@@ -151,8 +153,8 @@ async def process_job_message_with_outcome(msg, tp, dlq_producer, consumer) -> M
                 error_message=last_error,
                 dead_lettered=True,
             )
-        except Exception:
-            logger.warning("Could not update DEAD_LETTERED status for job=%s", job_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not update DEAD_LETTERED status for job=%s: %s", job_id, exc)
 
     await consumer.commit({tp: msg.offset + 1})
     return MessageOutcome.DLQ_COMMITTED
@@ -201,10 +203,8 @@ async def main() -> None:
     shutdown_event = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
+        with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, shutdown_event.set)
-        except NotImplementedError:
-            pass
 
     consumer = None
     dlq_producer = None
@@ -243,16 +243,19 @@ async def main() -> None:
 
         while not shutdown_event.is_set():
             try:
-                with open(heartbeat_path, "w", encoding="utf-8") as hb:
-                    hb.write(str(int(_time.time())))
-            except Exception:
-                pass
+                await asyncio.to_thread(
+                    Path(heartbeat_path).write_text,
+                    str(int(_time.time())),
+                    encoding="utf-8",
+                )
+            except OSError as exc:
+                logger.debug("Failed to update worker heartbeat: %s", exc)
             try:
                 batch = await asyncio.wait_for(
                     consumer.getmany(timeout_ms=500, max_records=20),
                     timeout=2.0,
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
             await process_job_partition_batch(batch or {}, dlq_producer, consumer)
     except Exception as e:
@@ -264,19 +267,19 @@ async def main() -> None:
         if consumer is not None:
             try:
                 await consumer.stop()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Job worker consumer stop warning: %s", exc)
         if dlq_producer is not None:
             try:
                 await dlq_producer.stop()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Job worker DLQ producer stop warning: %s", exc)
         shutdown_compute_executors(wait=False)
         for closer in (close_http_client, close_db_pool, VaultSecretsLoader.shutdown):
             try:
                 await closer()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Shutdown hook warning: %s", exc)
         logger.info("AML Async Job Worker stopped cleanly.")
 
 

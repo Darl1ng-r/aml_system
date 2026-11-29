@@ -10,10 +10,10 @@ Features:
   - Custom internal Certificate Authority (CA) root validation.
 """
 
-import ssl
-import os
 import logging
-from typing import Optional
+import os
+import ssl
+
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -102,7 +102,7 @@ def _load_client_certs(ctx: ssl.SSLContext, cert_path: str, key_path: str, tls_r
         raise FileNotFoundError(f"Enabled/required TLS requires client cert and key at {cert_path} / {key_path}")
 
 
-def get_ssl_context(purpose: ssl.Purpose = ssl.Purpose.SERVER_AUTH) -> Optional[ssl.SSLContext]:
+def get_ssl_context(purpose: ssl.Purpose = ssl.Purpose.SERVER_AUTH) -> ssl.SSLContext | None:
     """
     Builds a secure SSLContext for encrypted in-transit client connections.
     Returns None if TLS is disabled and no secret certificates are mounted.

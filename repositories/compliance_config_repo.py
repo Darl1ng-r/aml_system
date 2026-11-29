@@ -10,8 +10,9 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Mapping, Optional
+from typing import Any
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from services.audit import record_audit_event_tx
@@ -107,7 +108,7 @@ async def upsert_risk_appetite_atomic(
                 tenant_id=str(tenant_uuid),
                 namespace="risk_appetite",
             )
-        except Exception as inv_err:
+        except Exception as inv_err:  # noqa: BLE001
             logger.debug("Outbox cache invalidation skipped in risk_appetite: %s", inv_err)
 
     # Strictly POST-COMMIT cache invalidation
@@ -124,7 +125,7 @@ async def list_str_batches_repo(
     limit: int,
     offset: int,
     *,
-    cursor: Optional[str] = None,
+    cursor: str | None = None,
     conn_factory: Any = None,
 ) -> list[Any]:
     from database.pagination import decode_keyset_cursor, validate_legacy_offset
@@ -167,7 +168,7 @@ async def fetch_str_batch_xml_repo(
     tenant_id: str,
     *,
     conn_factory: Any = None,
-) -> Optional[str]:
+) -> str | None:
     factory = conn_factory or get_async_db_conn
     async with factory(tenant_id=tenant_id) as conn:
         row = await conn.fetchrow(
@@ -183,7 +184,7 @@ async def claim_str_batch_for_transmission_repo(
     tenant_id: str,
     *,
     conn_factory: Any = None,
-) -> tuple[Optional[str], Optional[str]]:
+) -> tuple[str | None, str | None]:
     """
     Phase 1 of 3-phase STR transmission Saga.
     Returns `(payload_xml, conflict_or_missing_status)`:
@@ -236,7 +237,7 @@ async def finalize_str_batch_transmission_atomic(
     batch_id: str,
     tenant_id: str,
     receipt_status: str,
-    fincen_tracking_id: Optional[str],
+    fincen_tracking_id: str | None,
     actor: Mapping[str, Any],
     conn_factory: Any = None,
 ) -> None:

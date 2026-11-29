@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -81,7 +81,7 @@ async def test_sec1_rfc9116_well_known_security_txt():
         exp_match = re.search(r"^Expires:\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$", body, flags=re.MULTILINE)
         assert exp_match is not None, f"Invalid RFC 9116 Expires line in security.txt:\n{body}"
         exp_dt = datetime.fromisoformat(exp_match.group(1).replace("Z", "+00:00"))
-        delta_days = (exp_dt - datetime.now(timezone.utc)).days
+        delta_days = (exp_dt - datetime.now(UTC)).days
         assert 1 <= delta_days <= 365
 
 

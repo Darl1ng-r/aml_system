@@ -18,8 +18,8 @@ import io
 import logging
 import os
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 try:
     import httpx
@@ -48,10 +48,10 @@ class FinCENEfilingClient:
     """Client interface for electronically submitting SAR filings to the FinCEN BSA E-Filing gateway."""
 
     def __init__(self):
-        self._override_api_url: Optional[str] = None
-        self._override_tin: Optional[str] = None
-        self._override_api_key: Optional[str] = None
-        self._override_sandbox: Optional[bool] = None
+        self._override_api_url: str | None = None
+        self._override_tin: str | None = None
+        self._override_api_key: str | None = None
+        self._override_sandbox: bool | None = None
 
     @property
     def api_url(self) -> str:
@@ -182,7 +182,7 @@ class FinCENEfilingClient:
         finally:
             ssh.close()
 
-    async def _submit_via_sftp(self, payload_bytes: bytes, tracking_id: str) -> Dict[str, Any]:
+    async def _submit_via_sftp(self, payload_bytes: bytes, tracking_id: str) -> dict[str, Any]:
         """Transmits signed BSABatch XML over verified SFTP off the asyncio event loop."""
         host = getattr(settings, "fincen_sftp_host", "") or os.getenv("FINCEN_SFTP_HOST", "")
         port = int(getattr(settings, "fincen_sftp_port", 22) or 22)
@@ -209,13 +209,13 @@ class FinCENEfilingClient:
             "status": "ACKNOWLEDGED",
             "fincen_tracking_id": tracking_id,
             "fincen_ack_code": "SFTP_UPLOADED_200",
-            "submitted_at": datetime.now(timezone.utc).isoformat(),
+            "submitted_at": datetime.now(UTC).isoformat(),
             "fincen_confirmation_message": "BSABatch XML uploaded via verified SFTP.",
             "transport": "SFTP_BATCH",
             "sandbox": False,
         }
 
-    async def submit_sar(self, sar_xml: str, alert_id: str, fiu_format: str | None = None) -> Dict[str, Any]:
+    async def submit_sar(self, sar_xml: str, alert_id: str, fiu_format: str | None = None) -> dict[str, Any]:
         """Submits a Suspicious Activity Report electronically to FinCEN / FIU."""
         from services.sar_validator import validate_sar_xml_async
         is_valid, val_errors = await validate_sar_xml_async(sar_xml, fiu_format=fiu_format)
@@ -226,7 +226,7 @@ class FinCENEfilingClient:
 
         payload_bytes = sar_xml.encode("utf-8")
         signature = self.generate_signature(payload_bytes)
-        tracking_id = f"BSA-{datetime.now(timezone.utc).strftime('%Y')}-{uuid.uuid4().hex[:10].upper()}"
+        tracking_id = f"BSA-{datetime.now(UTC).strftime('%Y')}-{uuid.uuid4().hex[:10].upper()}"
 
         if transport_mode == "sandbox":
             logger.info("[FinCEN Sandbox] Simulating electronic SAR filing for alert %s | Tracking ID: %s", alert_id, tracking_id)
@@ -234,7 +234,7 @@ class FinCENEfilingClient:
                 "status": "ACKNOWLEDGED",
                 "fincen_tracking_id": tracking_id,
                 "fincen_ack_code": "ACK_SUCCESS_200",
-                "submitted_at": datetime.now(timezone.utc).isoformat(),
+                "submitted_at": datetime.now(UTC).isoformat(),
                 "fincen_confirmation_message": "Report successfully validated and ingested by FinCEN BSA E-Filing System (Sandbox Verified).",
                 "transport": "SANDBOX",
                 "xsd_validated": True,
@@ -272,7 +272,7 @@ class FinCENEfilingClient:
                     "status": "ACKNOWLEDGED",
                     "fincen_tracking_id": tracking_id,
                     "fincen_ack_code": f"ACK_{response.status_code}",
-                    "submitted_at": datetime.now(timezone.utc).isoformat(),
+                    "submitted_at": datetime.now(UTC).isoformat(),
                     "fincen_confirmation_message": "Report successfully filed to FinCEN BSA E-Filing system.",
                     "transport": "REST",
                     "sandbox": False,
@@ -282,7 +282,7 @@ class FinCENEfilingClient:
                 "status": "REJECTED",
                 "fincen_tracking_id": tracking_id,
                 "fincen_ack_code": f"NACK_{response.status_code}",
-                "submitted_at": datetime.now(timezone.utc).isoformat(),
+                "submitted_at": datetime.now(UTC).isoformat(),
                 "fincen_confirmation_message": f"FinCEN gateway rejected filing (HTTP {response.status_code}).",
                 "transport": "REST",
                 "sandbox": False,
@@ -291,17 +291,17 @@ class FinCENEfilingClient:
             logger.error("FinCEN circuit breaker open: %s", exc)
             raise RuntimeError("FinCEN gateway temporarily unavailable (circuit open).") from exc
         except Exception as e:
-            logger.exception("FinCEN HTTP connection failed: %s", e)
+            logger.exception("FinCEN HTTP connection failed")
             raise RuntimeError("FinCEN gateway connection error.") from e
 
     async def generate_sar_narrative(
         self,
         alert_id: str,
-        tenant_id: Optional[str] = None,
+        tenant_id: str | None = None,
         conn=None,
-        analyst_id: Optional[str] = None,
-        justification_notes: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        analyst_id: str | None = None,
+        justification_notes: str | None = None,
+    ) -> dict[str, Any]:
         """Generates standardized 5-part FinCEN SAR narrative for the alert."""
         from services.sar_narrative import generate_sar_narrative
         return await generate_sar_narrative(

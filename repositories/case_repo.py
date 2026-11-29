@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Callable, Mapping, Optional
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import HTTPException, status
 
@@ -29,8 +30,8 @@ SELECT_CASE_BY_ID_AND_TENANT = "SELECT * FROM cases WHERE id = $1 AND tenant_id 
 def _case_row_etag(case_row: Any) -> str:
     updated_val = (
         case_row["updated_at"]
-        if ("updated_at" in case_row and case_row["updated_at"])
-        else (case_row["created_at"] if ("created_at" in case_row and case_row["created_at"]) else "")
+        if (case_row.get("updated_at"))
+        else (case_row["created_at"] if (case_row.get("created_at")) else "")
     )
     return build_entity_etag("case", case_row["id"], updated_val, case_row["status"])
 
@@ -65,16 +66,16 @@ async def create_case_atomic(
     tenant_id: str,
     title: str,
     priority: str,
-    subject_acc_uuid: Optional[uuid.UUID],
+    subject_acc_uuid: uuid.UUID | None,
     parsed_alert_uuids: list[uuid.UUID],
-    narrative: Optional[str],
-    user_uuid: Optional[uuid.UUID],
+    narrative: str | None,
+    user_uuid: uuid.UUID | None,
     username: str,
     conn_factory: Any = None,
 ) -> dict[str, Any]:
     factory = conn_factory or get_async_db_conn
     tenant_uuid = uuid.UUID(str(tenant_id))
-    case_number = f"CASE-{datetime.now(timezone.utc).year}-{uuid.uuid4().hex[:6].upper()}"
+    case_number = f"CASE-{datetime.now(UTC).year}-{uuid.uuid4().hex[:6].upper()}"
 
     async with factory(tenant_id=tenant_id) as conn:
         validated_alert_uuids: list[uuid.UUID] = []
@@ -137,9 +138,9 @@ async def list_cases_repo(
     tenant_id: str,
     limit: int,
     offset: int,
-    status_filter: Optional[str] = None,
-    priority_filter: Optional[str] = None,
-    cursor: Optional[str] = None,
+    status_filter: str | None = None,
+    priority_filter: str | None = None,
+    cursor: str | None = None,
     read_conn_factory: Any = None,
 ) -> list[dict[str, Any]]:
     from database.pagination import decode_keyset_cursor, validate_legacy_offset
@@ -360,7 +361,7 @@ async def update_case_atomic(
         updates, params, p_idx = build_updates_fn(payload)
         updated_at_val = (
             case_row["updated_at"]
-            if ("updated_at" in case_row and case_row["updated_at"])
+            if (case_row.get("updated_at"))
             else case_row["created_at"]
         )
 
@@ -487,7 +488,8 @@ async def resolve_case_uuid_tx(
                     raw_uuid,
                 )
                 return new_case_id
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Case lookup/auto-creation fallback: %s", exc)
         return raw_uuid
     return raw_uuid
 
@@ -528,7 +530,7 @@ async def insert_case_evidence_atomic(
     backend_name: str,
     scan_status: str,
     user_id: Any,
-    user_uuid: Optional[uuid.UUID],
+    user_uuid: uuid.UUID | None,
     username: str,
     actor_role: str,
     safe_description: str,

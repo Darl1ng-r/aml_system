@@ -20,23 +20,24 @@ Validates:
    - POST /api/v1/transactions/ingest asynchronous buffer route (HTTP 202)
 """
 
-import pytest
-import uuid
 import json
-from datetime import datetime, timezone
+import uuid
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
+
 import httpx
+import pytest
 from fastapi import HTTPException
 
 from main import app
 from services.auth import create_access_token
-from services.state_machine import (
-    validate_case_transition,
-    validate_alert_transition,
-)
 from services.idempotency import (
     check_idempotency,
     save_idempotency_result,
+)
+from services.state_machine import (
+    validate_alert_transition,
+    validate_case_transition,
 )
 
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
@@ -192,7 +193,7 @@ async def test_alert_action_terminal_rejection():
         "status": "CLOSED_SAR",
         "amount": 15000.0,
         "currency": "USD",
-        "timestamp": datetime.now(timezone.utc),
+        "timestamp": datetime.now(UTC),
         "account_number": "ACC1",
         "owner_name": "Alice",
     }
@@ -334,7 +335,7 @@ async def test_transaction_ingest_idempotency_header_cached_hit():
                     "receiver_account": "ACC_RECV_1",
                     "amount": 250.0,
                     "currency": "USD",
-                    "timestamp": datetime.now(timezone.utc).isoformat()
+                    "timestamp": datetime.now(UTC).isoformat()
                 }
             )
             assert resp.status_code == 201
@@ -378,7 +379,7 @@ async def test_async_transaction_buffer_endpoint():
                     "receiver_account": "ACC_HIGH_VOLUME_2",
                     "amount": 5000.0,
                     "currency": "USD",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "timestamp": datetime.now(UTC).isoformat(),
                     "channel": "API_BATCH"
                 }
             )
@@ -417,8 +418,9 @@ async def test_idempotency_payload_hash_mismatch():
 @pytest.mark.asyncio
 async def test_alert_resolution_releases_held_transaction():
     """Verify that resolving an alert releases underlying HELD transaction to COMPLETED (false positive) or REJECTED (SAR)."""
-    from routers.alerts import resolve_alert, AlertAction
     from fastapi import BackgroundTasks
+
+    from routers.alerts import AlertAction, resolve_alert
 
     alert_id = str(uuid.uuid4())
     tx_id = uuid.uuid4()
@@ -432,7 +434,7 @@ async def test_alert_resolution_releases_held_transaction():
         "status": "OPEN",
         "amount": 50000.0,
         "currency": "USD",
-        "timestamp": datetime.now(timezone.utc),
+        "timestamp": datetime.now(UTC),
         "account_number": "ACC_1",
         "owner_name": "Alice"
     }
@@ -481,8 +483,9 @@ async def test_alert_resolution_releases_held_transaction():
 @pytest.mark.asyncio
 async def test_alert_resolution_concurrency_conflict_409():
     """Verify that concurrent conflicting update raises HTTP 409 Conflict."""
-    from routers.alerts import resolve_alert, AlertAction
     from fastapi import BackgroundTasks
+
+    from routers.alerts import AlertAction, resolve_alert
 
     alert_id = str(uuid.uuid4())
     mock_conn = AsyncMock()
@@ -495,7 +498,7 @@ async def test_alert_resolution_concurrency_conflict_409():
         "status": "OPEN",
         "amount": 50000.0,
         "currency": "USD",
-        "timestamp": datetime.now(timezone.utc),
+        "timestamp": datetime.now(UTC),
         "account_number": "ACC_1",
         "owner_name": "Alice"
     }

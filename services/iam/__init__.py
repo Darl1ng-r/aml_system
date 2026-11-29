@@ -1,6 +1,6 @@
 """
 IAM Microservice Package
 """
-from services.iam.app import iam_app, app
+from services.iam.app import app, iam_app
 
-__all__ = ["iam_app", "app"]
+__all__ = ["app", "iam_app"]

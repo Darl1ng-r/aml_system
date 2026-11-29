@@ -10,7 +10,6 @@ import logging
 import os
 import re
 import uuid
-from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
@@ -23,8 +22,10 @@ from repositories.case_repo import (
     fetch_case_evidence_for_download_repo,
     insert_case_evidence_atomic,
     list_case_evidence_repo,
-    resolve_case_uuid_tx as _resolve_case_uuid,  # noqa: F401 — retained for test mock patches
     verify_case_exists_for_evidence_repo,
+)
+from repositories.case_repo import (
+    resolve_case_uuid_tx as _resolve_case_uuid,  # noqa: F401 — retained for test mock patches
 )
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.rate_limiter import RateLimiter
@@ -123,31 +124,31 @@ class EvidenceMetadata(BaseModel):
     content_type: str
     file_size: int
     storage_key: str
-    sha256_digest: Optional[str] = None
+    sha256_digest: str | None = None
     storage_backend: str = "local"
     scan_status: str = "CLEAN"
-    uploaded_by: Optional[str] = None
+    uploaded_by: str | None = None
     uploaded_by_name: str
     uploaded_at: str
-    description: Optional[str] = None
-    tags: List[str] = []
+    description: str | None = None
+    tags: list[str] = []
 
 
 class EvidenceCreatePayload(BaseModel):
     filename: str = Field(..., max_length=500)
-    description: Optional[str] = Field(None, max_length=2000)
-    tags: Optional[List[str]] = []
-    content_type: Optional[str] = DEFAULT_CONTENT_TYPE
+    description: str | None = Field(None, max_length=2000)
+    tags: list[str] | None = []
+    content_type: str | None = DEFAULT_CONTENT_TYPE
 
 
 class EvidencePresignUploadRequest(BaseModel):
     filename: str = Field(..., min_length=1, max_length=255)
-    content_type: Optional[str] = Field(default=DEFAULT_CONTENT_TYPE, max_length=150)
+    content_type: str | None = Field(default=DEFAULT_CONTENT_TYPE, max_length=150)
     file_size: int = Field(..., ge=1, le=MAX_EVIDENCE_BYTES)
     expires_in: int = Field(default=300, ge=60, le=900)
 
 
-@router.get("", response_model=List[EvidenceMetadata])
+@router.get("", response_model=list[EvidenceMetadata])
 async def list_case_evidence(
     case_id: str,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR"])),
@@ -196,8 +197,8 @@ async def list_case_evidence(
 async def upload_case_evidence(
     case_id: str,
     file: UploadFile = File(...),
-    description: Optional[str] = Form(None, max_length=2000),
-    tags: Optional[str] = Form("", max_length=500),
+    description: str | None = Form(None, max_length=2000),
+    tags: str | None = Form("", max_length=500),
     current_user: dict = Depends(RoleChecker(["L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -322,8 +323,8 @@ async def upload_case_evidence(
     except Exception:
         try:
             await backend.delete_object(str(tenant_id), stored_key)
-        except Exception:
-            pass
+        except Exception as cleanup_err:  # noqa: BLE001
+            logger.warning("Failed to clean up orphaned evidence object %s: %s", stored_key, cleanup_err)
         logger.exception("Failed to record evidence metadata")
         raise HTTPException(status_code=500, detail="Failed to record evidence.")
 

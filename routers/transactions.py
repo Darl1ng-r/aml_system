@@ -14,7 +14,7 @@ import hashlib
 import logging
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -64,7 +64,7 @@ _TX_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 class TransactionRequest(BaseModel):
     sender_account: str = Field(..., min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_-]+$")
     receiver_account: str = Field(..., min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_-]+$")
-    amount: Decimal = Field(..., gt=Decimal("0"), le=Decimal("1000000000"))
+    amount: Decimal = Field(..., gt=Decimal(0), le=Decimal(1000000000))
     currency: str = Field("USD", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
     timestamp: datetime
     country: str | None = Field(None, min_length=2, max_length=3, pattern=r"^[A-Za-z]{2,3}$")
@@ -87,7 +87,7 @@ class TransactionRequest(BaseModel):
         return sanitize_text(v) if v is not None else None
 
     @model_validator(mode="after")
-    def reject_self_transfer(self) -> "TransactionRequest":
+    def reject_self_transfer(self) -> TransactionRequest:
         if self.sender_account == self.receiver_account:
             raise ValueError("sender_account and receiver_account must be different")
         return self
@@ -224,7 +224,7 @@ async def ingest_transaction(
 
     scoped_idemp_key = f"{scope}:{raw_idemp_key}" if raw_idemp_key else None
     deps = _build_sync_deps()
-    evaluated_at = datetime.now(timezone.utc)
+    evaluated_at = datetime.now(UTC)
     tx_id = str(uuid.uuid4())
 
     try:
@@ -388,9 +388,9 @@ async def ingest_transaction_async(
     tx_id = str(uuid.uuid4())
     tenant_str = str(user_tenant_id) if user_tenant_id else None
     dt_utc = (
-        payload.timestamp.replace(tzinfo=timezone.utc)
+        payload.timestamp.replace(tzinfo=UTC)
         if payload.timestamp.tzinfo is None
-        else payload.timestamp.astimezone(timezone.utc)
+        else payload.timestamp.astimezone(UTC)
     )
     buffer_payload = {
         "transaction_id": tx_id,
@@ -406,7 +406,7 @@ async def ingest_transaction_async(
         "channel": payload.channel,
         "idempotency_key": raw_idemp_key,
         "ingested_by": current_user.get("username", "api_ingest"),
-        "ingested_at": datetime.now(timezone.utc).isoformat(),
+        "ingested_at": datetime.now(UTC).isoformat(),
     }
 
     try:
@@ -423,7 +423,7 @@ async def ingest_transaction_async(
     except Exception as ex_buf:
         if scoped_idemp_key:
             await clear_idempotency_key(scoped_idemp_key, tenant_id=tenant_str)
-        logger.exception("Async ingestion durable outbox buffering failed for tx %s: %s", tx_id, ex_buf)
+        logger.exception("Async ingestion durable outbox buffering failed for tx %s", tx_id)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Durable async ingestion buffer is temporarily unavailable; transaction was not accepted.",

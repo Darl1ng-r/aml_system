@@ -11,7 +11,7 @@ Thin async wrapper around the Vault HTTP API v1 with:
 
 import asyncio
 import logging
-from typing import Any, Dict, Optional
+from typing import Any
 
 try:
     import httpx
@@ -49,10 +49,10 @@ class VaultClient:
         self.addr = cleaned_addr
         self.mount = mount
         self.timeout = timeout
-        self._token: Optional[str] = None
-        self._role_id: Optional[str] = None
-        self._secret_id: Optional[str] = None
-        self._client: Optional[httpx.AsyncClient] = None
+        self._token: str | None = None
+        self._role_id: str | None = None
+        self._secret_id: str | None = None
+        self._client: httpx.AsyncClient | None = None
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
@@ -83,7 +83,7 @@ class VaultClient:
 
     async def _request_with_retry(self, method: str, url: str, *, retries: int = 2, **kwargs: Any) -> httpx.Response:
         client = self._get_client()
-        last_exc: Optional[Exception] = None
+        last_exc: Exception | None = None
         for attempt in range(retries + 1):
             try:
                 resp = await client.request(method, url, **kwargs)
@@ -130,7 +130,7 @@ class VaultClient:
 
     # ── KV-v2 Secret Read ─────────────────────────────────────────────────
 
-    async def read_secret(self, path: str) -> Dict[str, Any]:
+    async def read_secret(self, path: str) -> dict[str, Any]:
         """Read a KV-v2 secret and return its data.data dict."""
         if not self._token:
             raise VaultAuthError("VaultClient: not authenticated — call authenticate_* first.")
@@ -159,7 +159,7 @@ class VaultClient:
             raise VaultSecretError(f"VaultClient: failed to read '{path}' — HTTP {resp.status_code}: {resp.text}")
 
         body = resp.json()
-        secret_data: Dict[str, Any] = body.get("data", {}).get("data", {})
+        secret_data: dict[str, Any] = body.get("data", {}).get("data", {})
         logger.debug("VaultClient: read secret '%s' (%d keys).", path, len(secret_data))
         return secret_data
 

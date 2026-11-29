@@ -14,6 +14,7 @@ BEFORE queue depth or event-loop saturation degrades P0 critical writes/auth:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import random
@@ -45,7 +46,7 @@ try:
         "Current number of in-flight HTTP requests on this worker",
         [],
     )
-except Exception:  # pragma: no cover
+except Exception:  # noqa: BLE001  # pragma: no cover
     LOAD_SHED_COUNTER = None
     HTTP_IN_FLIGHT_GAUGE = None
 
@@ -58,14 +59,14 @@ def classify_request_priority(path: str, method: str = "GET") -> str:
     lower = (path or "").lower()
 
     # P0: Health probes, operational topology, cryptographic keys, auth, core payment ingestion & CTR
-    if (
-        lower.startswith("/health")
-        or lower.startswith("/api/v1/health")
-        or lower.startswith("/.well-known/")
-        or lower.startswith("/api/v1/auth/")
-        or lower.startswith("/api/v1/transactions")
-        or lower.startswith("/api/v1/ctr")
-    ):
+    if lower.startswith((
+        "/health",
+        "/api/v1/health",
+        "/.well-known/",
+        "/api/v1/auth/",
+        "/api/v1/transactions",
+        "/api/v1/ctr",
+    )):
         return P0_CRITICAL
 
     # P3: Heavy analytics, reports, bulk exports, backtests, graph layouts, async job submission
@@ -73,27 +74,29 @@ def classify_request_priority(path: str, method: str = "GET") -> str:
         "/export/" in lower
         or "/examiner-packet" in lower
         or "/backtest" in lower
-        or lower.startswith("/api/v1/reports")
-        or lower.startswith("/api/v1/metrics")
-        or lower.startswith("/api/v1/network")
-        or lower.startswith("/api/v1/jobs")
-        or lower.startswith("/api/v1/qa")
+        or lower.startswith((
+            "/api/v1/reports",
+            "/api/v1/metrics",
+            "/api/v1/network",
+            "/api/v1/jobs",
+            "/api/v1/qa",
+        ))
         or lower == "/metrics"
     ):
         return P3_SHEDDABLE
 
     # P1: Active compliance workflows & regulatory filings
-    if (
-        lower.startswith("/api/v1/alerts")
-        or lower.startswith("/api/v1/cases")
-        or lower.startswith("/api/v1/fincen")
-        or lower.startswith("/api/v1/str")
-        or lower.startswith("/api/v1/screening")
-        or lower.startswith("/api/v1/onboarding")
-        or lower.startswith("/api/v1/rfi")
-        or lower.startswith("/api/v1/locks")
-        or lower.startswith("/api/v1/audit")
-    ):
+    if lower.startswith((
+        "/api/v1/alerts",
+        "/api/v1/cases",
+        "/api/v1/fincen",
+        "/api/v1/str",
+        "/api/v1/screening",
+        "/api/v1/onboarding",
+        "/api/v1/rfi",
+        "/api/v1/locks",
+        "/api/v1/audit",
+    )):
         return P1_HIGH
 
     return P2_NORMAL
@@ -117,17 +120,15 @@ def _primary_db_pool_utilization() -> float:
             return 0.0
         in_use = max(0, raw_size - raw_idle)
         return min(1.0, in_use / float(raw_max))
-    except Exception:
+    except Exception:  # noqa: BLE001
         return 0.0
 
 
 def _current_event_loop_lag_seconds() -> float:
     """Returns latest observed event-loop lag when the background lag watchdog is active."""
-    try:
+    with contextlib.suppress(AttributeError, TypeError, ValueError):
         if event_loop_monitor._task is not None and not event_loop_monitor._task.done():
             return float(event_loop_monitor.last_lag_seconds or 0.0)
-    except Exception:
-        pass
     return 0.0
 
 
@@ -201,12 +202,10 @@ def resolve_tenant_cell(tenant_id: str) -> str:
     """
     raw = str(getattr(settings, "tenant_cell_routing_json", "") or "").strip()
     if raw:
-        try:
+        with contextlib.suppress(json.JSONDecodeError, TypeError, ValueError):
             mapping = json.loads(raw)
             if isinstance(mapping, dict) and str(tenant_id) in mapping:
                 return str(mapping[str(tenant_id)])
-        except Exception:
-            pass
     return str(getattr(settings, "deployment_cell_id", "cell-us-east-1"))
 
 
@@ -231,8 +230,8 @@ class AdaptiveLoadSheddingMiddleware:
             if LOAD_SHED_COUNTER is not None:
                 try:
                     LOAD_SHED_COUNTER.labels(tier=tier, reason=reason).inc()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Load shed counter update skipped: %s", exc)
             retry_after = random.randint(2, 5)
             cid = correlation_id_var.get("") or ""
             tid = get_current_trace_id()
@@ -276,8 +275,8 @@ class AdaptiveLoadSheddingMiddleware:
         if HTTP_IN_FLIGHT_GAUGE is not None:
             try:
                 HTTP_IN_FLIGHT_GAUGE.set(_in_flight_requests)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("In-flight gauge increment skipped: %s", exc)
         try:
             await self.app(scope, receive, send)
         finally:
@@ -285,5 +284,5 @@ class AdaptiveLoadSheddingMiddleware:
             if HTTP_IN_FLIGHT_GAUGE is not None:
                 try:
                     HTTP_IN_FLIGHT_GAUGE.set(_in_flight_requests)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("In-flight gauge decrement skipped: %s", exc)

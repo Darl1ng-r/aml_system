@@ -17,10 +17,13 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import hashlib
+import logging
 import time
 from collections import OrderedDict
 
 from config import settings
+
+logger = logging.getLogger(__name__)
 
 force_primary_read_var: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "force_primary_read", default=False
@@ -88,9 +91,9 @@ async def mark_write_stickiness(caller_fp: str, ttl_seconds: int | None = None) 
         redis_client = await asyncio.wait_for(get_async_redis_client(), timeout=0.15)
         if redis_client is not None:
             await asyncio.wait_for(redis_client.set(_redis_key(caller_fp), "1", ex=ttl), timeout=0.15)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
         # Fail-open: local in-process TTL map still covers single-pod stickiness
-        pass
+        logger.debug("RAW stickiness Redis write skipped (local fallback active): %s", exc)
 
 
 async def has_active_write_stickiness(caller_fp: str) -> bool:
@@ -111,7 +114,8 @@ async def has_active_write_stickiness(caller_fp: str) -> bool:
         if redis_client is not None:
             val = await asyncio.wait_for(redis_client.get(_redis_key(caller_fp)), timeout=0.15)
             return bool(val)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("RAW stickiness Redis check skipped: %s", exc)
         return False
     return False
 

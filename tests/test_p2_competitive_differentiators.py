@@ -13,7 +13,7 @@ import io
 import json
 import uuid
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -59,7 +59,7 @@ async def test_p2_1_rfi_lifecycle_zero_tipping_off_malware_reject_and_sla_resume
 
     case_id = uuid.uuid4()
     rfi_id = uuid.uuid4()
-    expires = datetime.now(timezone.utc) + timedelta(hours=48)
+    expires = datetime.now(UTC) + timedelta(hours=48)
 
     # 1. Public GET returns strictly customer-safe prompt (no case_id, risk_score, rule_name)
     mock_read_conn = AsyncMock()
@@ -113,7 +113,7 @@ async def test_p2_1_rfi_lifecycle_zero_tipping_off_malware_reject_and_sla_resume
     mock_conn_ok = AsyncMock()
     mock_conn_ok.fetchrow = AsyncMock(side_effect=[
         {"id": rfi_id, "case_id": case_id, "recipient_role": "CUSTOMER", "status": "OPEN", "expires_at": expires},
-        {"sla_paused_at": datetime.now(timezone.utc) - timedelta(minutes=10), "sla_paused_seconds": 0, "status": "PENDING_EDD"},
+        {"sla_paused_at": datetime.now(UTC) - timedelta(minutes=10), "sla_paused_seconds": 0, "status": "PENDING_EDD"},
     ])
     mock_conn_ok.fetchval = AsyncMock(side_effect=[uuid.uuid4(), uuid.uuid4(), None])
     mock_conn_ok.execute = AsyncMock()
@@ -190,7 +190,7 @@ async def test_p2_2_sar_copilot_endpoint_emits_verified_citations():
     mock_conn.fetchrow = AsyncMock(return_value=None)  # falls back cleanly to deterministic context
     mock_conn.fetch = AsyncMock(side_effect=[
         [{"id": uuid.uuid4(), "file_name": "wire_receipt.pdf", "sha256_digest": "abcdef1234567890" * 4}],
-        [{"author_username": "l2.alex", "note": "Verified mismatch with declared business.", "created_at": datetime.now(timezone.utc)}],
+        [{"author_username": "l2.alex", "note": "Verified mismatch with declared business.", "created_at": datetime.now(UTC)}],
     ])
     ctx = AsyncMock()
     ctx.__aenter__.return_value = mock_conn
@@ -218,7 +218,7 @@ async def test_p2_2_sar_copilot_endpoint_emits_verified_citations():
 async def test_p2_3_signed_examiner_packet_verifies_rs256_and_detects_tampering():
     token = _make_token(role="MLRO", username="mlro.elena")
     case_id = uuid.uuid4()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     mock_conn = AsyncMock()
     mock_conn.fetchrow = AsyncMock(return_value={
@@ -269,7 +269,7 @@ async def test_p2_3_auditor_room_enforces_case_allowlist_and_revocation():
     raw_token, _ = generate_auditor_room_token(TENANT_ID)
     allowed_case = uuid.uuid4()
     forbidden_case = uuid.uuid4()
-    future_exp = datetime.now(timezone.utc) + timedelta(hours=24)
+    future_exp = datetime.now(UTC) + timedelta(hours=24)
 
     # 1. Requesting an out-of-scope case packet MUST return 403
     mock_conn = AsyncMock()
@@ -301,7 +301,7 @@ async def test_p2_3_auditor_room_enforces_case_allowlist_and_revocation():
         "examiner_org": "OCC",
         "allowed_case_ids": [allowed_case],
         "expires_at": future_exp,
-        "revoked_at": datetime.now(timezone.utc),
+        "revoked_at": datetime.now(UTC),
     })
     ctx_rev = AsyncMock()
     ctx_rev.__aenter__.return_value = mock_conn_rev

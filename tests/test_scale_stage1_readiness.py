@@ -315,6 +315,7 @@ async def test_stage1_sso_state_fails_closed_in_hardened_mode_when_redis_down(mo
 async def test_stage1_rate_limiter_fails_closed_in_hardened_mode(monkeypatch):
     """RateLimiter fails closed (503) in hardened prod when State Redis is unavailable."""
     from fastapi import HTTPException
+
     from services.rate_limiter import RateLimiter
 
     monkeypatch.setattr(settings, "environment", "production")

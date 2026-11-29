@@ -5,19 +5,20 @@ Validates all ruthless security audit fixes across middlewares, auth cookies,
 headers, rate limiting, and parameter validation.
 """
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
 import httpx
+import pytest
+from fastapi import HTTPException
 from httpx import ASGITransport
 from starlette.requests import Request
 from starlette.responses import Response
 
-from fastapi import HTTPException
-from main import app
-from services.trusted_proxy import get_trusted_client_ip
-from services.rate_limiter import RateLimiter
-from routers.auth import set_auth_cookies
 import config
+from main import app
+from routers.auth import set_auth_cookies
+from services.rate_limiter import RateLimiter
+from services.trusted_proxy import get_trusted_client_ip
 
 
 # ── 1. Finding #15 & #34: Right-to-Left XFF IP Traversal ─────────────────────

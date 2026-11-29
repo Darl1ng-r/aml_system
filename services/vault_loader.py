@@ -25,7 +25,7 @@ import asyncio
 import logging
 import os
 import random
-from typing import Any, Dict, Optional
+from typing import Any
 
 from services.vault_client import VaultAuthError, VaultClient, VaultSecretError
 
@@ -67,17 +67,17 @@ class _SecretStore:
     """In-memory cache of flattened secrets fetched from Vault."""
 
     def __init__(self) -> None:
-        self._store: Dict[str, str] = {}
+        self._store: dict[str, str] = {}
         self._loaded: bool = False
 
-    def _populate(self, path: str, data: Dict[str, Any]) -> None:
+    def _populate(self, path: str, data: dict[str, Any]) -> None:
         segment = path.split("/")[-1]
         for field, value in data.items():
             key = f"{segment}.{field}"
             self._store[key] = str(value)
         logger.debug("SecretStore: populated '%s' (%d fields).", path, len(data))
 
-    def get(self, key: str, default: Optional[str] = None) -> Optional[str]:
+    def get(self, key: str, default: str | None = None) -> str | None:
         return self._store.get(key, default)
 
     def require(self, key: str) -> str:
@@ -96,7 +96,7 @@ class _SecretStore:
     def mark_loaded(self) -> None:
         self._loaded = True
 
-    def clear_and_repopulate(self, path: str, data: Dict[str, Any]) -> None:
+    def clear_and_repopulate(self, path: str, data: dict[str, Any]) -> None:
         segment = path.split("/")[-1]
         old_keys = [k for k in self._store if k.startswith(f"{segment}.")]
         for k in old_keys:
@@ -110,8 +110,8 @@ SecretStore = _SecretStore()
 class VaultSecretsLoader:
     """Bootstraps secret loading from Vault at application/worker startup."""
 
-    _client: Optional[VaultClient] = None
-    _renewal_task: Optional[asyncio.Task] = None
+    _client: VaultClient | None = None
+    _renewal_task: asyncio.Task | None = None
 
     @classmethod
     async def bootstrap(cls) -> None:

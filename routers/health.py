@@ -11,8 +11,8 @@ import hmac
 import logging
 import os
 import time
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
@@ -28,7 +28,7 @@ router = APIRouter(tags=["Health"])
 
 _HEALTH_CACHE_TTL_SECONDS = 5.0
 _health_cache_ts: float = 0.0
-_health_cache_result: Optional[tuple[bool, dict[str, dict[str, Any]]]] = None
+_health_cache_result: tuple[bool, dict[str, dict[str, Any]]] | None = None
 _server_draining: bool = False
 
 
@@ -50,8 +50,8 @@ def is_server_draining() -> bool:
 
 
 async def is_authenticated_health_request(
-    authorization: Optional[str] = Header(None),
-    x_health_token: Optional[str] = Header(None),
+    authorization: str | None = Header(None),
+    x_health_token: str | None = Header(None),
 ) -> bool:
     health_secret = os.getenv("HEALTH_CHECK_SECRET")
     if health_secret and x_health_token and hmac.compare_digest(x_health_token, health_secret):
@@ -74,11 +74,9 @@ async def is_authenticated_health_request(
                 return False
             uid = payload.get("id") or payload.get("sub")
             tv = payload.get("token_version")
-            if uid and tv is not None and not await _verify_token_version(str(uid), int(tv)):
-                return False
-            return True
-        except Exception:
-            pass
+            return not (uid and tv is not None and not await _verify_token_version(str(uid), int(tv)))
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Health request Bearer token verification failed: %s", exc)
 
     return False
 
@@ -123,7 +121,7 @@ async def readiness_probe():
                 return JSONResponse(content={"status": "not_ready"}, status_code=503)
 
         return {"status": "ready"}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Readiness probe failed: %s", e)
         return JSONResponse(content={"status": "not_ready"}, status_code=503)
 
@@ -148,13 +146,13 @@ async def _run_deep_health_checks() -> tuple[bool, dict[str, dict[str, Any]]]:
         }
         if saturated:
             all_healthy = False
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Event loop health check skipped: %s", exc)
 
     try:
         pg_stats = await ping_postgres_pool_repo(timeout=2.0)
         checks["postgres"] = {"status": "ok", "latency_ms": pg_stats["latency_ms"]}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Health check PostgreSQL failed: %s", e)
         checks["postgres"] = {"status": "error", "detail": "Service unavailable"}
         all_healthy = False
@@ -166,7 +164,7 @@ async def _run_deep_health_checks() -> tuple[bool, dict[str, dict[str, Any]]]:
         redis_client = await get_async_redis_client()
         await asyncio.wait_for(redis_client.ping(), timeout=1.5)
         checks["redis"] = {"status": "ok", "latency_ms": round((time.monotonic() - t0) * 1000, 1)}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Health check Redis failed: %s", e)
         checks["redis"] = {"status": "error", "detail": "Service unavailable"}
         all_healthy = False
@@ -180,7 +178,7 @@ async def _run_deep_health_checks() -> tuple[bool, dict[str, dict[str, Any]]]:
             async with driver.session() as session:
                 await asyncio.wait_for(session.run("RETURN 1"), timeout=2.0)
             checks["neo4j"] = {"status": "ok", "latency_ms": round((time.monotonic() - t0) * 1000, 1)}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Health check Neo4j failed: %s", e)
             checks["neo4j"] = {"status": "error", "detail": "Service unavailable"}
             all_healthy = False
@@ -195,7 +193,7 @@ async def _run_deep_health_checks() -> tuple[bool, dict[str, dict[str, Any]]]:
             es = await get_async_elasticsearch_client()
             await asyncio.wait_for(es.info(), timeout=2.0)
             checks["elasticsearch"] = {"status": "ok", "latency_ms": round((time.monotonic() - t0) * 1000, 1)}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Health check Elasticsearch failed: %s", e)
             checks["elasticsearch"] = {"status": "error", "detail": "Service unavailable"}
             all_healthy = False
@@ -210,8 +208,8 @@ async def _run_deep_health_checks() -> tuple[bool, dict[str, dict[str, Any]]]:
 @router.get("/health")
 async def readiness(
     request: Request,
-    authorization: Optional[str] = Header(None),
-    x_health_token: Optional[str] = Header(None),
+    authorization: str | None = Header(None),
+    x_health_token: str | None = Header(None),
     _rate_limit=Depends(RateLimiter(limit=20, window=60, ip_only=True)),
 ):
     """Deep readiness probe with rate limiting, 5s cache, and topology masking."""
@@ -252,7 +250,7 @@ async def get_system_topology_health(
             }
         else:
             services["postgres"] = {"status": "DEGRADED", "detail": "Pool not initialized"}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("System topology PostgreSQL probe failed: %s", e)
         services["postgres"] = {"status": "DOWN", "error": "Service check failed"}
 
@@ -271,7 +269,7 @@ async def get_system_topology_health(
             }
         else:
             services["redis"] = {"status": "DOWN", "detail": "Client unavailable"}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("System topology Redis probe failed: %s", e)
         services["redis"] = {"status": "DOWN", "error": "Service check failed"}
 
@@ -289,7 +287,7 @@ async def get_system_topology_health(
             }
         else:
             services["redis_cache"] = {"status": "DEGRADED", "detail": "Fail-open to PostgreSQL"}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("System topology Cache Redis probe failed: %s", e)
         services["redis_cache"] = {"status": "DEGRADED", "detail": "Fail-open to PostgreSQL"}
 
@@ -308,7 +306,7 @@ async def get_system_topology_health(
                 }
             else:
                 services["elasticsearch"] = {"status": "DEGRADED"}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("System topology Elasticsearch probe failed: %s", e)
             services["elasticsearch"] = {"status": "DOWN", "error": "Service check failed"}
     else:
@@ -329,7 +327,7 @@ async def get_system_topology_health(
                 }
             else:
                 services["neo4j"] = {"status": "DEGRADED"}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("System topology Neo4j probe failed: %s", e)
             services["neo4j"] = {"status": "DOWN", "error": "Service check failed"}
     else:
@@ -353,7 +351,7 @@ async def get_system_topology_health(
         if is_super_admin:
             rp_info["bootstrap_servers"] = KAFKA_BOOTSTRAP_SERVERS
         services["redpanda"] = rp_info
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("System topology Redpanda probe failed: %s", e)
         rp_err = {
             "status": "DOWN",
@@ -377,7 +375,7 @@ async def get_system_topology_health(
     )
     return {
         "system_status": "OPERATIONAL" if all_up else "DEGRADED",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "deployment_cell_id": getattr(settings, "deployment_cell_id", "cell-us-east-1"),
         "deployment_region": getattr(settings, "deployment_region", "us-east-1"),
         "services": services,
@@ -421,7 +419,8 @@ async def get_queue_health(
         writer.close()
         await writer.wait_closed()
         broker_reachable = True
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Queue health broker TCP probe failed: %s", exc)
         broker_reachable = False
 
     cg_status = "HEALTHY" if broker_reachable else "BROKER_UNREACHABLE"
@@ -467,7 +466,7 @@ async def get_queue_health(
         "status": system_status,
         "pending_outbox_events": pending_outbox if pending_outbox >= 0 else None,
         "kafka_topics": topics,
-        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "checked_at": datetime.now(UTC).isoformat(),
     }
     if outbox_error:
         res["error"] = outbox_error

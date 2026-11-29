@@ -8,7 +8,7 @@ This migration captures the complete current schema so that Alembic has a
 baseline.  Existing databases should run ``alembic stamp 001`` to mark this
 revision as already applied.
 """
-from typing import Sequence
+from collections.abc import Sequence
 
 from alembic import op
 

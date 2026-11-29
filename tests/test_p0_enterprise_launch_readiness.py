@@ -4,7 +4,7 @@ P0 Enterprise & Regulatory Launch Readiness Verification Suite (P0-1 through P0-
 
 import io
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -256,7 +256,7 @@ async def test_p0_5_dsar_export_strips_legal_holds_and_risk_score():
         "owner_name": "Jane Customer",
         "swift_bic": "CHASUS33",
         "status": "ACTIVE",
-        "created_at": datetime.now(timezone.utc) - timedelta(days=400),
+        "created_at": datetime.now(UTC) - timedelta(days=400),
     })
     mock_conn.fetchval = AsyncMock(return_value=1)
     mock_conn.fetch = AsyncMock(return_value=[{
@@ -264,7 +264,7 @@ async def test_p0_5_dsar_export_strips_legal_holds_and_risk_score():
         "amount": 500.0,
         "currency": "USD",
         "status": "COMPLETED",
-        "timestamp": datetime.now(timezone.utc),
+        "timestamp": datetime.now(UTC),
         "country": "US",
         "channel": "Wire",
     }])
@@ -299,7 +299,7 @@ async def test_p0_5_gdpr_erasure_blocks_on_legal_hold_and_5yr_bsa_and_pseudonymi
         "id": acc_uuid,
         "account_number": "ACCT-HOLD",
         "owner_name": "Held User",
-        "created_at": datetime.now(timezone.utc) - timedelta(days=365 * 7),
+        "created_at": datetime.now(UTC) - timedelta(days=365 * 7),
         "erased_at": None,
     })
     mock_conn_hold.fetchval = AsyncMock(return_value=1)  # 1 active legal hold
@@ -323,10 +323,10 @@ async def test_p0_5_gdpr_erasure_blocks_on_legal_hold_and_5yr_bsa_and_pseudonymi
         "id": acc_uuid,
         "account_number": "ACCT-RECENT",
         "owner_name": "Recent User",
-        "created_at": datetime.now(timezone.utc) - timedelta(days=200),
+        "created_at": datetime.now(UTC) - timedelta(days=200),
         "erased_at": None,
     })
-    mock_conn_bsa.fetchval = AsyncMock(side_effect=[0, datetime.now(timezone.utc) - timedelta(days=30)])
+    mock_conn_bsa.fetchval = AsyncMock(side_effect=[0, datetime.now(UTC) - timedelta(days=30)])
     ctx_bsa = AsyncMock()
     ctx_bsa.__aenter__.return_value = mock_conn_bsa
     ctx_bsa.__aexit__.return_value = None
@@ -347,10 +347,10 @@ async def test_p0_5_gdpr_erasure_blocks_on_legal_hold_and_5yr_bsa_and_pseudonymi
         "id": acc_uuid,
         "account_number": "ACCT-OLD",
         "owner_name": "Old User",
-        "created_at": datetime.now(timezone.utc) - timedelta(days=365 * 6),
+        "created_at": datetime.now(UTC) - timedelta(days=365 * 6),
         "erased_at": None,
     })
-    mock_conn_ok.fetchval = AsyncMock(side_effect=[0, datetime.now(timezone.utc) - timedelta(days=365 * 6)])
+    mock_conn_ok.fetchval = AsyncMock(side_effect=[0, datetime.now(UTC) - timedelta(days=365 * 6)])
     mock_conn_ok.execute = AsyncMock()
     ctx_ok = AsyncMock()
     ctx_ok.__aenter__.return_value = mock_conn_ok
@@ -398,7 +398,7 @@ async def test_p0_6_oidc_callback_verifies_state_jwks_and_jit_provisions_mlro():
             "iss": issuer,
             "sub": "okta-user-9988",
             "aud": "sentinel-client-id",
-            "exp": int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp()),
+            "exp": int((datetime.now(UTC) + timedelta(minutes=10)).timestamp()),
             "nonce": nonce,
             "email": "elena.mlro@bank.com",
             "email_verified": True,
@@ -465,7 +465,7 @@ async def test_p0_6_oidc_callback_verifies_state_jwks_and_jit_provisions_mlro():
         )
 
     import hashlib
-    state_binding = hashlib.sha256(f"sso-state-bind:{state_token}".encode("utf-8")).hexdigest()
+    state_binding = hashlib.sha256(f"sso-state-bind:{state_token}".encode()).hexdigest()
 
     transport = ASGITransport(app=app)
     with patch("routers.sso._load_provider_for_login", AsyncMock(return_value=provider_row)), \

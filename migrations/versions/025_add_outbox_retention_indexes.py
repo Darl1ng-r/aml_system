@@ -8,7 +8,8 @@ Changes:
   1. Creates idx_outbox_published_prune partial index on transactional_outbox(published_at)
      WHERE status = 'PUBLISHED' for high-throughput retention pruning without table lock contention.
 """
-from typing import Sequence
+from collections.abc import Sequence
+
 from alembic import op
 
 revision: str = '025'

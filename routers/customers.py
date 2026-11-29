@@ -8,7 +8,6 @@ All PostgreSQL SQL lives in `repositories/customer_privacy_repo.py`.
 
 import logging
 import uuid
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -17,6 +16,8 @@ from database.neo4j_db import get_async_neo4j_driver
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from repositories.customer_privacy_repo import (
     fetch_customer_activity_tx as _fetch_customer_activity,  # noqa: F401 — retained for test imports
+)
+from repositories.customer_privacy_repo import (
     fetch_customer_dossier_db_repo,
     list_customers_repo,
     list_pkyc_rescreen_runs_repo,
@@ -39,10 +40,10 @@ def _escape_ilike(val: str) -> str:
 async def list_customers(
     page: int = Query(default=1, ge=1, le=1000),
     limit: int = Query(default=25, ge=1, le=100),
-    cursor: Optional[str] = Query(None, max_length=512, description="Opaque keyset pagination cursor"),
-    search: Optional[str] = Query(None, max_length=200, description="Search by name, account number, or BIC"),
-    risk_tier: Optional[str] = Query(None, max_length=32, description="Filter by risk tier (LOW, MEDIUM, HIGH, CRITICAL)"),
-    status: Optional[str] = Query(None, max_length=32, description="Account status (ACTIVE, FROZEN, EDD_REQUIRED)"),
+    cursor: str | None = Query(None, max_length=512, description="Opaque keyset pagination cursor"),
+    search: str | None = Query(None, max_length=200, description="Search by name, account number, or BIC"),
+    risk_tier: str | None = Query(None, max_length=32, description="Filter by risk tier (LOW, MEDIUM, HIGH, CRITICAL)"),
+    status: str | None = Query(None, max_length=32, description="Account status (ACTIVE, FROZEN, EDD_REQUIRED)"),
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
@@ -104,7 +105,8 @@ async def trigger_pkyc_delta_rescreen(
     es = None
     try:
         es = await get_async_elasticsearch_client()
-    except Exception:
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Elasticsearch client unavailable for pKYC delta rescreen: %s", e)
         es = None
 
     return await trigger_pkyc_delta_rescreen_repo(
@@ -174,7 +176,7 @@ async def _fetch_customer_ubo(
                         "percentage": float(rec.get("percentage") or 0.0),
                     }
                 )
-    except Exception as ne:
+    except Exception as ne:  # noqa: BLE001
         logger.debug("Neo4j UBO lookup bypassed for customer %s: %s", customer_id, ne)
     return ubo_nodes
 

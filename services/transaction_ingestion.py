@@ -18,14 +18,14 @@ Guarantees 100% behavioral parity across sync and async paths:
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Callable, Mapping, Optional
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from domain.money import FxConversionResult, FxRateUnavailableError, quantize_amount, to_decimal
@@ -87,21 +87,21 @@ class IngestionDependencies:
     read_conn_factory: Callable[..., Any] = get_async_db_read_conn
     write_conn_factory: Callable[..., Any] = get_async_db_conn
     rules_evaluate_fn: Callable[..., Any] = RulesEngine.evaluate_transaction
-    ml_predict_risk_fn: Optional[Callable[..., Any]] = None
-    ml_predict_dict_fn: Optional[Callable[..., Any]] = None
+    ml_predict_risk_fn: Callable[..., Any] | None = None
+    ml_predict_dict_fn: Callable[..., Any] | None = None
     baseline_loader: Callable[..., Any] = get_customer_baseline
     iforest_scorer: Callable[..., Any] = get_iforest_score
     dynamic_scorer: Callable[..., Any] = compute_dynamic_risk
-    fx_converter: Optional[Callable[..., Any]] = None
+    fx_converter: Callable[..., Any] | None = None
 
 
 def _ensure_utc(dt: datetime | str | None, fallback: datetime) -> datetime:
     if isinstance(dt, datetime):
-        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
     if isinstance(dt, str) and dt.strip():
         try:
             parsed = datetime.fromisoformat(dt.strip().replace("Z", "+00:00"))
-            return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+            return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
         except ValueError:
             pass
     return fallback
@@ -132,7 +132,7 @@ async def _run_ml_scoring(
     velocity_count: int,
     hour: int,
     currency: str,
-    channel: Optional[str],
+    channel: str | None,
     is_geo: int,
     deps: IngestionDependencies,
 ) -> tuple[float, dict[str, Any], str]:
@@ -186,7 +186,7 @@ async def _run_ml_scoring(
             dict(ml_result.get("attributions") or {}),
             str(ml_result.get("model_version") or model_version),
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         record_ml_inference_duration("xgboost", "timeout", time.monotonic() - t0)
         logger.warning("ML inference exceeded 2.0s deadline; falling back to conservative neutral score.")
         return 0.5, {}, f"{model_version}:timeout"
@@ -207,7 +207,7 @@ class TransactionIngestionService:
         tenant_id: Any,
         evaluated_at: datetime,
         deps: IngestionDependencies,
-        allow_fallback_event_ctx: Optional[Mapping[str, Any]] = None,
+        allow_fallback_event_ctx: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Resolves accounts on the read pool and enforces FROZEN / CIP_PENDING account guards."""
         fallback = allow_fallback_event_ctx or {}
@@ -295,13 +295,13 @@ class TransactionIngestionService:
         currency: str,
         tx_timestamp: datetime,
         evaluated_at: datetime,
-        country: Optional[str],
-        merchant: Optional[str],
-        channel: Optional[str],
+        country: str | None,
+        merchant: str | None,
+        channel: str | None,
         acct: Mapping[str, Any],
         tenant_id: Any,
         deps: IngestionDependencies,
-        is_geo_override: Optional[int] = None,
+        is_geo_override: int | None = None,
     ) -> dict[str, Any]:
         """Executes exact FX normalization, Rules + Provenance, ML, iForest, Taint, Dynamic RBA & Classification."""
         sender_id = acct["sender_id"]
@@ -353,7 +353,7 @@ class TransactionIngestionService:
                     original_currency=currency,
                     amount_base=quantize_amount(amount_original, "USD", rounding=ROUND_HALF_UP),
                     base_currency="USD",
-                    fx_rate_applied=Decimal("1"),
+                    fx_rate_applied=Decimal(1),
                     source="FX_UNAVAILABLE",
                     quoted_at=evaluated_at,
                     rounding_mode=ROUND_HALF_UP,
@@ -545,16 +545,16 @@ class TransactionIngestionService:
         amount_original: Decimal,
         currency: str,
         tx_timestamp: datetime,
-        country: Optional[str],
-        merchant: Optional[str],
-        device: Optional[str],
-        channel: Optional[str],
+        country: str | None,
+        merchant: str | None,
+        device: str | None,
+        channel: str | None,
         scoring: dict[str, Any],
         actor: Mapping[str, Any],
         deps: IngestionDependencies,
-        idempotency_key: Optional[str] = None,
+        idempotency_key: str | None = None,
         upsert_on_id: bool = False,
-        outbox_headers: Optional[dict[str, str]] = None,
+        outbox_headers: dict[str, str] | None = None,
         ingestion_mode: str = "SYNC",
     ) -> tuple[datetime, CTRDecision]:
         """Delegates ACID persistence to `repositories.transaction_repo` using the injected write factory."""

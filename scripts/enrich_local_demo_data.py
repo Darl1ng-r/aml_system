@@ -13,7 +13,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import settings
-from database.postgres import init_db_pool, get_async_db_conn
+from database.postgres import get_async_db_conn, init_db_pool
 
 DEFAULT_TENANT = "00000000-0000-0000-0000-000000000001"
 

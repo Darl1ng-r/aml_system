@@ -9,8 +9,8 @@ configured Slack/Teams/Email webhook bridges receive signed escalations.
 
 import logging
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from services.webhooks import enqueue_webhook_event_tx
 
@@ -33,12 +33,12 @@ async def create_notification(
     body: str,
     severity: str = "INFO",
     recipient_user_id: str | uuid.UUID | None = None,
-    recipient_role: Optional[str] = None,
+    recipient_role: str | None = None,
     link_url: str = "",
-    resource_type: Optional[str] = None,
-    resource_id: Optional[str] = None,
+    resource_type: str | None = None,
+    resource_id: str | None = None,
     dedup_hours: int = DEDUP_WINDOW_HOURS,
-) -> Optional[str]:
+) -> str | None:
     """
     Inserts a tenant-scoped notification if no identical (category, resource_id)
     notification was already emitted within `dedup_hours`.
@@ -91,7 +91,7 @@ async def create_notification(
 async def run_sla_escalation_sweep(
     conn: Any,
     tenant_id: str | uuid.UUID,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Scans open alerts and pending SAR drafts under tenant RLS for SLA / statutory
     breaches, persists deduplicated notifications, and emits signed `SLA_ESCALATION`
@@ -100,7 +100,7 @@ async def run_sla_escalation_sweep(
     tenant_uuid = uuid.UUID(str(tenant_id))
     alert_escalations = 0
     sar_escalations = 0
-    created_ids: List[str] = []
+    created_ids: list[str] = []
 
     # 1. Breached Open Alert SLAs (CRITICAL > 24h, HIGH > 72h)
     breached_alerts = await conn.fetch(
@@ -162,12 +162,12 @@ async def run_sla_escalation_sweep(
         LIMIT 50;
         """
     )
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     for s in (urgent_sars or []):
         sid = str(s["id"])
         dl = s["statutory_deadline_at"]
         if dl.tzinfo is None:
-            dl = dl.replace(tzinfo=timezone.utc)
+            dl = dl.replace(tzinfo=UTC)
         days_left = int((dl - now_utc).total_seconds() // 86400)
         is_overdue = days_left < 0
         title = (

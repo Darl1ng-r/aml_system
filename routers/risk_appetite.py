@@ -9,9 +9,9 @@ on PUT mutations, and commits settings + WORM `audit_log` in one ACID transactio
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, List
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
@@ -43,7 +43,7 @@ _DEFAULT_APPETITE = {
     "sar_filing_sla_hours": 72,
     "edd_mandatory_score_threshold": 0.85,
     "round_trip_window_hours": 72,
-    "updated_at": datetime.now(timezone.utc).isoformat(),
+    "updated_at": datetime.now(UTC).isoformat(),
     "updated_by": "SYSTEM",
 }
 
@@ -52,7 +52,7 @@ _tenant_appetite_cache: dict[str, dict[str, Any]] = {}
 
 class RiskAppetiteConfig(BaseModel):
     jurisdiction_risk_multiplier: float = Field(default=1.5, ge=1.0, le=5.0)
-    high_risk_jurisdictions: List[str] = Field(
+    high_risk_jurisdictions: list[str] = Field(
         default=["RU", "IR", "KP", "SY", "MM", "YE", "VE"],
         max_length=100,
     )
@@ -78,7 +78,7 @@ class RiskAppetiteConfig(BaseModel):
 
     @field_validator("high_risk_jurisdictions")
     @classmethod
-    def sanitize_jurisdictions(cls, v: List[str]) -> List[str]:
+    def sanitize_jurisdictions(cls, v: list[str]) -> list[str]:
         cleaned = []
         for code in v:
             c = str(code).strip().upper()[:8]
@@ -116,7 +116,7 @@ async def get_risk_appetite_settings(
                 _tenant_appetite_cache.clear()
             _tenant_appetite_cache[t_key] = result
             return build_conditional_json_response(request, result)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("PostgreSQL risk_appetite read fallback to cache: %s", e)
 
     if t_key in _tenant_appetite_cache:
@@ -141,7 +141,7 @@ async def update_risk_appetite_settings(
     t_key = str(tenant_id)
 
     async def _execute_update():
-        now_utc = datetime.now(timezone.utc)
+        now_utc = datetime.now(UTC)
         updated_by = current_user.get("username", "admin")
         updated_data = payload.model_dump(mode="json")
         # Preserve backward-compatible float view alongside exact decimal strings
@@ -167,8 +167,8 @@ async def update_risk_appetite_settings(
             )
         except HTTPException:
             raise
-        except Exception as e:
-            logger.exception("PostgreSQL risk_appetite persistence failed for tenant %s: %s", t_key, e)
+        except Exception:
+            logger.exception("PostgreSQL risk_appetite persistence failed for tenant %s", t_key)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Failed to persist risk appetite settings to database.",

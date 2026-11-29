@@ -6,14 +6,15 @@ Revises: 037
 Create Date: 2026-11-27 20:50:00.000000
 """
 
-from typing import Sequence, Union
+from collections.abc import Sequence
+
 from alembic import op
 from sqlalchemy import text
 
 revision: str = "038"
-down_revision: Union[str, None] = "037"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = "037"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 # 17 standard tenant-scoped tables whose legacy RLS policies cast `tenant_id::text`
 # (which blocks index-only tenant filtering) instead of casting the session GUC to `::uuid`.

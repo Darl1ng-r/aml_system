@@ -14,14 +14,14 @@ from __future__ import annotations
 
 import os
 import secrets
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 from alembic import op
 
 revision: str = "042"
-down_revision: Union[str, None] = "041"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = "041"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def _resolve_outbox_worker_password() -> str:

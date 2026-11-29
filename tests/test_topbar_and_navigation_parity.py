@@ -13,10 +13,11 @@ Ensures all 14 AML Sentinel workspace pages use ONE single shared topbar compone
 
 import re
 import uuid
+
 import httpx
 import pytest
 
-from main import app, SENTINEL_ASSET_VERSION
+from main import SENTINEL_ASSET_VERSION, app
 from services.auth import create_access_token
 
 WORKSPACE_ROUTES = [
@@ -51,7 +52,7 @@ def _make_session_cookie() -> dict[str, str]:
 
 
 def _extract_header_html(page_html: str) -> str:
-    m = re.search(r"<header\b[^>]*>(.*?)</header>", page_html, re.S)
+    m = re.search(r"<header\b[^>]*>(.*?)</header>", page_html, re.DOTALL)
     assert m is not None, "Missing rendered <header> element"
     return m.group(1)
 

@@ -8,8 +8,9 @@ Idempotently aligns the PostgreSQL `aml_app` role password with the
 AML_APP_PASSWORD environment variable (remediating P0-06 where migration 011
 previously seeded a hardcoded literal password).
 """
-from typing import Sequence
 import os
+from collections.abc import Sequence
+
 from alembic import op
 
 revision: str = '035'

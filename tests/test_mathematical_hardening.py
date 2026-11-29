@@ -7,15 +7,15 @@ normalization, and ML feature stability across the AML system.
 """
 
 import math
-import numpy as np
-import pytest
 from unittest.mock import AsyncMock, patch
 
-from services.rules import RulesEngine
-from services.network_analysis import compute_betweenness_centrality
+import numpy as np
+import pytest
+
 from services.isolation_forest import IsolationForestScratch, c_factor
 from services.ml_model import AMLAnomalyModel
-
+from services.network_analysis import compute_betweenness_centrality
+from services.rules import RulesEngine
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 1. FinCEN / BSA $10,000.00 Regulatory Boundary & Structuring Invariants

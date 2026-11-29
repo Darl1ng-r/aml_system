@@ -16,15 +16,18 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+import logging
 import re
 import time
 import uuid
-from typing import Callable, Awaitable
+from collections.abc import Awaitable, Callable
 
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+logger = logging.getLogger(__name__)
 
 # ContextVar accessible from logging filters, services, etc.
 correlation_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
@@ -67,15 +70,15 @@ def get_current_trace_id() -> str:
             ctx = span.get_span_context()
             if ctx is not None and getattr(ctx, "is_valid", False) and ctx.trace_id:
                 return f"{ctx.trace_id:032x}"
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Trace ID extraction skipped: %s", exc)
     return ""
 
 
 def _normalize_scope_path(scope: Scope) -> str:
     route = scope.get("route")
     if route and hasattr(route, "path"):
-        return getattr(route, "path")
+        return route.path
     path = scope.get("path") or ""
     path = _UUID_REGEX.sub("/{id}", path)
     path = _NUMERIC_ID_REGEX.sub("/{id}", path)
@@ -92,7 +95,7 @@ def _extract_header_from_scope(scope: Scope, target_name: bytes) -> str | None:
         if k.lower() == target_name:
             try:
                 return v.decode("latin-1")
-            except Exception:
+            except (UnicodeDecodeError, AttributeError):
                 return None
     return None
 
@@ -142,8 +145,8 @@ class CorrelationIdMiddleware:
             try:
                 from observability.prometheus import record_http_request
                 record_http_request(method, endpoint, status_code, duration)
-            except Exception:
-                pass
+            except Exception as metric_exc:  # noqa: BLE001
+                logger.debug("HTTP request metric recording skipped: %s", metric_exc)
             correlation_id_var.reset(tok_cid)
             tenant_id_var.reset(tok_tid)
             user_id_var.reset(tok_uid)
@@ -168,18 +171,18 @@ class CorrelationIdMiddleware:
             try:
                 from observability.prometheus import record_http_request
                 record_http_request(request.method, endpoint, response.status_code, duration)
-            except Exception:
-                pass
+            except Exception as metric_exc:  # noqa: BLE001
+                logger.debug("HTTP request metric recording skipped: %s", metric_exc)
             return response
-        except Exception as exc:
+        except Exception:
             duration = time.monotonic() - t0
             endpoint = normalize_metric_path(request)
             try:
                 from observability.prometheus import record_http_request
                 record_http_request(request.method, endpoint, 500, duration)
-            except Exception:
-                pass
-            raise exc
+            except Exception as metric_exc:  # noqa: BLE001
+                logger.debug("HTTP error metric recording skipped: %s", metric_exc)
+            raise
 
 
 class RequestTimeoutMiddleware:
@@ -222,7 +225,7 @@ class RequestTimeoutMiddleware:
 
         try:
             await asyncio.wait_for(self.app(scope, receive, tracking_send), timeout=deadline)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             if response_started:
                 return
             cid = correlation_id_var.get("") or str(uuid.uuid4())
@@ -295,10 +298,9 @@ class ReadAfterWriteStickinessMiddleware:
         if consistency_hdr == "strong":
             force_primary = True
             reason = "primary_header_strong"
-        elif method in ("GET", "HEAD") and caller_fp:
-            if await has_active_write_stickiness(caller_fp):
-                force_primary = True
-                reason = "primary_raw_stickiness"
+        elif method in ("GET", "HEAD") and caller_fp and await has_active_write_stickiness(caller_fp):
+            force_primary = True
+            reason = "primary_raw_stickiness"
 
         tok_force = force_primary_read_var.set(force_primary)
         tok_reason = read_routing_reason_var.set(reason)

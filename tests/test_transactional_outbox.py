@@ -8,13 +8,14 @@ import asyncio
 import json
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 
 from database.outbox import (
-    record_outbox_event,
+    OutboxRelayEngine,
     fetch_pending_outbox_events,
     mark_outbox_event_failed,
-    OutboxRelayEngine,
+    record_outbox_event,
 )
 
 

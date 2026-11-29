@@ -12,7 +12,9 @@ Models realistic 50k-100k+ traffic split across priority tiers:
 import os
 import secrets
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Any, ClassVar
+
 from locust import HttpUser, LoadTestShape, between, task
 
 prng = secrets.SystemRandom()
@@ -43,15 +45,15 @@ class AMLIngestionUser(HttpUser):
     weight = 3
     wait_time = between(0.1, 0.4)
 
-    test_accounts = [
+    test_accounts: ClassVar[list[str]] = [
         "ACCT-0a2e9dcd",
         "ACCT-1b3f8eae",
         "ACCT-2c4a7fbf",
         "ACCT-3d5b6aca",
     ]
-    channels = ["Wire", "SWIFT", "ACH", "POS", "Card"]
-    countries = ["US", "DE", "GB", "AE", "KY", "PA"]
-    merchants = ["Apex Clearing", "Global Remit Ltd", "Metro Retail", "Crypto Bridge Corp"]
+    channels: ClassVar[list[str]] = ["Wire", "SWIFT", "ACH", "POS", "Card"]
+    countries: ClassVar[list[str]] = ["US", "DE", "GB", "AE", "KY", "PA"]
+    merchants: ClassVar[list[str]] = ["Apex Clearing", "Global Remit Ltd", "Metro Retail", "Crypto Bridge Corp"]
 
     def on_start(self):
         self.headers = _login_session(self.client)
@@ -73,7 +75,7 @@ class AMLIngestionUser(HttpUser):
             "receiver_account": receiver,
             "amount": amount,
             "currency": "USD",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "country": prng.choice(self.countries),
             "merchant": prng.choice(self.merchants),
             "device": f"Terminal-{prng.randint(1, 20):02d}",
@@ -152,7 +154,7 @@ if os.getenv("AML_LOCUST_SHAPE", "").strip().lower() == "3x_spike":
     class ThreeXSpikeLoadShape(LoadTestShape):
         """Baseline -> 3x Spike -> Recovery load shape for Stage 3 resilience verification."""
 
-        stages = [
+        stages: ClassVar[list[dict[str, Any]]] = [
             {"duration": 30, "users": 50, "spawn_rate": 10},
             {"duration": 90, "users": 150, "spawn_rate": 30},   # 3x spike
             {"duration": 150, "users": 50, "spawn_rate": 20},   # Recovery

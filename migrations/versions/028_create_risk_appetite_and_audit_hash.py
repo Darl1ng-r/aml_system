@@ -10,7 +10,8 @@ Changes:
   2. Adds `prev_hash` and `record_hash` columns to `audit_log` to support verifiable
      cryptographic hash-chain tamper detection in /api/v1/audit/verify-chain.
 """
-from typing import Sequence
+from collections.abc import Sequence
+
 from alembic import op
 
 revision: str = '028'

@@ -1,11 +1,12 @@
 import json
 import logging
-import pytest
 from unittest.mock import MagicMock
+
+import pytest
 from starlette.requests import Request
 from starlette.responses import Response
 
-from observability.logging import setup_json_logging, JsonFormatter, log_audit_event
+from observability.logging import JsonFormatter, log_audit_event, setup_json_logging
 from observability.middleware import CorrelationIdMiddleware, correlation_id_var, tenant_id_var
 
 

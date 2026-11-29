@@ -9,7 +9,8 @@ Changes:
   2. customer_id and tax_id columns on accounts table for entity-level aggregation (TIN / Beneficial Ownership scoping).
   3. Row Level Security policy for multi-tenant isolation on whitelisted_entities.
 """
-from typing import Sequence
+from collections.abc import Sequence
+
 from alembic import op
 
 revision: str = '024'

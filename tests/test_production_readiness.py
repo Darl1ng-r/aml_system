@@ -10,16 +10,17 @@ Validates the 7 showstopper fixes:
 6. Database connection pool command and acquire timeouts
 """
 
-import pytest
 import uuid
-from starlette.requests import Request
+
+import pytest
 from pydantic import ValidationError
+from starlette.requests import Request
 
 
 def test_ephemeral_rsa_rejected_in_production(monkeypatch):
     """Verifies that get_or_create_rsa_keypair raises RuntimeError if no key is provided in production."""
-    from services.secrets_manager import get_or_create_rsa_keypair
     import services.secrets_manager as sm
+    from services.secrets_manager import get_or_create_rsa_keypair
 
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.delenv("JWT_PRIVATE_KEY_PEM", raising=False)
@@ -161,6 +162,7 @@ def test_metric_path_normalization():
 def test_database_pool_timeouts():
     """Verifies that asyncpg connection pool initialization specifies command_timeout=15.0."""
     import inspect
+
     from database.postgres import init_db_pool
 
     source = inspect.getsource(init_db_pool)
@@ -170,7 +172,8 @@ def test_database_pool_timeouts():
 @pytest.mark.asyncio
 async def test_pagination_limit_clamping():
     """Verifies that Query(ge=1, le=100) rejects requests with limit > 100 with HTTP 422."""
-    from httpx import AsyncClient, ASGITransport
+    from httpx import ASGITransport, AsyncClient
+
     from main import app
     from services.auth import create_access_token
 
@@ -212,9 +215,10 @@ async def test_pagination_limit_clamping():
 @pytest.mark.asyncio
 async def test_swagger_and_metrics_in_production(monkeypatch):
     """Verifies that in production mode, metrics can require secret authentication."""
-    from httpx import AsyncClient, ASGITransport
-    from main import app
+    from httpx import ASGITransport, AsyncClient
+
     from config import settings
+    from main import app
 
     monkeypatch.setattr(settings, "environment", "production")
     monkeypatch.setattr(settings, "metrics_secret", "super_secret_metrics_token_2026")

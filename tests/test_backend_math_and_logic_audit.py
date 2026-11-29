@@ -8,15 +8,16 @@ Covers mathematical and logical invariants across:
   5. services/dynamic_scorer.py (NaN, +Inf, -Inf, zero variance, negative amount, max saturation)
 """
 import math
+
 import numpy as np
 import pytest
 
 from domain.money import FxRateUnavailableError, InvalidMoneyError
-from services.fx_rates import get_fallback_fx_rate, convert_to_base_currency_sync
-from services.ubo_resolver import resolve_ubo_ownership_tree
-from services.isolation_forest import c_factor, IsolationForestScratch
-from services.rule_backtest import evaluate_rule_on_tx_row
 from services.dynamic_scorer import compute_dynamic_risk
+from services.fx_rates import convert_to_base_currency_sync, get_fallback_fx_rate
+from services.isolation_forest import IsolationForestScratch, c_factor
+from services.rule_backtest import evaluate_rule_on_tx_row
+from services.ubo_resolver import resolve_ubo_ownership_tree
 
 
 # ── 1. FX Normalization Boundaries ───────────────────────────────────────────

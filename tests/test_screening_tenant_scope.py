@@ -1,6 +1,8 @@
-import pytest
 import uuid
-from unittest.mock import patch, AsyncMock
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
 from routers.screening import perform_pep_search
 
 

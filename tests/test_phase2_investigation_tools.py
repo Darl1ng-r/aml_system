@@ -15,15 +15,16 @@ Validates all Phase 2 deliverables across:
 
 import uuid
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
+
 import httpx
 import pytest
 
 from main import app
-from services.rules import RulesEngine
-from services.goaml import generate_goaml_xml
 from services.auth import create_access_token
+from services.goaml import generate_goaml_xml
+from services.rules import RulesEngine
 
 
 @pytest.fixture
@@ -89,7 +90,7 @@ async def test_round_trip_detection_rule():
             sender_id="acc-101",
             receiver_id="acc-202",
             amount=25000.0,
-            timestamp=datetime.now(timezone.utc)
+            timestamp=datetime.now(UTC)
         )
         assert "ROUND_TRIP_DETECTION" in triggered
 
@@ -100,7 +101,7 @@ async def test_newly_incorporated_high_value_rule():
     account_uuid = uuid.uuid4()
     mock_conn = AsyncMock()
     # Mock account creation date = 5 days ago (< 90 days threshold)
-    created_at = datetime.now(timezone.utc)
+    created_at = datetime.now(UTC)
     mock_conn.fetchval.return_value = created_at
 
     mock_ctx = AsyncMock()
@@ -112,7 +113,7 @@ async def test_newly_incorporated_high_value_rule():
             sender_id=str(account_uuid),
             receiver_id="acc-counterparty",
             amount=75000.0,
-            timestamp=datetime.now(timezone.utc)
+            timestamp=datetime.now(UTC)
         )
         assert "NEWLY_INCORPORATED_HIGH_VALUE" in triggered
 
@@ -128,7 +129,7 @@ def test_generate_goaml_xml_schema_validity():
         0.92,
         45000.0,
         "EUR",
-        datetime.now(timezone.utc),
+        datetime.now(UTC),
         "DE89370400440532013000",
         "Apex Trade GmbH",
         "CY91280039201938210392",
@@ -175,8 +176,8 @@ async def test_sar_draft_lifecycle_and_xml_preview(analyst_token, mlro_token):
         "xml_payload": "<test/>",
         "reviewed_by_username": None,
         "rejection_reason": None,
-        "created_at": datetime.now(timezone.utc),
-        "updated_at": datetime.now(timezone.utc),
+        "created_at": datetime.now(UTC),
+        "updated_at": datetime.now(UTC),
         "rule_name": "RAPID_MOVEMENT_FUNDS",
         "threat_level": "HIGH",
         "ai_risk_score": 0.88,
@@ -243,7 +244,7 @@ async def test_customer_360_dossier_aggregation(analyst_token):
         "status": "ACTIVE",
         "risk_score": 0.82,
         "risk_category": "HIGH",
-        "created_at": datetime.now(timezone.utc),
+        "created_at": datetime.now(UTC),
         "frozen_reason": None,
         "freezing_order_ref": None,
         "frozen_at": None
@@ -305,7 +306,7 @@ async def test_executive_compliance_metrics(mlro_token):
     mock_conn.fetch.side_effect = [
         [],  # breach_rows
         [{"rule_name": "STRUCTURING_SMURFING", "count": 18}],  # cat_rows
-        [{"day": datetime.now(timezone.utc), "count": 10}],     # trend_rows
+        [{"day": datetime.now(UTC), "count": 10}],     # trend_rows
         []   # leaderboard_rows
     ]
 
@@ -334,7 +335,7 @@ async def test_audit_log_vault_query_and_export(auditor_token):
     mock_conn.fetch.return_value = [
         {
             "id": uuid.uuid4(),
-            "created_at": datetime.now(timezone.utc),
+            "created_at": datetime.now(UTC),
             "actor_id": "auditor_user",
             "actor_username": "auditor.jones",
             "actor_role": "AUDITOR",

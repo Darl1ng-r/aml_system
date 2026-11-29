@@ -3,13 +3,16 @@ Integration test for Phase 2: Governance, RBAC, Dual-Control & Machine Auth
 ===========================================================================
 """
 
-import pytest
 import uuid
-from services.auth import PermissionChecker
-from services.api_keys import generate_api_key, verify_api_key
-from services.masking import mask_pii_data
-from database.postgres import get_async_db_conn
+
+import pytest
 from fastapi import HTTPException
+
+from database.postgres import get_async_db_conn
+from services.api_keys import generate_api_key, verify_api_key
+from services.auth import PermissionChecker
+from services.masking import mask_pii_data
+
 
 @pytest.mark.asyncio
 async def test_role_hierarchy_and_permissions():
@@ -73,7 +76,8 @@ def test_auditor_pii_masking():
     assert auditor_view["risk_score"] == 0.85
 
 
-from routers.fincen import create_sar_draft, review_sar_draft, SARDraftCreate, SARDraftReview
+from routers.fincen import SARDraftCreate, SARDraftReview, create_sar_draft, review_sar_draft
+
 
 @pytest.mark.asyncio
 async def test_sar_drafting_and_four_eyes_dual_control():

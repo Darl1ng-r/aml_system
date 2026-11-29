@@ -16,7 +16,7 @@ import logging
 import secrets
 import time
 from collections import OrderedDict
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import httpx
 import jwt
@@ -32,10 +32,10 @@ DISCOVERY_CACHE_TTL_SECONDS = 3600
 
 # Bounded in-process fallback state store for single-node dev when Redis is offline
 _LOCAL_STATE_MAX = 1000
-_local_sso_states: OrderedDict[str, Tuple[float, Dict[str, Any]]] = OrderedDict()
+_local_sso_states: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 
 # Strictly ranked 5-tier RBAC hierarchy (IdP groups NEVER auto-grant SUPER_ADMIN)
-ROLE_RANK: Dict[str, int] = {
+ROLE_RANK: dict[str, int] = {
     "AUDITOR": 1,
     "L1_ANALYST": 2,
     "L2_INVESTIGATOR": 3,
@@ -47,7 +47,7 @@ ROLE_RANK: Dict[str, int] = {
 ALLOWED_SSO_ROLES = set(ROLE_RANK.keys())
 
 
-def generate_pkce_pair() -> Tuple[str, str]:
+def generate_pkce_pair() -> tuple[str, str]:
     """Generates RFC 7636 PKCE (code_verifier, S256 code_challenge)."""
     verifier = secrets.token_urlsafe(48)
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
@@ -56,8 +56,8 @@ def generate_pkce_pair() -> Tuple[str, str]:
 
 
 def resolve_role_from_groups(
-    idp_groups: List[str] | str | None,
-    group_role_mapping: Dict[str, str] | None,
+    idp_groups: list[str] | str | None,
+    group_role_mapping: dict[str, str] | None,
     default_role: str = "L1_ANALYST",
 ) -> str:
     """
@@ -91,7 +91,7 @@ class SSOStateStoreUnavailableError(RuntimeError):
     """Raised in hardened environments when distributed State Redis is unavailable for OIDC PKCE state."""
 
 
-async def store_sso_state(state_token: str, payload: Dict[str, Any]) -> None:
+async def store_sso_state(state_token: str, payload: dict[str, Any]) -> None:
     """
     Persists single-use PKCE + nonce state in distributed State Redis (300s TTL).
     In hardened environments (production/staging), fails closed instead of writing
@@ -125,7 +125,7 @@ async def store_sso_state(state_token: str, payload: Dict[str, Any]) -> None:
         _local_sso_states.popitem(last=False)
 
 
-async def consume_sso_state(state_token: str) -> Optional[Dict[str, Any]]:
+async def consume_sso_state(state_token: str) -> dict[str, Any] | None:
     """
     Atomically consumes a single-use SSO state entry (prevents CSRF & replay attacks).
     In hardened environments (production/staging), never consults process-local memory
@@ -138,7 +138,7 @@ async def consume_sso_state(state_token: str) -> Optional[Dict[str, Any]]:
 
     is_hardened = bool(getattr(settings, "is_hardened", settings.is_production))
 
-    local_payload: Optional[Dict[str, Any]] = None
+    local_payload: dict[str, Any] | None = None
     if not is_hardened:
         # Always pop local fallback first so a split-brain Redis timeout-after-write can NEVER allow replay
         local_entry = _local_sso_states.pop(state_token, None)
@@ -175,15 +175,17 @@ async def consume_sso_state(state_token: str) -> Optional[Dict[str, Any]]:
 
 
 import time as _time
+
 from jwt import PyJWKSet
+
 from services.http_client import request_with_resilience
 
 _JWKS_CACHE_TTL_SECONDS = 3600
-_jwks_doc_cache: Dict[str, tuple[float, Dict[str, Any]]] = {}
-_jwk_clients_cache: Dict[str, PyJWKClient] = {}
+_jwks_doc_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_jwk_clients_cache: dict[str, PyJWKClient] = {}
 
 
-async def fetch_oidc_discovery(issuer_url: str) -> Dict[str, Any]:
+async def fetch_oidc_discovery(issuer_url: str) -> dict[str, Any]:
     """Fetches & caches an IdP's OpenID Connect Discovery metadata (HTTPS + anti-SSRF + Cache Redis)."""
     from services.cache_aside import cache_aside
 
@@ -191,7 +193,7 @@ async def fetch_oidc_discovery(issuer_url: str) -> Dict[str, Any]:
     discovery_url = f"{clean_issuer}/.well-known/openid-configuration"
     issuer_hash = hashlib.sha256(clean_issuer.encode("utf-8")).hexdigest()[:16]
 
-    async def _load_discovery() -> Dict[str, Any]:
+    async def _load_discovery() -> dict[str, Any]:
         resp = await request_with_resilience(
             "GET",
             discovery_url,
@@ -220,7 +222,7 @@ async def fetch_oidc_discovery(issuer_url: str) -> Dict[str, Any]:
     )
 
 
-async def _fetch_oidc_jwks_async(jwks_uri: str, force_refresh: bool = False) -> Dict[str, Any]:
+async def _fetch_oidc_jwks_async(jwks_uri: str, force_refresh: bool = False) -> dict[str, Any]:
     """
     P1-12: Fetches OIDC JWKS asynchronously via pooled httpx with follow_redirects=False
     with L1 in-memory + L2 Cache Redis caching (jittered TTL + single-flight stampede defense).
@@ -236,7 +238,7 @@ async def _fetch_oidc_jwks_async(jwks_uri: str, force_refresh: bool = False) -> 
 
     jwks_hash = hashlib.sha256(safe_jwks_uri.encode("utf-8")).hexdigest()[:16]
 
-    async def _load_jwks() -> Dict[str, Any]:
+    async def _load_jwks() -> dict[str, Any]:
         resp = await request_with_resilience(
             "GET",
             safe_jwks_uri,
@@ -269,7 +271,7 @@ async def _fetch_oidc_jwks_async(jwks_uri: str, force_refresh: bool = False) -> 
     return doc
 
 
-def _select_signing_key_from_jwks(jwks_doc: Dict[str, Any], id_token: str) -> Any:
+def _select_signing_key_from_jwks(jwks_doc: dict[str, Any], id_token: str) -> Any:
     header = jwt.get_unverified_header(id_token)
     kid = header.get("kid")
     jwk_set = PyJWKSet.from_dict(jwks_doc)
@@ -286,7 +288,7 @@ async def verify_oidc_id_token_async(
     issuer: str,
     expected_nonce: str,
     signing_key_override: Any = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Non-blocking OIDC ID Token verifier with cached async JWKS fetch & key-rotation retry."""
     if not expected_nonce:
         raise jwt.InvalidTokenError("Missing expected OIDC nonce.")
@@ -319,7 +321,7 @@ def verify_oidc_id_token(
     issuer: str,
     expected_nonce: str,
     signing_key_override: Any = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Cryptographically verifies an OIDC ID Token using the IdP's JWKS keys,
     validating signature, exp, aud, iss, and nonce claims.

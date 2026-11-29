@@ -8,7 +8,6 @@ All PostgreSQL SQL lives in `repositories/customer_privacy_repo.py`.
 
 import logging
 import uuid
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -33,7 +32,7 @@ router = APIRouter(prefix="/api/v1/privacy", tags=["Data Privacy & Legal Holds"]
 
 class LegalHoldCreate(BaseModel):
     account_id: str
-    case_id: Optional[str] = None
+    case_id: str | None = None
     reference_number: str = Field(..., min_length=3, max_length=100)
     reason: str = Field(..., min_length=5, max_length=1000)
 
@@ -48,7 +47,7 @@ async def export_data_subject_dossier(
     account_number: str,
     page: int = Query(default=1, ge=1, le=1000),
     limit: int = Query(default=200, ge=1, le=500),
-    cursor: Optional[str] = Query(default=None, max_length=512),
+    cursor: str | None = Query(default=None, max_length=512),
     current_user: dict = Depends(RoleChecker(["AUDITOR", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):
@@ -114,7 +113,7 @@ async def export_data_subject_dossier(
 
 @router.get("/legal-holds")
 async def list_legal_holds(
-    account_id: Optional[str] = None,
+    account_id: str | None = None,
     active_only: bool = True,
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),

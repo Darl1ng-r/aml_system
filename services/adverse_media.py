@@ -16,8 +16,8 @@ import hashlib
 import logging
 import os
 import re
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 
@@ -25,7 +25,7 @@ from config import settings
 
 logger = logging.getLogger("aml.adverse_media")
 
-ADVERSE_TAXONOMIES: Dict[str, List[str]] = {
+ADVERSE_TAXONOMIES: dict[str, list[str]] = {
     "FINANCIAL_CRIME": ["money laundering", "fraud", "embezzlement", "tax evasion", "ponzi", "wire fraud", "structuring"],
     "SANCTIONS_EVASION": ["sanctions evasion", "ofac violation", "sanctions bypass", "sanctions breach", "sanctioned"],
     "CORRUPTION": ["bribery", "kickback", "corrupt", "extortion", "kleptocracy", "graft"],
@@ -44,7 +44,7 @@ BENIGN_NAMESAKE_MARKERS = (
 OSINT_CACHE_TTL_SECONDS = 21600  # 6 hours
 
 
-def evaluate_adverse_media_text(subject_name: str, article_text: str) -> Dict[str, Any]:
+def evaluate_adverse_media_text(subject_name: str, article_text: str) -> dict[str, Any]:
     """
     Evaluates an article snippet for co-occurrence of subject name and adverse risk taxonomies.
     Preserves backwards-compatible return contract while using expanded 7-category taxonomy.
@@ -78,9 +78,9 @@ def evaluate_adverse_media_text(subject_name: str, article_text: str) -> Dict[st
 def disambiguate_adverse_hit(
     subject_name: str,
     article_text: str,
-    country: Optional[str] = None,
-    entity_type: Optional[str] = None,
-) -> Dict[str, Any]:
+    country: str | None = None,
+    entity_type: str | None = None,
+) -> dict[str, Any]:
     """
     Entity Disambiguation & Sentence-Window NLP Scorer (P2-5):
       - Splits text into sentences and measures whether the subject appears in the
@@ -150,12 +150,12 @@ def disambiguate_adverse_hit(
     }
 
 
-async def _fetch_gdelt_articles(subject_name: str, max_articles: int = 8) -> tuple[List[Dict[str, Any]], bool]:
+async def _fetch_gdelt_articles(subject_name: str, max_articles: int = 8) -> tuple[list[dict[str, Any]], bool]:
     """
     Queries live GDELT 2.0 Doc API via pooled httpx + circuit breaker.
     Returns (articles, had_error) so transient outages are NEVER negative-cached for 6 hours.
     """
-    from services.http_client import CircuitOpenError, is_outbound_egress_allowed, request_with_resilience
+    from services.http_client import is_outbound_egress_allowed, request_with_resilience
 
     if os.getenv("PYTEST_CURRENT_TEST") or not is_outbound_egress_allowed("gdelt_osint"):
         return [], True
@@ -182,18 +182,18 @@ async def _fetch_gdelt_articles(subject_name: str, max_articles: int = 8) -> tup
             return [], True
         data = resp.json()
         return list(data.get("articles") or []), False
-    except (CircuitOpenError, Exception) as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.debug("GDELT OSINT lookup skipped/offline: %s", exc)
         return [], True
 
 
 async def screen_live_adverse_media(
     subject_name: str,
-    country: Optional[str] = None,
-    entity_type: Optional[str] = None,
+    country: str | None = None,
+    entity_type: str | None = None,
     max_articles: int = 8,
-    articles_override: Optional[List[Dict[str, Any]]] = None,
-) -> Dict[str, Any]:
+    articles_override: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """
     Runs live OSINT adverse media screening with Redis 6h caching, GDELT 2.0 ingestion,
     and sentence-window entity disambiguation.
@@ -219,7 +219,7 @@ async def screen_live_adverse_media(
             if fetch_had_error
             else ("GDELT_2_0_LIVE" if articles else "GDELT_2_0_LIVE_NO_HITS")
         )
-        adverse_hits: List[Dict[str, Any]] = []
+        adverse_hits: list[dict[str, Any]] = []
         suppressed_count = 0
         highest_risk = 0.0
 
@@ -249,7 +249,7 @@ async def screen_live_adverse_media(
             "subject_name": clean_name,
             "country": country,
             "source": source_label,
-            "screened_at": datetime.now(timezone.utc).isoformat(),
+            "screened_at": datetime.now(UTC).isoformat(),
             "total_articles_scanned": len(articles),
             "adverse_hits_count": len(adverse_hits),
             "false_positives_suppressed": suppressed_count,

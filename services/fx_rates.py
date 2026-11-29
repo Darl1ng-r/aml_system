@@ -18,9 +18,8 @@ import asyncio as _asyncio
 import logging
 import os
 import time as _time
-from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP
-from typing import Dict, Optional, Tuple
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 
 import httpx
 
@@ -43,11 +42,11 @@ logger = logging.getLogger(__name__)
 FX_CACHE_TTL_SECONDS = 6 * 3600  # 6 hours
 
 # Explicit provenance timestamp for static reference fallback rates (never misrepresented as live "now")
-FALLBACK_RATES_AS_OF = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+FALLBACK_RATES_AS_OF = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 
 # Reference mid-market fallback rates expressed as: 1 <CURRENCY> = <VALUE> USD
 # Covers 100% of ISO-4217 currencies in domain/money.py:CURRENCY_EXPONENTS plus high-risk jurisdictions.
-FALLBACK_RATES_TO_USD_DECIMAL: Dict[str, Decimal] = {
+FALLBACK_RATES_TO_USD_DECIMAL: dict[str, Decimal] = {
     "USD": Decimal("1.0000"),
     "EUR": Decimal("1.0800"),
     "GBP": Decimal("1.2700"),
@@ -112,7 +111,7 @@ FALLBACK_RATES_TO_USD_DECIMAL: Dict[str, Decimal] = {
 }
 
 # Backward-compatible float mapping for legacy callers
-FALLBACK_RATES_TO_USD: Dict[str, float] = {
+FALLBACK_RATES_TO_USD: dict[str, float] = {
     k: float(v) for k, v in FALLBACK_RATES_TO_USD_DECIMAL.items()
 }
 
@@ -126,7 +125,7 @@ def get_fallback_fx_rate_decimal(currency: str, base_currency: str = "USD") -> D
     src = normalize_currency(currency, default=base_currency)
     dst = normalize_currency(base_currency, default="USD")
     if src == dst:
-        return Decimal("1")
+        return Decimal(1)
     src_to_usd = FALLBACK_RATES_TO_USD_DECIMAL.get(src)
     dst_to_usd = FALLBACK_RATES_TO_USD_DECIMAL.get(dst)
     if src_to_usd is not None and dst_to_usd:
@@ -140,8 +139,8 @@ def get_fallback_fx_rate(currency: str, base_currency: str = "USD") -> float:
     return float(get_fallback_fx_rate_decimal(currency, base_currency))
 
 
-_fx_locks: Dict[str, _asyncio.Lock] = {}
-_fx_local_cache: Dict[str, tuple[float, Optional[Dict[str, str]]]] = {}
+_fx_locks: dict[str, _asyncio.Lock] = {}
+_fx_local_cache: dict[str, tuple[float, dict[str, str] | None]] = {}
 _FX_NEGATIVE_COOLDOWN_SECONDS = 60.0
 
 
@@ -153,9 +152,9 @@ def _get_fx_lock(base_currency: str) -> _asyncio.Lock:
     return lock
 
 
-async def _fetch_live_rates_map(base_currency: str = "USD") -> Optional[Dict[str, str]]:
+async def _fetch_live_rates_map(base_currency: str = "USD") -> dict[str, str] | None:
     """Fetches latest FX table via pooled httpx + circuit breaker + single-flight stampede protection."""
-    from services.http_client import CircuitOpenError, is_outbound_egress_allowed, request_with_resilience
+    from services.http_client import is_outbound_egress_allowed, request_with_resilience
 
     if os.getenv("PYTEST_CURRENT_TEST") or not is_outbound_egress_allowed("frankfurter_fx"):
         return None
@@ -191,29 +190,29 @@ async def _fetch_live_rates_map(base_currency: str = "USD") -> Optional[Dict[str
                     try:
                         parsed_q = datetime.fromisoformat(raw_date)
                         quote_iso = (
-                            parsed_q.replace(tzinfo=timezone.utc)
+                            parsed_q.replace(tzinfo=UTC)
                             if parsed_q.tzinfo is None
-                            else parsed_q.astimezone(timezone.utc)
+                            else parsed_q.astimezone(UTC)
                         ).isoformat()
                     except ValueError:
-                        quote_iso = datetime.now(timezone.utc).isoformat()
+                        quote_iso = datetime.now(UTC).isoformat()
                 else:
-                    quote_iso = datetime.now(timezone.utc).isoformat()
+                    quote_iso = datetime.now(UTC).isoformat()
 
-                converted: Dict[str, str] = {base_currency: "1.00000000"}
+                converted: dict[str, str] = {base_currency: "1.00000000"}
                 for code, val in raw_rates.items():
                     if val is None:
                         continue
                     try:
                         inv = invert_fx_rate(val)
-                        if inv > Decimal("0"):
+                        if inv > Decimal(0):
                             converted[code.upper()] = str(inv)
                     except InvalidMoneyError:
                         continue
                 payload_envelope = {"rates": converted, "quoted_at": quote_iso}
                 _fx_local_cache[base_currency] = (_time.monotonic(), payload_envelope)
                 return payload_envelope
-        except (CircuitOpenError, Exception) as e:
+        except Exception as e:  # noqa: BLE001
             logger.debug("Live FX rate fetch skipped/failed (%s); using fallback table.", e)
 
         _fx_local_cache[base_currency] = (_time.monotonic(), None)
@@ -225,13 +224,13 @@ async def get_fx_rate_with_provenance(
     base_currency: str = "USD",
     *,
     evaluated_at: datetime | None = None,
-) -> Tuple[Decimal, str, datetime]:
+) -> tuple[Decimal, str, datetime]:
     """Resolves 1 unit of `currency` in `base_currency` as exact Decimal + source + quote timestamp."""
-    quoted_at = evaluated_at or datetime.now(timezone.utc)
+    quoted_at = evaluated_at or datetime.now(UTC)
     src = (currency or base_currency).upper().strip()
     dst = (base_currency or getattr(settings, "base_currency", "USD")).upper().strip()
     if src == dst:
-        return Decimal("1"), "SAME_CURRENCY", quoted_at
+        return Decimal(1), "SAME_CURRENCY", quoted_at
 
     from database.redis_db import get_async_cache_redis_client
     from database.redis_db import get_async_redis_client as _orig_state_redis
@@ -268,11 +267,11 @@ async def get_fx_rate_with_provenance(
             raw_q = rates_map.get("quoted_at")
             if isinstance(raw_q, str) and raw_q.strip():
                 try:
-                    parsed_q = datetime.fromisoformat(raw_q.strip().replace("Z", "+00:00"))
+                    parsed_q = datetime.fromisoformat(raw_q.strip())
                     quoted_at = (
-                        parsed_q.replace(tzinfo=timezone.utc)
+                        parsed_q.replace(tzinfo=UTC)
                         if parsed_q.tzinfo is None
-                        else parsed_q.astimezone(timezone.utc)
+                        else parsed_q.astimezone(UTC)
                     )
                 except ValueError:
                     pass
@@ -307,7 +306,7 @@ def _quantize_currency(
 
 
 async def convert_to_base_currency_exact(
-    amount: Decimal | str | int | float,
+    amount: Decimal | str | float,
     currency: str | None,
     base_currency: str = "USD",
     *,
@@ -338,7 +337,7 @@ async def convert_to_base_currency(
     amount: float | Decimal | str,
     currency: str | None,
     base_currency: str = "USD",
-) -> Tuple[float, float]:
+) -> tuple[float, float]:
     """
     Backward-compatible FX conversion returning `(converted_amount_float, fx_rate_float)`
     using conservative ROUND_HALF_UP threshold rounding.
@@ -351,7 +350,7 @@ def convert_to_base_currency_sync(
     amount: float | Decimal | str,
     currency: str | None,
     base_currency: str = "USD",
-) -> Tuple[float, float]:
+) -> tuple[float, float]:
     """Synchronous conversion using fallback rates for pure sync helpers (e.g., Travel Rule)."""
     rate_dec = get_fallback_fx_rate_decimal(currency or base_currency, base_currency=base_currency)
     return _quantize_currency(amount, rate_dec, base_currency=base_currency, rounding=ROUND_HALF_UP), float(rate_dec)

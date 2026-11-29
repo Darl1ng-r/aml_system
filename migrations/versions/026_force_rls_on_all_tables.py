@@ -9,7 +9,8 @@ Changes:
      Guarantees that even table owners and superusers cannot bypass tenant isolation policies.
   2. Creates partial index on transactional_outbox for status IN ('PENDING', 'PROCESSING').
 """
-from typing import Sequence
+from collections.abc import Sequence
+
 from alembic import op
 
 revision: str = '026'

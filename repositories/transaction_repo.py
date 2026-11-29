@@ -19,12 +19,13 @@ import inspect
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Mapping, Optional
+from typing import Any
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
-from domain.money import to_decimal
+from domain.money import InvalidMoneyError, to_decimal
 from domain.rules_core import (
     AccountRuleSnapshot,
     CTRDecision,
@@ -37,7 +38,7 @@ logger = logging.getLogger(__name__)
 class DuplicateTransactionIdempotencyError(Exception):
     """Raised when PostgreSQL unique constraint blocks a duplicate `(tenant_id, idempotency_key)`."""
 
-    def __init__(self, idempotency_key: str, existing_transaction_id: Optional[str] = None) -> None:
+    def __init__(self, idempotency_key: str, existing_transaction_id: str | None = None) -> None:
         self.idempotency_key = idempotency_key
         self.existing_transaction_id = existing_transaction_id
         super().__init__(f"Duplicate transaction idempotency key: {idempotency_key}")
@@ -64,7 +65,7 @@ def _row_val(row: Any, key: str, default: Any = None) -> Any:
     try:
         val = row[key]
         return val if val is not None else default
-    except Exception:
+    except (KeyError, IndexError, TypeError):
         return default
 
 
@@ -80,8 +81,8 @@ def _is_valid_uuid(val: Any) -> bool:
 
 def _ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def _dec(val: Any, default: str = "0") -> Decimal:
@@ -89,7 +90,7 @@ def _dec(val: Any, default: str = "0") -> Decimal:
         return Decimal(default)
     try:
         return to_decimal(val)
-    except Exception:
+    except (InvalidMoneyError, ValueError, TypeError, ArithmeticError):
         return Decimal(default)
 
 
@@ -120,7 +121,7 @@ async def fetch_account_context(
     receiver_is_uuid = _is_valid_uuid(receiver_ref)
     sender_clause = "id = $1::uuid" if sender_is_uuid else "account_number = $1"
     receiver_clause = "id = $2::uuid" if receiver_is_uuid else "account_number = $2"
-    ref_time = _ensure_utc(evaluated_at or datetime.now(timezone.utc))
+    ref_time = _ensure_utc(evaluated_at or datetime.now(UTC))
 
     sql = f"""
         WITH sender_info AS (
@@ -193,8 +194,8 @@ async def fetch_rule_evaluation_snapshot(
     rapid_mins = int(rules_cfg.get("RAPID_MOVEMENT_FUNDS", {}).get("window_minutes", 10))
     rt_hours = int(rules_cfg.get("ROUND_TRIP_DETECTION", {}).get("window_hours", 72))
     rt_tol = _dec(rules_cfg.get("ROUND_TRIP_DETECTION", {}).get("amount_tolerance", "0.10"), "0.10")
-    rt_min = amount_base_usd * (Decimal("1") - rt_tol)
-    rt_max = amount_base_usd * (Decimal("1") + rt_tol)
+    rt_min = amount_base_usd * (Decimal(1) - rt_tol)
+    rt_max = amount_base_usd * (Decimal(1) + rt_tol)
 
     ext_cfg = rules_cfg.get("STRUCTURING_EXTENDED_7D", {})
     ext_days = int(ext_cfg.get("window_days", 7))
@@ -210,8 +211,8 @@ async def fetch_rule_evaluation_snapshot(
     degraded: list[str] = []
     try:
         async with get_async_db_read_conn(tenant_id=tenant_id) as conn:
-            sender_uuid: Optional[uuid.UUID] = None
-            receiver_uuid: Optional[uuid.UUID] = None
+            sender_uuid: uuid.UUID | None = None
+            receiver_uuid: uuid.UUID | None = None
 
             if _is_valid_uuid(sender_id):
                 sender_uuid = uuid.UUID(str(sender_id))
@@ -399,7 +400,7 @@ async def fetch_rule_evaluation_snapshot(
                 conduit_inflow_24h_usd=_dec(_row_val(row, "conduit_inflow_24h_usd", 0)),
                 conduit_outflow_24h_usd=_dec(_row_val(row, "conduit_outflow_24h_usd", 0)),
             ), degraded
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Consolidated rule snapshot query degraded: %s", exc)
         degraded.append("DB_RULE_SNAPSHOT")
         return AccountRuleSnapshot(degraded_rules=tuple(degraded)), degraded
@@ -434,11 +435,11 @@ async def _evaluate_and_persist_ctr_tx(
     amount_original: Decimal,
     currency: str,
     amount_base_usd: Decimal,
-    channel: Optional[str],
-    merchant: Optional[str],
+    channel: str | None,
+    merchant: str | None,
     tx_dt: datetime,
-    ruleset_hash: Optional[str],
-    model_version: Optional[str],
+    ruleset_hash: str | None,
+    model_version: str | None,
     evaluated_at: datetime,
 ) -> CTRDecision:
     is_cash_channel = bool(
@@ -448,10 +449,10 @@ async def _evaluate_and_persist_ctr_tx(
     if not is_cash_channel:
         return evaluate_ctr_and_structuring_pure(amount_base_usd, channel, merchant)
 
-    prior_24h_cash = Decimal("0")
+    prior_24h_cash = Decimal(0)
     cash_count_24h = 0
-    prior_24h_sub_cash: Optional[Decimal] = None
-    prior_24h_sub_count: Optional[int] = None
+    prior_24h_sub_cash: Decimal | None = None
+    prior_24h_sub_count: int | None = None
     try:
         rolling_cash_row = await _run_in_savepoint(
             conn,
@@ -492,7 +493,7 @@ async def _evaluate_and_persist_ctr_tx(
             if "sub_threshold_cash_24h" in rolling_cash_row:
                 prior_24h_sub_cash = _dec(_row_val(rolling_cash_row, "sub_threshold_cash_24h", 0))
                 prior_24h_sub_count = int(_row_val(rolling_cash_row, "sub_threshold_cash_count_24h", 0))
-    except Exception as ex_ctr:
+    except Exception as ex_ctr:  # noqa: BLE001
         logger.warning("Failed to query 24h rolling cash aggregation: %s", ex_ctr)
 
     ctr_decision = evaluate_ctr_and_structuring_pure(
@@ -542,7 +543,8 @@ async def _evaluate_and_persist_ctr_tx(
                     aggregated_tx_count,
                 ),
             )
-        except Exception:
+        except Exception as schema_err:  # noqa: BLE001
+            logger.debug("CTR filings legacy schema fallback triggered: %s", schema_err)
             await _run_in_savepoint(
                 conn,
                 lambda: conn.execute(
@@ -607,16 +609,16 @@ async def persist_scored_transaction_atomic(
     fx_rate_quoted_at: datetime,
     tx_timestamp: datetime,
     evaluated_at: datetime,
-    country: Optional[str],
-    merchant: Optional[str],
-    device: Optional[str],
-    channel: Optional[str],
+    country: str | None,
+    merchant: str | None,
+    device: str | None,
+    channel: str | None,
     scoring: dict[str, Any],
     acct_meta: Mapping[str, Any],
     actor: Mapping[str, Any],
-    idempotency_key: Optional[str] = None,
+    idempotency_key: str | None = None,
     upsert_on_id: bool = False,
-    outbox_headers: Optional[dict[str, str]] = None,
+    outbox_headers: dict[str, str] | None = None,
     ingestion_mode: str = "SYNC",
     write_conn_factory: Any = None,
 ) -> tuple[datetime, CTRDecision]:

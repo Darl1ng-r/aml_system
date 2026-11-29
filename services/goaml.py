@@ -8,7 +8,7 @@ regulators for Suspicious Transaction Reports (STRs) and Suspicious Activity Rep
 
 import re
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP
 from typing import Any
 
@@ -57,7 +57,7 @@ def _normalize_goaml_input(data: tuple | list | dict[str, Any]) -> dict[str, Any
         "score": _first_present(data, ["risk_score", "score"], 0.85),
         "amt": _first_present(data, ["amount", "amt"], 0.0),
         "curr": _first_present(data, ["currency", "curr"], "EUR"),
-        "ts": _first_present(data, ["timestamp", "ts"], datetime.now(timezone.utc)),
+        "ts": _first_present(data, ["timestamp", "ts"], datetime.now(UTC)),
         "s_acc": _first_present(data, ["sender_account", "sender_account_id", "s_acc"], ""),
         "s_owner": _first_present(data, ["sender_name", "s_owner"], ""),
         "r_acc": _first_present(data, ["receiver_account", "receiver_account_id", "r_acc"], ""),
@@ -117,7 +117,7 @@ def generate_goaml_xml(
     except InvalidMoneyError as exc:
         raise ValueError(f"Invalid goAML monetary payload: {exc}") from exc
 
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     root = ET.Element("report", {
         "xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",

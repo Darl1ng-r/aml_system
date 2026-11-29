@@ -11,9 +11,9 @@ import json
 import logging
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
@@ -50,34 +50,34 @@ CONFIG_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "rul
 
 
 class RulePatchPayload(BaseModel):
-    enabled: Optional[bool] = None
-    mode: Optional[str] = Field(None, pattern=r"^(ACTIVE|SHADOW|DISABLED)$")
-    config: Optional[Dict[str, Any]] = None
-    shadow_config: Optional[Dict[str, Any]] = None
-    expected_version: Optional[int] = Field(None, ge=0, le=1_000_000)
-    change_reason: Optional[str] = Field("Rule threshold adjustment via Rule Builder", max_length=500)
+    enabled: bool | None = None
+    mode: str | None = Field(None, pattern=r"^(ACTIVE|SHADOW|DISABLED)$")
+    config: dict[str, Any] | None = None
+    shadow_config: dict[str, Any] | None = None
+    expected_version: int | None = Field(None, ge=0, le=1_000_000)
+    change_reason: str | None = Field("Rule threshold adjustment via Rule Builder", max_length=500)
 
     @field_validator("change_reason", mode="before")
     @classmethod
-    def sanitize_change_reason(cls, v: Optional[str]) -> Optional[str]:
+    def sanitize_change_reason(cls, v: str | None) -> str | None:
         return sanitize_text(v) if v else v
 
     @field_validator("config", "shadow_config")
     @classmethod
-    def validate_config_bounds(cls, v: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    def validate_config_bounds(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
         if v is None:
             return v
         return _validate_bounded_rule_dict(v, max_keys=100, max_depth=4, max_bytes=64 * 1024, label="rule config")
 
 
 def _validate_bounded_rule_dict(
-    value: Dict[str, Any],
+    value: dict[str, Any],
     *,
     max_keys: int = 100,
     max_depth: int = 4,
     max_bytes: int = 64 * 1024,
     label: str = "config",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     if len(value) > max_keys:
         raise ValueError(f"{label} cannot exceed {max_keys} top-level entries.")
 
@@ -102,24 +102,24 @@ def _validate_bounded_rule_dict(
 
 
 class RuleBacktestPayload(BaseModel):
-    candidate_config: Dict[str, Any] = Field(default_factory=dict)
+    candidate_config: dict[str, Any] = Field(default_factory=dict)
     lookback_days: int = Field(default=30, ge=1, le=180)
     sample_limit: int = Field(default=2000, ge=10, le=5000)
 
     @field_validator("candidate_config")
     @classmethod
-    def validate_candidate_config_bounds(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+    def validate_candidate_config_bounds(cls, v: dict[str, Any]) -> dict[str, Any]:
         return _validate_bounded_rule_dict(v, max_keys=100, max_depth=4, max_bytes=64 * 1024, label="candidate_config")
 
 
 class RuleTestPayload(BaseModel):
     sender_id: str = Field("ACC-SENDER-TEST", min_length=1, max_length=100)
     receiver_id: str = Field("ACC-RCVR-TEST", min_length=1, max_length=100)
-    amount: Decimal = Field(..., gt=Decimal("0"), le=Decimal("1000000000000"))
-    sender_name: Optional[str] = Field("John Doe", max_length=200)
-    sender_bic: Optional[str] = Field("DEUTDEDD", max_length=20)
-    receiver_name: Optional[str] = Field("Jane Smith", max_length=200)
-    receiver_bic: Optional[str] = Field("CHASUS33", max_length=20)
+    amount: Decimal = Field(..., gt=Decimal(0), le=Decimal(1000000000000))
+    sender_name: str | None = Field("John Doe", max_length=200)
+    sender_bic: str | None = Field("DEUTDEDD", max_length=20)
+    receiver_name: str | None = Field("Jane Smith", max_length=200)
+    receiver_bic: str | None = Field("CHASUS33", max_length=20)
 
     @field_validator("amount", mode="before")
     @classmethod
@@ -133,23 +133,23 @@ class RuleTestPayload(BaseModel):
 
     @field_validator("sender_id", "receiver_id", "sender_name", "sender_bic", "receiver_name", "receiver_bic", mode="before")
     @classmethod
-    def sanitize_rule_test_strings(cls, v: Optional[str]) -> Optional[str]:
+    def sanitize_rule_test_strings(cls, v: str | None) -> str | None:
         return sanitize_text(v) if isinstance(v, str) else v
 
 
 class LegacyRulesConfigPayload(BaseModel):
     """Strict bounded schema replacing raw untyped `dict` on PUT /api/v1/rules/config (P2-10)."""
 
-    rules: Dict[str, Dict[str, Any]] = Field(..., min_length=1)
+    rules: dict[str, dict[str, Any]] = Field(..., min_length=1)
 
     @field_validator("rules")
     @classmethod
-    def validate_rules_bounds(cls, v: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    def validate_rules_bounds(cls, v: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
         _validate_bounded_rule_dict(v, max_keys=100, max_depth=4, max_bytes=256 * 1024, label="rules")
         return v
 
 
-@router.get("", response_model=List[Dict[str, Any]])
+@router.get("", response_model=list[dict[str, Any]])
 async def list_rules(
     request: Request = None,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR"])),
@@ -169,17 +169,12 @@ async def list_rules(
                     "id": str(r["id"]),
                     "rule_name": r["rule_name"],
                     "enabled": r["enabled"],
-                    "mode": r.get("mode") if hasattr(r, "get") else (r["mode"] if "mode" in r else "ACTIVE"),
+                    "mode": r.get("mode", "ACTIVE"),
                     "config": r["config"] if isinstance(r["config"], dict) else json.loads(r["config"]),
                     "shadow_config": (
                         r["shadow_config"]
-                        if isinstance(
-                            r.get("shadow_config")
-                            if hasattr(r, "get")
-                            else (r["shadow_config"] if "shadow_config" in r else None),
-                            dict,
-                        )
-                        else (json.loads(r["shadow_config"]) if ("shadow_config" in r and r["shadow_config"]) else None)
+                        if isinstance(r.get("shadow_config", None), dict)
+                        else (json.loads(r["shadow_config"]) if (r.get("shadow_config")) else None)
                     ),
                     "version": r["version"],
                     "etag": build_version_etag("rule", r["version"]),
@@ -190,7 +185,7 @@ async def list_rules(
                 for r in rows
             ]
             return build_conditional_json_response(request, payload)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Failed to query rule_configs from DB: %s. Falling back to default list.", e)
 
     fallback = get_rules_config().get("rules", {})
@@ -211,7 +206,7 @@ async def list_rules(
     return build_conditional_json_response(request, payload)
 
 
-def _parse_user_uuid(user_id: Any) -> Optional[uuid.UUID]:
+def _parse_user_uuid(user_id: Any) -> uuid.UUID | None:
     if not user_id:
         return None
     try:
@@ -220,7 +215,7 @@ def _parse_user_uuid(user_id: Any) -> Optional[uuid.UUID]:
         return None
 
 
-def _compute_rule_updates(current_row: Any, payload: RulePatchPayload) -> Tuple[bool, dict, int]:
+def _compute_rule_updates(current_row: Any, payload: RulePatchPayload) -> tuple[bool, dict, int]:
     if payload.enabled is not None:
         new_enabled = payload.enabled
     elif current_row:
@@ -247,7 +242,7 @@ async def _broadcast_rule_invalidation(rule_name: str) -> None:
         redis = await get_async_redis_client()
         if redis:
             await redis.publish("aml:rules:cache_invalidate", f"rule_updated:{rule_name}")
-    except Exception as re:
+    except Exception as re:  # noqa: BLE001
         logger.warning("Redis cache invalidation broadcast skipped: %s", re)
 
 
@@ -415,7 +410,7 @@ async def get_rule_history(
             }
             for r in rows
         ]
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Failed to fetch rule history: %s", e)
         return []
 
@@ -436,7 +431,7 @@ async def test_rule_simulation(
         sender_bic=payload.sender_bic,
         receiver_name=payload.receiver_name,
         receiver_bic=payload.receiver_bic,
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         tenant_id=tenant_id,
     )
 
@@ -484,13 +479,13 @@ async def update_legacy_rules_config(
                     conn_factory=_get_db,
                 )
                 db_ok = True
-            except Exception as dbe:
+            except Exception as dbe:  # noqa: BLE001
                 logger.error("Failed to persist rules to PostgreSQL: %s", dbe)
 
             try:
                 await asyncio.to_thread(_write_config_sync, CONFIG_PATH, payload)
                 disk_ok = True
-            except Exception as fe:
+            except (OSError, TypeError, ValueError) as fe:
                 logger.error("Failed to write local rules file: %s", fe)
 
             if not db_ok and not disk_ok:
@@ -511,7 +506,7 @@ async def update_legacy_rules_config(
                 redis = await _get_redis()
                 if redis:
                     await redis.publish("aml:rules:cache_invalidate", "reload")
-            except Exception as re:
+            except Exception as re:  # noqa: BLE001
                 logger.warning("Failed to publish rules invalidation to Redis: %s", re)
 
             return {"status": "SUCCESS", "message": "Rules configuration updated successfully"}

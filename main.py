@@ -1,29 +1,61 @@
-from fastapi import FastAPI, Response, Header, HTTPException, status
-from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
-from fastapi.middleware.cors import CORSMiddleware
-from typing import Optional
+import asyncio
+import hmac
+import json
+import logging
 import os
+import re
 from contextlib import asynccontextmanager
-from routers import onboarding, screening, transactions, alerts, auth, rules, network
-from routers import health, metrics, fincen, str_batch, ml_feedback, watchlist, jwks
-from routers import cases, accounts, ctr, compliance_reporting, privacy, locks, evidence, audit, customers, siem, risk_appetite, webhooks, sso, search, notifications, qa, rfi, jobs
-from database.neo4j_db import close_neo4j_driver
+
+from fastapi import FastAPI, Header, HTTPException, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
 from config import settings
+from database.neo4j_db import close_neo4j_driver
+from observability.event_loop_monitor import event_loop_monitor
 from observability.logging import setup_json_logging
 from observability.middleware import (
     CorrelationIdMiddleware,
     ReadAfterWriteStickinessMiddleware,
     RequestTimeoutMiddleware,
 )
-from observability.event_loop_monitor import event_loop_monitor
-from services.trusted_proxy import TrustedProxyMiddleware
+from routers import (
+    accounts,
+    alerts,
+    audit,
+    auth,
+    cases,
+    compliance_reporting,
+    ctr,
+    customers,
+    evidence,
+    fincen,
+    health,
+    jobs,
+    jwks,
+    locks,
+    metrics,
+    ml_feedback,
+    network,
+    notifications,
+    onboarding,
+    privacy,
+    qa,
+    rfi,
+    risk_appetite,
+    rules,
+    screening,
+    search,
+    siem,
+    sso,
+    str_batch,
+    transactions,
+    watchlist,
+    webhooks,
+)
 from services.csrf import CSRFProtectionMiddleware
-import asyncio
-import hmac
-import json
-import logging
-import re
+from services.trusted_proxy import TrustedProxyMiddleware
 
 # ── Structured JSON logging (called early; re-applied after Alembic in startup) ──
 setup_json_logging(level=logging.INFO)
@@ -59,21 +91,23 @@ def _init_observability(app_instance: FastAPI) -> None:
     # 0c. Initialise OpenTelemetry tracing (skip live OTLP gRPC socket exporter during pytest)
     if "pytest" not in sys.modules and not os.getenv("PYTEST_CURRENT_TEST"):
         try:
-            from observability.tracing import init_tracer
             from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+
+            from observability.tracing import init_tracer
             init_tracer(
                 service_name=settings.otel_service_name,
                 endpoint=settings.otel_exporter_endpoint,
             )
             FastAPIInstrumentor.instrument_app(app_instance)
             logger.info("OpenTelemetry FastAPI instrumentation enabled.")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"OpenTelemetry init skipped (non-fatal): {e}")
 
     # 0d. Initialise Sentry error tracking with mandatory PII/SAR before_send scrubber
     if getattr(settings, "sentry_dsn", None):
         try:
             import sentry_sdk
+
             from observability.logging import sentry_before_send_scrubber
             sentry_sdk.init(
                 dsn=settings.sentry_dsn,
@@ -83,7 +117,7 @@ def _init_observability(app_instance: FastAPI) -> None:
                 before_send=sentry_before_send_scrubber,
             )
             logger.info("Sentry APM & error tracking initialized (PII scrubbing enabled).")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"Sentry init skipped (non-fatal): {e}")
 
 
@@ -102,8 +136,8 @@ async def _init_postgres_and_migrations(allow_offline: bool) -> bool:
     run_migrations = getattr(settings, "run_migrations_on_startup", False) or os.getenv("RUN_MIGRATIONS_ON_STARTUP", "false").lower() == "true"
     if pg_connected and run_migrations:
         try:
-            from alembic.config import Config as AlembicConfig
             from alembic import command as alembic_command
+            from alembic.config import Config as AlembicConfig
             alembic_cfg = AlembicConfig("alembic.ini")
             await asyncio.to_thread(alembic_command.upgrade, alembic_cfg, "head")
             setup_json_logging(level=logging.INFO)
@@ -136,14 +170,14 @@ async def _init_redis(allow_offline: bool) -> None:
     # Fail-open warmup of dedicated Cache Redis (allkeys-lfu, <= 200ms timeout)
     try:
         await get_async_cache_redis_client()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Dedicated Cache Redis warmup skipped (failing open to DB): %s", e)
 
 
 async def startup_db_clients(app_instance: FastAPI):
     logger.info("Starting up database connections...")
-    from services.vault_loader import VaultSecretsLoader
     from services.tls_manager import validate_mtls_configuration
+    from services.vault_loader import VaultSecretsLoader
 
     # 0. Bootstrap Vault secrets (must be FIRST — all subsequent steps depend on it)
     try:
@@ -176,8 +210,8 @@ async def startup_db_clients(app_instance: FastAPI):
 
 async def warm_soft_dependencies(allow_offline: bool):
     """Asynchronously initializes and pre-warms soft dependencies without blocking startup (Finding #1)."""
-    from database.neo4j_db import get_neo4j_driver, get_async_neo4j_driver
-    from database.elasticsearch_db import get_elasticsearch_client, get_async_elasticsearch_client
+    from database.elasticsearch_db import get_async_elasticsearch_client, get_elasticsearch_client
+    from database.neo4j_db import get_async_neo4j_driver, get_neo4j_driver
     from scripts.sync_worker import main as run_sync_worker
 
     # 3. Initialize Neo4j only when explicitly enabled (P2-22)
@@ -186,7 +220,7 @@ async def warm_soft_dependencies(allow_offline: bool):
             get_neo4j_driver()
             await get_async_neo4j_driver()
             logger.info("Neo4j database connection established.")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"Neo4j async warmup warning: {e}")
 
     # 4. Initialize Elasticsearch only when explicitly enabled (P2-22)
@@ -197,7 +231,7 @@ async def warm_soft_dependencies(allow_offline: bool):
             from services.watchlist_sync import watchlist_sync_engine
             await watchlist_sync_engine.ensure_indices_and_seed(es_async)
             logger.info("Elasticsearch sanctions and PEP indices verified and seeded.")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"Elasticsearch async warmup warning: {e}")
 
     # 5. Pre-warm Isolation Forest model
@@ -205,7 +239,7 @@ async def warm_soft_dependencies(allow_offline: bool):
         from services.isolation_forest import retrain_system_iforest
         await retrain_system_iforest()
         logger.info("Isolation Forest model pre-warmed successfully.")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Isolation Forest pre-warm warning: {e}")
 
     # 6. Start Neo4j Graph Sync Worker only when embedded worker & Neo4j are enabled (P2-21)
@@ -221,7 +255,7 @@ async def warm_soft_dependencies(allow_offline: bool):
 
     # 8. Start Distributed Redis WebSocket PubSub Listener
     if not allow_offline:
-        from routers.metrics import ws_manager, start_redis_ws_listener
+        from routers.metrics import start_redis_ws_listener, ws_manager
         logger.info("Starting distributed Redis WebSocket pubsub listener task...")
         create_background_task(start_redis_ws_listener(ws_manager, shutdown_event=_worker_shutdown_event))
 
@@ -249,48 +283,48 @@ async def shutdown_db_clients():
         from services.redpanda import close_producer
         await close_producer()
         logger.info("Kafka producer flushed and closed.")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to close Kafka producer: {e}")
 
     logger.info("Closing database connections...")
-    from database.postgres import close_db_pool
-    from database.neo4j_db import close_async_neo4j_driver
     from database.elasticsearch_db import close_elasticsearch_clients
+    from database.neo4j_db import close_async_neo4j_driver
+    from database.postgres import close_db_pool
     from database.redis_db import close_redis_client
     from services.http_client import close_http_client
 
     try:
         await close_http_client()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to close shared HTTP client: {e}")
 
     try:
         await close_db_pool()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to close asyncpg pool: {e}")
 
     try:
         close_neo4j_driver()
         await close_async_neo4j_driver()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to close Neo4j drivers: {e}")
 
     try:
         await close_elasticsearch_clients()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to close Elasticsearch clients: {e}")
 
     try:
         await close_redis_client()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to close Redis clients: {e}")
 
     # Cancel background Vault lease renewal task if running
     try:
         from services.vault_loader import VaultSecretsLoader
         await VaultSecretsLoader.shutdown()
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Vault lease renewal shutdown warning: %s", e)
 
     # Shutdown OpenTelemetry tracer
     try:
@@ -298,12 +332,12 @@ async def shutdown_db_clients():
         provider = trace.get_tracer_provider()
         if hasattr(provider, "shutdown"):
             provider.shutdown()
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.debug("OpenTelemetry tracer shutdown warning: %s", e)
 
 
 _outbox_shutdown_event = asyncio.Event()
-_outbox_relay_task: Optional[asyncio.Task] = None
+_outbox_relay_task: asyncio.Task | None = None
 
 
 @asynccontextmanager
@@ -351,17 +385,19 @@ async def lifespan(app_instance: FastAPI):
         _storage_monitor_task.cancel()
         try:
             await _storage_monitor_task
-        except (asyncio.CancelledError, Exception):
+        except asyncio.CancelledError:
             pass
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Storage monitor stop warning: %s", e)
     try:
         await event_loop_monitor.stop()
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Event-loop monitor stop warning: %s", e)
     try:
         from services.compute_executor import shutdown_compute_executors
         shutdown_compute_executors(wait=False)
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Compute executor shutdown warning: %s", e)
 
     # Shutdown Outbox Relay Engine gracefully
     if _outbox_relay_task:
@@ -370,13 +406,15 @@ async def lifespan(app_instance: FastAPI):
         try:
             await asyncio.wait_for(_outbox_relay_task, timeout=5.0)
             logger.info("Outbox Relay Engine stopped gracefully.")
-        except (asyncio.TimeoutError, asyncio.CancelledError):
+        except (TimeoutError, asyncio.CancelledError):
             logger.warning("Outbox Relay shutdown timed out (5s); cancelling task.")
             _outbox_relay_task.cancel()
             try:
                 await _outbox_relay_task
-            except (asyncio.CancelledError, Exception):
+            except asyncio.CancelledError:
                 pass
+            except Exception as e:  # noqa: BLE001
+                logger.debug("Outbox Relay cancel warning: %s", e)
         _outbox_relay_task = None
 
     # Cancel Vault background secret renewal loop cleanly to prevent leaked tasks
@@ -387,11 +425,13 @@ async def lifespan(app_instance: FastAPI):
             renewal_task.cancel()
             try:
                 await renewal_task
-            except (asyncio.CancelledError, Exception):
+            except asyncio.CancelledError:
                 pass
+            except Exception as e:  # noqa: BLE001
+                logger.debug("Vault renewal task cancel warning: %s", e)
             VaultSecretsLoader._renewal_task = None
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Vault renewal cleanup warning: %s", e)
 
     await shutdown_db_clients()
 
@@ -411,6 +451,7 @@ app = FastAPI(
 # ── Middleware (Starlette LIFO: registered bottom-up, outermost runs FIRST) ─
 # 8. Innermost: Response GZip compression for API JSON and static assets
 from starlette.middleware.gzip import GZipMiddleware
+
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 # 7. Anti-CSRF protection middleware (includes Login-CSRF Origin check)
@@ -418,6 +459,7 @@ app.add_middleware(CSRFProtectionMiddleware)
 
 # 6. Pure-ASGI global request body size limit + pre-spool RFI token validation (P1-02, P1-03)
 from services.body_limit import RequestBodySizeLimitMiddleware
+
 app.add_middleware(RequestBodySizeLimitMiddleware)
 
 # 5. CORS for frontend dashboard console (strict method & header allowlists)
@@ -460,10 +502,12 @@ app.add_middleware(
 
 # 4. Browser security hardening headers (CSP, X-Frame-Options, nosniff, Cache-Control: no-store)
 from services.security_headers import SecurityHeadersMiddleware
+
 app.add_middleware(SecurityHeadersMiddleware)
 
 # 3d. Pure-ASGI Priority-Tiered Adaptive Load Shedding (protects P0 auth/writes from overload collapse)
 from observability.load_shedding import AdaptiveLoadSheddingMiddleware
+
 app.add_middleware(AdaptiveLoadSheddingMiddleware)
 
 # 3c. Pure-ASGI Read-After-Write Primary stickiness guard (prevents stale replica reads after mutations)
@@ -491,13 +535,14 @@ app.include_router(health.router)  # /health, /health/live, /health/ready — mu
 
 
 from fastapi import Depends
+
 from services.rate_limiter import RateLimiter
 
 
 @app.get("/metrics", tags=["Observability"], summary="Prometheus Metrics Scrape Endpoint")
 def prometheus_metrics(
-    authorization: Optional[str] = Header(None),
-    x_metrics_token: Optional[str] = Header(None),
+    authorization: str | None = Header(None),
+    x_metrics_token: str | None = Header(None),
     _rate_limit=Depends(RateLimiter(limit=120, window=60, ip_only=True)),
 ):
     """Exposes internal compliance, SLO, and performance metrics in Prometheus exposition format."""
@@ -579,7 +624,7 @@ def _load_asset_manifest() -> dict:
             data = json.load(fh)
         _ASSET_MANIFEST_CACHE["mtime"] = mtime
         _ASSET_MANIFEST_CACHE["data"] = data if isinstance(data, dict) else {}
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         logger.warning(f"Failed to load frontend asset manifest {_ASSET_MANIFEST_PATH}: {exc}")
         return {}
     return _ASSET_MANIFEST_CACHE["data"]
@@ -648,12 +693,16 @@ app.mount("/static", VersionedStaticFiles(directory="static"), name="static")
 _init_observability(app)
 
 # ── Exception Handlers ───────────────────────────────────────────────────
+from datetime import UTC
+
 from fastapi import Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
 from observability.middleware import correlation_id_var, get_current_trace_id
+
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
@@ -696,7 +745,7 @@ def _serve_public_html_page(
     static_file_path: str,
     *,
     status_code: int = 200,
-    headers: Optional[dict[str, str]] = None,
+    headers: dict[str, str] | None = None,
 ) -> HTMLResponse:
     """
     Serves public/error HTML pages with minified content-hashed asset URLs and
@@ -787,13 +836,14 @@ def read_sitemap():
 @app.get("/.well-known/security.txt")
 def read_security_txt(request: Request):
     """RFC 9116 vulnerability disclosure metadata for security researchers."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     from fastapi.responses import PlainTextResponse
 
     base_url = (getattr(settings, "public_base_url", "") or str(request.base_url)).rstrip("/")
     contact = (getattr(settings, "security_contact", "") or "mailto:security@aml-sentinel.example.com").strip()
     pgp_url = (getattr(settings, "security_pgp_key_url", "") or "").strip()
-    expires_utc = (datetime.now(timezone.utc) + timedelta(days=180)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    expires_utc = (datetime.now(UTC) + timedelta(days=180)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     lines = [
         f"Contact: {contact}",
@@ -846,7 +896,7 @@ def _build_head_assets_snippet() -> str:
 
 def _render_workspace_page(
     static_file_path: str,
-    active_nav: Optional[str] = None,
+    active_nav: str | None = None,
     header_class: str = "header-nav",
 ) -> tuple[str, str]:
     """
@@ -914,7 +964,7 @@ def _render_workspace_page(
 def _serve_authenticated_page(
     request: Request,
     static_file_path: str,
-    active_nav: Optional[str] = None,
+    active_nav: str | None = None,
     header_class: str = "header-nav",
 ):
     """
@@ -932,7 +982,8 @@ def _serve_authenticated_page(
         payload = decode_jwt_with_rotation(token)
         if not payload or payload.get("type") != "access":
             return RedirectResponse(url=LOGIN_ROUTE, status_code=status.HTTP_303_SEE_OTHER)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Workspace session cookie rejected: %s", exc)
         return RedirectResponse(url=LOGIN_ROUTE, status_code=status.HTTP_303_SEE_OTHER)
 
     rendered_html, etag = _render_workspace_page(
@@ -995,7 +1046,7 @@ def read_users_admin(request: Request):
 @app.get("/sar/draft/{id}")
 @app.get("/sar/drafts/{id}")
 @app.get("/sar/editor")
-def read_sar_editor(request: Request, id: str = None):
+def read_sar_editor(request: Request, id: str | None = None):
     """Server-side cookie authentication guard for SAR Draft Editor."""
     return _serve_authenticated_page(request, "static/sar-editor.html", active_nav=None, header_class="header-nav")
 
@@ -1007,13 +1058,13 @@ def read_sar_queue(request: Request):
 
 @app.get("/customers/{id}")
 @app.get("/customers")
-def read_customer_360(request: Request, id: str = None):
+def read_customer_360(request: Request, id: str | None = None):
     """Server-side cookie authentication guard for Customer 360 Dossier."""
     return _serve_authenticated_page(request, "static/customer-360.html", active_nav=None, header_class="header-nav")
 
 @app.get("/network/{account_id}")
 @app.get("/network")
-def read_network_graph(request: Request, account_id: str = None):
+def read_network_graph(request: Request, account_id: str | None = None):
     """Server-side cookie authentication guard for Network Graph Visualizer."""
     return _serve_authenticated_page(request, "static/network.html", active_nav="network", header_class="header-nav")
 

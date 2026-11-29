@@ -7,7 +7,7 @@ All PostgreSQL SQL lives in `repositories/ops_repo.py`.
 
 import logging
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, field_validator
@@ -50,7 +50,7 @@ async def create_qa_sample(
     payload: QASampleRequest,
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN", "QA_REVIEWER", "SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=15, window=60)),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Randomly samples a percentage of closed False Positive alerts into the QA queue."""
     tenant_id = enforce_tenant_data_scope(current_user)
     return await create_qa_sample_repo(
@@ -65,11 +65,11 @@ async def create_qa_sample(
 
 @router.get("/queue")
 async def get_qa_queue(
-    status_filter: Optional[str] = Query(default=None, pattern=r"^(PENDING|PASSED|FAILED_REOPENED)$"),
+    status_filter: str | None = Query(default=None, pattern=r"^(PENDING|PASSED|FAILED_REOPENED)$"),
     limit: int = Query(default=50, ge=1, le=100),
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN", "QA_REVIEWER", "AUDITOR", "SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Lists QA sampling queue entries along with tenant QA Pass Rate KPI."""
     tenant_id = enforce_tenant_data_scope(current_user)
     rows, stats = await fetch_qa_queue_repo(
@@ -96,8 +96,8 @@ async def get_qa_queue(
                 "review_id": str(r["id"]),
                 "alert_id": str(r["alert_id"]),
                 "case_id": str(r["case_id"]) if r["case_id"] else None,
-                "rule_name": r["rule_name"] if "rule_name" in r else None,
-                "threat_level": r["threat_level"] if "threat_level" in r else None,
+                "rule_name": r.get("rule_name", None),
+                "threat_level": r.get("threat_level", None),
                 "original_disposition": r["original_disposition"],
                 "original_analyst_username": r["original_analyst_username"],
                 "qa_reviewer_username": r["qa_reviewer_username"],
@@ -117,7 +117,7 @@ async def submit_qa_review(
     payload: QAReviewDecision,
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN", "QA_REVIEWER", "SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Completes an independent QA review enforcing Segregation of Duties."""
     try:
         rev_uuid = uuid.UUID(review_id)

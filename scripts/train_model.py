@@ -18,13 +18,14 @@ Output:
   scripts/model_training_report.json — Threshold calibration table for analyst decision-making
 """
 
-import os
-import sys
 import csv
 import json
-import math
-import time
 import logging
+import math
+import os
+import sys
+import time
+
 import numpy as np
 
 # Add parent directory to path so we can import service modules
@@ -195,18 +196,15 @@ def load_dataset(path: str, max_rows: int = MAX_ROWS) -> tuple[np.ndarray, np.nd
 # ─────────────────────────────────────────────────────────────
 def main():
     try:
-        import xgboost as xgb
-        from sklearn.model_selection import StratifiedKFold, cross_val_score
-        from sklearn.metrics import (
-            roc_auc_score, average_precision_score,
-            confusion_matrix, classification_report
-        )
-        from sklearn.pipeline import Pipeline
-        from sklearn.preprocessing import StandardScaler
         import joblib
         import shap
-    except ImportError as e:
-        logger.exception(f"Missing dependency: {e}. Run: pip install xgboost lightgbm shap joblib scikit-learn")
+        import xgboost as xgb
+        from sklearn.metrics import average_precision_score, classification_report, confusion_matrix, roc_auc_score
+        from sklearn.model_selection import StratifiedKFold, cross_val_score
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import StandardScaler
+    except ImportError:
+        logger.exception("Missing ML dependency. Run: pip install xgboost lightgbm shap joblib scikit-learn")
         sys.exit(1)
 
     if not os.path.exists(TRANS_PATH):
@@ -334,8 +332,8 @@ def main():
     # Save model report
     report = {
         "model_type": "XGBoostClassifier",
-        "training_samples": int(len(X_train)),
-        "test_samples": int(len(X_test)),
+        "training_samples": len(X_train),
+        "test_samples": len(X_test),
         "laundering_rate": round(float(y.sum() / len(y)), 6),
         "scale_pos_weight": round(scale_pos_weight, 4),
         "cv_roc_auc_mean": round(float(np.mean(cv_scores)), 4),

@@ -10,7 +10,7 @@ import json
 import logging
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
@@ -157,7 +157,7 @@ async def get_alert_explainability(
         if raw_payload:
             try:
                 parsed = json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
-            except Exception:
+            except (json.JSONDecodeError, TypeError, ValueError):
                 parsed = {}
 
         score = float(row["ai_risk_score"] or 0.75)
@@ -193,7 +193,7 @@ def _load_model_report_artifact() -> dict:
     try:
         with open(report_path, "r", encoding="utf-8") as fh:
             return json.load(fh)
-    except Exception as e:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
         logger.warning("Could not read models/model_report.json: %s", e)
         return {}
 
@@ -208,9 +208,9 @@ async def get_model_inventory(
     model_file = os.path.join(os.path.dirname(os.path.dirname(__file__)), "models", "aml_model.joblib")
     model_exists = os.path.exists(model_file)
     last_eval = (
-        datetime.fromtimestamp(os.path.getmtime(model_file), tz=timezone.utc).isoformat()
+        datetime.fromtimestamp(os.path.getmtime(model_file), tz=UTC).isoformat()
         if model_exists
-        else datetime.now(timezone.utc).isoformat()
+        else datetime.now(UTC).isoformat()
     )
     xgb_auc = float(report.get("test_roc_auc", 0.0))
 
@@ -290,7 +290,7 @@ async def get_model_validation_reports(
 
     return {
         "report_id": f"MVR-{report.get('model_type', 'XGB')}-T{int(rec_thresh * 100)}",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "framework": "Federal Reserve SR 11-7 / OCC 2011-12",
         "overall_rating": "SATISFACTORY_LOW_RISK" if float(report.get("test_roc_auc", 0.0)) >= 0.85 else "NEEDS_REVIEW",
         "source_artifact": "models/model_report.json",
@@ -312,7 +312,7 @@ async def get_model_validation_reports(
             "psi_score": round(float(report.get("cv_roc_auc_std", 0.0)), 4),
             "status": "STABLE_NO_DRIFT" if float(report.get("cv_roc_auc_std", 0.0)) < 0.10 else "DRIFT_DETECTED",
             "threshold": 0.10,
-            "last_drift_test": datetime.now(timezone.utc).isoformat(),
+            "last_drift_test": datetime.now(UTC).isoformat(),
         },
         "feature_importance_ranking": feature_ranking,
     }

@@ -1,6 +1,8 @@
 import logging
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
+
 import numpy as np
+
 from database.postgres import get_async_db_conn
 
 logger = logging.getLogger(__name__)
@@ -55,11 +57,11 @@ def _compute_circular_hour_stats(hours: list[int]) -> tuple[float, float]:
 
 
 def _to_utc(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
 def _calculate_frequencies(rows: list) -> tuple[float, float, int]:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     limit_30_days = now - timedelta(days=30)
     utc_times = [_to_utc(r["timestamp"]) for r in rows]
     times_30 = [t for t in utc_times if t >= limit_30_days]
@@ -126,8 +128,8 @@ def _compute_baseline_stats_sync(account_id: str, rows: list) -> dict:
         "daily_frequency": daily_freq,
         "weekly_frequency": weekly_freq,
         "monthly_frequency": count_30,
-        "unique_receivers_count": int(len(set(receivers))),
-        "unique_receiver_countries_count": int(len(set(countries))),
+        "unique_receivers_count": len(set(receivers)),
+        "unique_receiver_countries_count": len(set(countries)),
         "avg_hour": avg_hour_val,
         "variance_hour": var_hour_val,
         "top_countries": get_mode_list(countries),
@@ -225,8 +227,8 @@ async def calculate_customer_baseline(account_id: str, tenant_id: str | None = N
 
         return baseline
 
-    except Exception as e:
-        logger.exception(f"Failed to calculate or cache customer baseline for {account_id}: {e}")
+    except Exception:
+        logger.exception(f"Failed to calculate or cache customer baseline for {account_id}")
         return _build_default_baseline(account_id)
 
 async def get_customer_baseline(account_id: str, tenant_id: str | None = None) -> dict:
@@ -237,7 +239,7 @@ async def get_customer_baseline(account_id: str, tenant_id: str | None = None) -
             row = await conn.fetchrow(query, account_id)
             if row:
                 return dict(row)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Baseline query failed: {e}. Calculating dynamically...")
         
     return await calculate_customer_baseline(account_id, tenant_id=tenant_id)

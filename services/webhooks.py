@@ -17,12 +17,13 @@ import logging
 import secrets
 import time
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import httpx
-from database.postgres import get_async_db_conn
+
 from database.outbox import record_outbox_event
+from database.postgres import get_async_db_conn
 from services.encryption import decrypt_pii
 from services.siem_forwarder import validate_siem_destination_url
 
@@ -45,7 +46,7 @@ def generate_webhook_secret() -> str:
 
 def sign_webhook_payload(secret: str, timestamp: str, raw_body: bytes) -> str:
     """Computes HMAC-SHA256 signature over '<timestamp>.<raw_body>'."""
-    signed_content = f"{timestamp}.".encode("utf-8") + raw_body
+    signed_content = f"{timestamp}.".encode() + raw_body
     digest = hmac.new(secret.encode("utf-8"), signed_content, hashlib.sha256).hexdigest()
     return f"sha256={digest}"
 
@@ -59,9 +60,9 @@ async def enqueue_webhook_event_tx(
     conn: Any,
     tenant_id: str,
     event_type: str,
-    payload: Dict[str, Any],
-    aggregate_id: Optional[str] = None,
-) -> Optional[str]:
+    payload: dict[str, Any],
+    aggregate_id: str | None = None,
+) -> str | None:
     """
     Atomically enqueues an outbound core-banking webhook event inside the caller's
     PostgreSQL transaction via `transactional_outbox`.
@@ -73,7 +74,7 @@ async def enqueue_webhook_event_tx(
             "event_id": str(uuid.uuid4()),
             "event_type": event_type,
             "tenant_id": str(tenant_id),
-            "occurred_at": datetime.now(timezone.utc).isoformat(),
+            "occurred_at": datetime.now(UTC).isoformat(),
             "data": payload,
         }
         return await record_outbox_event(
@@ -96,8 +97,8 @@ async def deliver_single_webhook(
     url: str,
     secret_plain: str,
     event_type: str,
-    envelope: Dict[str, Any],
-    correlation_id: Optional[str] = None,
+    envelope: dict[str, Any],
+    correlation_id: str | None = None,
 ) -> tuple[bool, int | None, str | None]:
     """Validates SSRF safety, signs payload, sends HTTP POST, and records delivery row."""
     try:
@@ -163,10 +164,10 @@ async def _record_delivery(
     tenant_id: str,
     webhook_id: str,
     event_type: str,
-    envelope: Dict[str, Any],
+    envelope: dict[str, Any],
     status_label: str,
-    http_status: Optional[int],
-    last_error: Optional[str],
+    http_status: int | None,
+    last_error: str | None,
 ) -> None:
     try:
         async with get_async_db_conn(tenant_id=tenant_id) as conn:
@@ -189,7 +190,7 @@ async def _record_delivery(
         logger.debug(f"Could not persist webhook delivery audit row: {exc}")
 
 
-async def dispatch_webhook_outbox_event(event: Dict[str, Any]) -> tuple[bool, str | None]:
+async def dispatch_webhook_outbox_event(event: dict[str, Any]) -> tuple[bool, str | None]:
     """
     Called by OutboxRelayEngine for `aggregate_type == 'WEBHOOK_DISPATCH'`.
     Fans out signed HTTP POSTs to every enabled tenant webhook subscribed to `event_type`.
@@ -236,7 +237,7 @@ async def dispatch_webhook_outbox_event(event: Dict[str, Any]) -> tuple[bool, st
     if not hooks:
         return True, None
 
-    errors: List[str] = []
+    errors: list[str] = []
     for hook in hooks:
         hook_id_str = str(hook["id"])
         if hook_id_str in already_delivered_ids:

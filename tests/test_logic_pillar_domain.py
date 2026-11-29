@@ -14,8 +14,8 @@ and achieves 100% statement coverage across ALL modules in `domain/`:
 from __future__ import annotations
 
 import ast
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP
+from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import pytest
@@ -60,9 +60,9 @@ from domain.rules_core import (
 from domain.scoring_core import compute_dynamic_risk_pure
 from domain.state_machine import (
     AlertStatus,
-    CTRFilingStatus,
     CaseStatus,
     CorruptedDomainStateError,
+    CTRFilingStatus,
     DomainStateTransitionError,
     RFIStatus,
     SARDraftStatus,
@@ -145,7 +145,7 @@ def test_iso4217_currency_exponents_and_minor_units():
     assert Money.of(15000, "JPY").to_minor_units() == 15000
     assert Money.from_minor_units(10125, "KWD").amount == Decimal("10.125")
     assert quantize_amount("10.1256", "KWD", rounding=ROUND_HALF_EVEN) == Decimal("10.126")
-    assert quantize_amount("15000.6", "JPY", rounding=ROUND_HALF_EVEN) == Decimal("15001")
+    assert quantize_amount("15000.6", "JPY", rounding=ROUND_HALF_EVEN) == Decimal(15001)
 
     class _NumLike:
         def __str__(self) -> str:
@@ -172,7 +172,7 @@ def test_money_rejects_nan_inf_bool_negative_and_excess_scale():
     assert parse_decimal_amount("9999.9999") == Decimal("9999.9999")
     assert invert_fx_rate("0.92592593") == Decimal("1.08000000")
 
-    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
     fx = convert_money("1000.00", "EUR", "1.08", base_currency="USD", source="ECB_LIVE", quoted_at=now)
     assert fx.amount_base == Decimal("1080.00")
     assert fx.source == "ECB_LIVE"
@@ -182,7 +182,7 @@ def test_money_rejects_nan_inf_bool_negative_and_excess_scale():
     same = convert_money("250.005", "USD", "1", base_currency="USD", source="SAME_CURRENCY", quoted_at=now)
     assert same.source == "SAME_CURRENCY"
     assert same.amount_base == Decimal("250.00")
-    assert same.fx_rate_applied == Decimal("1")
+    assert same.fx_rate_applied == Decimal(1)
 
 
 # ── 3. Pure AML Rules, CTR, Travel Rule & Determinism (100% domain/rules_core.py) ─
@@ -249,9 +249,9 @@ def test_travel_rule_exact_thresholds_usd_and_eur():
 def test_all_rules_core_branches_disabled_negative_and_positive():
     naive_dt = datetime(2026, 5, 10, 14, 30)
     utc_dt = _ensure_utc(naive_dt)
-    assert utc_dt.tzinfo == timezone.utc
-    assert _dec(None, "5") == Decimal("5")
-    assert _dec("bad_number", "7") == Decimal("7")
+    assert utc_dt.tzinfo == UTC
+    assert _dec(None, "5") == Decimal(5)
+    assert _dec("bad_number", "7") == Decimal(7)
 
     assert is_high_risk_geo_bic("CHASUS33", "BOFAUS3N", ["RU"]) is False
     assert is_vasp_transaction({"counterparty_type": "VASP"}, None, None) is True
@@ -280,82 +280,82 @@ def test_all_rules_core_branches_disabled_negative_and_positive():
         amount_original=Decimal("500.00"),
         currency="USD",
         amount_base_usd=Decimal("500.00"),
-        fx_rate_applied=Decimal("1"),
+        fx_rate_applied=Decimal(1),
         sender_id="s1",
         receiver_id="r1",
         tx_timestamp=utc_dt,
         evaluated_at=utc_dt,
     )
-    assert check_large_transaction_pure(disabled, Decimal("50000")) == []
-    assert check_large_transaction_pure({"rules": {}}, Decimal("500")) == []
-    assert check_structuring_smurfing_pure(disabled, Decimal("5000"), [], [])[0] == []
-    assert check_structuring_smurfing_pure({"rules": {}}, Decimal("6000"), [Decimal("4500")], [Decimal("4500")])[0] == ["STRUCTURING_VELOCITY_24H"]
-    assert check_velocity_monitoring_pure(disabled, Decimal("500"), empty_snap) == []
-    assert check_velocity_monitoring_pure({"rules": {}}, Decimal("500"), empty_snap) == []
+    assert check_large_transaction_pure(disabled, Decimal(50000)) == []
+    assert check_large_transaction_pure({"rules": {}}, Decimal(500)) == []
+    assert check_structuring_smurfing_pure(disabled, Decimal(5000), [], [])[0] == []
+    assert check_structuring_smurfing_pure({"rules": {}}, Decimal(6000), [Decimal(4500)], [Decimal(4500)])[0] == ["STRUCTURING_VELOCITY_24H"]
+    assert check_velocity_monitoring_pure(disabled, Decimal(500), empty_snap) == []
+    assert check_velocity_monitoring_pure({"rules": {}}, Decimal(500), empty_snap) == []
     assert check_velocity_monitoring_pure(
         {"rules": {}},
-        Decimal("500"),
-        AccountRuleSnapshot(velocity_avg_count=Decimal("5"), velocity_avg_amount_usd=Decimal("5000")),
+        Decimal(500),
+        AccountRuleSnapshot(velocity_avg_count=Decimal(5), velocity_avg_amount_usd=Decimal(5000)),
     ) == []
-    assert check_rapid_movement_pure(disabled, Decimal("500"), utc_dt, empty_snap) == []
-    assert check_rapid_movement_pure({"rules": {}}, Decimal("500"), utc_dt, empty_snap) == []
+    assert check_rapid_movement_pure(disabled, Decimal(500), utc_dt, empty_snap) == []
+    assert check_rapid_movement_pure({"rules": {}}, Decimal(500), utc_dt, empty_snap) == []
     assert check_rapid_movement_pure(
         {"rules": {}},
-        Decimal("100"),
+        Decimal(100),
         utc_dt,
-        AccountRuleSnapshot(last_incoming_amount_usd=Decimal("1000"), last_incoming_at=utc_dt - timedelta(minutes=2)),
+        AccountRuleSnapshot(last_incoming_amount_usd=Decimal(1000), last_incoming_at=utc_dt - timedelta(minutes=2)),
     ) == []
-    assert check_dormant_account_pure(disabled, Decimal("60000"), utc_dt, empty_snap) == []
+    assert check_dormant_account_pure(disabled, Decimal(60000), utc_dt, empty_snap) == []
     assert check_dormant_account_pure(
         {"rules": {}},
-        Decimal("1000"),
+        Decimal(1000),
         utc_dt,
         AccountRuleSnapshot(last_outgoing_at=utc_dt - timedelta(days=5)),
     ) == []
     assert check_geographic_sanctions_pure(disabled, base_tx, empty_snap) == []
     assert check_geographic_sanctions_pure({"rules": {}}, base_tx, AccountRuleSnapshot(sanctions_hit=True)) == ["SANCTIONS_HIT"]
     assert check_round_trip_pure(disabled, empty_snap) == []
-    assert check_newly_incorporated_pure(disabled, Decimal("60000"), utc_dt, empty_snap) == []
+    assert check_newly_incorporated_pure(disabled, Decimal(60000), utc_dt, empty_snap) == []
     assert check_newly_incorporated_pure(
         {"rules": {}},
-        Decimal("100"),
+        Decimal(100),
         utc_dt,
         AccountRuleSnapshot(account_created_at=utc_dt - timedelta(days=10)),
     ) == []
     assert check_newly_incorporated_pure(
         {"rules": {}},
-        Decimal("60000"),
+        Decimal(60000),
         utc_dt,
         AccountRuleSnapshot(account_created_at=utc_dt - timedelta(days=365)),
     ) == []
-    assert check_tbml_pure(disabled, Decimal("100000"), {}) == []
-    assert check_tbml_pure({"rules": {}}, Decimal("1000"), {}) == []
+    assert check_tbml_pure(disabled, Decimal(100000), {}) == []
+    assert check_tbml_pure({"rules": {}}, Decimal(1000), {}) == []
     assert check_tbml_pure(
         {"rules": {}},
-        Decimal("150000"),
+        Decimal(150000),
         {"goods_category": "PRECIOUS_METALS", "invoice_amount": "100000"},
     ) == ["TRADE_BASED_ML_OVER_UNDER_INVOICING"]
-    assert check_vasp_crypto_pure(disabled, Decimal("5000"), None, None, {"is_vasp_transfer": True}) == []
-    assert check_vasp_crypto_pure({"rules": {}}, Decimal("5000"), None, None, {}) == []
+    assert check_vasp_crypto_pure(disabled, Decimal(5000), None, None, {"is_vasp_transfer": True}) == []
+    assert check_vasp_crypto_pure({"rules": {}}, Decimal(5000), None, None, {}) == []
     assert check_vasp_crypto_pure(
-        {"rules": {}}, Decimal("500"), None, None, {"is_vasp_transfer": True, "rapid_conversion_count": 3}
+        {"rules": {}}, Decimal(500), None, None, {"is_vasp_transfer": True, "rapid_conversion_count": 3}
     ) == ["CRYPTO_FIAT_VASP_STRUCTURING"]
     assert check_vasp_crypto_pure(
-        {"rules": {}}, Decimal("500"), None, None, {"is_vasp_transfer": True, "rapid_conversion_count": 1}
+        {"rules": {}}, Decimal(500), None, None, {"is_vasp_transfer": True, "rapid_conversion_count": 1}
     ) == []
-    assert check_structuring_extended_7d_pure(disabled, Decimal("4000"), Decimal("1"), empty_snap) == []
+    assert check_structuring_extended_7d_pure(disabled, Decimal(4000), Decimal(1), empty_snap) == []
     assert check_structuring_extended_7d_pure(
         {"rules": {}},
-        Decimal("4000"),
-        Decimal("1"),
-        AccountRuleSnapshot(sub_7d_count=2, sub_7d_amount_usd=Decimal("7000")),
+        Decimal(4000),
+        Decimal(1),
+        AccountRuleSnapshot(sub_7d_count=2, sub_7d_amount_usd=Decimal(7000)),
     ) == ["STRUCTURING_EXTENDED_7D"]
-    assert check_conduit_passthrough_pure(disabled, Decimal("5000"), Decimal("1"), empty_snap) == []
-    assert check_conduit_passthrough_pure({"rules": {}}, Decimal("100"), Decimal("1"), empty_snap) == []
-    assert check_amount_anomaly_pure(disabled, Decimal("9500"), Decimal("9500"), [Decimal("9500")]) == []
+    assert check_conduit_passthrough_pure(disabled, Decimal(5000), Decimal(1), empty_snap) == []
+    assert check_conduit_passthrough_pure({"rules": {}}, Decimal(100), Decimal(1), empty_snap) == []
+    assert check_amount_anomaly_pure(disabled, Decimal(9500), Decimal(9500), [Decimal(9500)]) == []
     # Cumulative sub-CTR just-below trigger (current >= $500, total in [9000, 10000), >=2 txs)
     assert "JUST_BELOW_CTR_THRESHOLD" in check_amount_anomaly_pure(
-        {"rules": {}}, Decimal("4500"), Decimal("9200"), [Decimal("4500"), Decimal("4700")]
+        {"rules": {}}, Decimal(4500), Decimal(9200), [Decimal(4500), Decimal(4700)]
     )
 
     # Threat level matrix: NONE, MEDIUM, HIGH, CRITICAL
@@ -366,7 +366,7 @@ def test_all_rules_core_branches_disabled_negative_and_positive():
 
 
 def test_evaluate_all_rules_pure_deterministic_replay_and_fail_closed_sanctions():
-    eval_ts = datetime(2026, 5, 10, 14, 30, tzinfo=timezone.utc)
+    eval_ts = datetime(2026, 5, 10, 14, 30, tzinfo=UTC)
     cfg = {
         "rules": {
             "LARGE_TRANSACTION": {"enabled": True, "threshold": 10000.0},
@@ -389,7 +389,7 @@ def test_evaluate_all_rules_pure_deterministic_replay_and_fail_closed_sanctions(
         amount_original=Decimal("60000.00"),
         currency="USD",
         amount_base_usd=Decimal("60000.00"),
-        fx_rate_applied=Decimal("1"),
+        fx_rate_applied=Decimal(1),
         sender_id="s1",
         receiver_id="r1",
         tx_timestamp=eval_ts,
@@ -403,19 +403,19 @@ def test_evaluate_all_rules_pure_deterministic_replay_and_fail_closed_sanctions(
         },
     )
     snap = AccountRuleSnapshot(
-        velocity_avg_count=Decimal("1"),
-        velocity_std_count=Decimal("1"),
-        velocity_avg_amount_usd=Decimal("500"),
-        velocity_std_amount_usd=Decimal("100"),
+        velocity_avg_count=Decimal(1),
+        velocity_std_count=Decimal(1),
+        velocity_avg_amount_usd=Decimal(500),
+        velocity_std_amount_usd=Decimal(100),
         today_count=5,
-        today_amount_usd=Decimal("10000"),
-        last_incoming_amount_usd=Decimal("60000"),
+        today_amount_usd=Decimal(10000),
+        last_incoming_amount_usd=Decimal(60000),
         last_incoming_at=eval_ts - timedelta(minutes=5),
         last_outgoing_at=eval_ts - timedelta(days=120),
         has_reverse_tx=True,
         account_created_at=eval_ts - timedelta(days=15),
-        conduit_inflow_24h_usd=Decimal("60000"),
-        conduit_outflow_24h_usd=Decimal("0"),
+        conduit_inflow_24h_usd=Decimal(60000),
+        conduit_outflow_24h_usd=Decimal(0),
         sanctions_degraded=True,
     )
 

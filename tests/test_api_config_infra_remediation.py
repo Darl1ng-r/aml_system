@@ -44,6 +44,7 @@ def test_p0_01_prometheus_creates_multiproc_dir_safely(tmp_path):
 
 def test_p0_02_redis_tls_kwargs_avoid_unsupported_ssl_context(tmp_path):
     import redis
+
     from database.redis_db import _build_redis_tls_kwargs
 
     fake_ca = tmp_path / "ca.crt"
@@ -79,10 +80,9 @@ async def test_p0_05_turnstile_rejects_missing_or_test_secret_in_hardened():
 
     with (
         patch.object(settings, "environment", "production"),
-        patch.object(settings, "turnstile_secret_key", ""),
+        patch.object(settings, "turnstile_secret_key", ""),pytest.raises(RuntimeError, match="TURNSTILE_SECRET_KEY")
     ):
-        with pytest.raises(RuntimeError, match="TURNSTILE_SECRET_KEY"):
-            await verify_turnstile_token("some_token")
+        await verify_turnstile_token("some_token")
 
     with (
         patch.object(settings, "environment", "staging"),
@@ -358,6 +358,7 @@ async def test_p1_09_iam_service_hardened_and_no_raw_error_leak():
 def test_p1_10_rsa_hot_reload_and_previous_public_key_in_jwks():
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
+
     from services.secrets_manager import get_jwks, get_or_create_rsa_keypair, invalidate_rsa_key_cache
 
     k1 = rsa.generate_private_key(public_exponent=65537, key_size=2048)

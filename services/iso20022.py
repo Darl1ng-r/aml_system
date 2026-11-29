@@ -9,9 +9,9 @@ UTC wire timestamps, and parses monetary amounts with Decimal precision.
 
 import re
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from typing import Dict, Any
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import Any
 
 from domain.money import InvalidMoneyError, normalize_currency, quantize_amount, to_decimal
 
@@ -38,7 +38,7 @@ def _safe_fromstring(xml_content: str) -> ET.Element:
 
 def _parse_iso_wire_timestamp(raw_ts: str) -> str:
     if not raw_ts or not raw_ts.strip():
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
     cleaned = raw_ts.strip()
     try:
         # Handle full ISO-8601 datetime (CreDtTm) or date-only (IntrBkSttlmDt)
@@ -47,15 +47,15 @@ def _parse_iso_wire_timestamp(raw_ts: str) -> str:
         else:
             dt = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=UTC)
         else:
-            dt = dt.astimezone(timezone.utc)
+            dt = dt.astimezone(UTC)
         return dt.isoformat()
     except ValueError as exc:
         raise ValueError(f"Malformed ISO 20022 wire timestamp '{raw_ts}': {exc}") from exc
 
 
-def parse_pacs008_message(xml_content: str) -> Dict[str, Any]:
+def parse_pacs008_message(xml_content: str) -> dict[str, Any]:
     """
     Parses pacs.008 Financial Institutional Customer Credit Transfer message.
     """
@@ -87,7 +87,7 @@ def parse_pacs008_message(xml_content: str) -> Dict[str, Any]:
     try:
         raw_dec = to_decimal(amount_str, allow_negative=False, allow_zero=True, field_name="amount")
         amount_dec = quantize_amount(raw_dec, currency, rounding=ROUND_HALF_UP)
-        if not amount_dec.is_finite() or amount_dec < Decimal("0"):
+        if not amount_dec.is_finite() or amount_dec < Decimal(0):
             raise ValueError(f"Invalid ISO 20022 amount: {amount_str}")
     except (InvalidOperation, InvalidMoneyError) as exc:
         raise ValueError(f"Malformed ISO 20022 monetary amount '{amount_str}': {exc}") from exc

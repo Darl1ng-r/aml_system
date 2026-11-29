@@ -5,7 +5,8 @@ Revises: 017
 Create Date: 2026-09-14 14:30:00.000000
 
 """
-from typing import Sequence
+from collections.abc import Sequence
+
 from alembic import op
 
 # revision identifiers, used by Alembic.

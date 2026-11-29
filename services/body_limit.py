@@ -14,14 +14,14 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Iterable, Tuple
+from collections.abc import Iterable
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024       # 2 MiB for JSON / form payloads
 UPLOAD_MAX_BODY_BYTES = 26 * 1024 * 1024       # 26 MiB for 25 MiB evidence/RFI uploads
 
-_UPLOAD_PATH_PATTERNS: Tuple[re.Pattern[str], ...] = (
+_UPLOAD_PATH_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^/api/v1/cases/[^/]+/evidence/?$"),
     re.compile(r"^/api/v1/rfi/public/[^/]+/submit/?$"),
 )
@@ -95,7 +95,7 @@ class RequestBodySizeLimitMiddleware:
             try:
                 from services.rfi import parse_rfi_token
                 tenant_id, _ = parse_rfi_token(raw_token)
-            except Exception:
+            except (ValueError, TypeError, AttributeError):
                 tenant_id = None
             if not tenant_id:
                 await _send_json_error(send, 404, "Invalid documentation request link.")

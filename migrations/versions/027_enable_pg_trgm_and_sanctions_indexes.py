@@ -9,7 +9,8 @@ Changes:
   2. Creates GIN trigram index on pep_entities (name gin_trgm_ops) to prune datastore sprawl
      and enable in-engine fuzzy identity matching without Elasticsearch dependencies.
 """
-from typing import Sequence
+from collections.abc import Sequence
+
 from alembic import op
 
 revision: str = '027'

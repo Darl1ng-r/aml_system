@@ -7,13 +7,14 @@ Verifies all 4 concrete runtime/compliance defects uncovered during the end-to-e
   4. Self-transfer rejection (HTTP 422) at Pydantic TransactionRequest layer
 """
 import asyncio
-from datetime import datetime, timezone
 import logging
-import pytest
-from httpx import AsyncClient, ASGITransport
+from datetime import UTC, datetime
 
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from database.postgres import get_async_db_conn, get_async_db_read_conn, init_db_pool
 from main import app
-from database.postgres import init_db_pool, get_async_db_conn, get_async_db_read_conn
 from routers.auth import create_access_token
 from services.audit import record_audit_event_tx
 
@@ -42,18 +43,17 @@ async def test_qa_1_concurrent_audit_hash_chain_remains_valid():
     headers = await _admin_headers()
 
     async def write_one(i: int):
-        async with get_async_db_conn(tenant_id=DEFAULT_TENANT) as conn:
-            async with conn.transaction():
-                await record_audit_event_tx(
-                    conn=conn,
-                    action="QA_CONCURRENCY_CHECK",
-                    actor_id="qa-harness",
-                    actor_role="ADMIN",
-                    resource_type="SYSTEM",
-                    resource_id=f"qa-concurrent-{i}",
-                    tenant_id=DEFAULT_TENANT,
-                    details={"seq": i},
-                )
+        async with get_async_db_conn(tenant_id=DEFAULT_TENANT) as conn, conn.transaction():
+            await record_audit_event_tx(
+                conn=conn,
+                action="QA_CONCURRENCY_CHECK",
+                actor_id="qa-harness",
+                actor_role="ADMIN",
+                resource_type="SYSTEM",
+                resource_id=f"qa-concurrent-{i}",
+                tenant_id=DEFAULT_TENANT,
+                details={"seq": i},
+            )
 
     await asyncio.gather(*(write_one(i) for i in range(6)))
 
@@ -124,7 +124,7 @@ async def test_qa_4_transaction_rejects_self_transfer_422():
                 "receiver_account": "ACC-SELF-001",
                 "amount": 250.0,
                 "currency": "USD",
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             },
         )
         assert resp.status_code == 422

@@ -10,15 +10,17 @@ Verifies security, performance, multi-tenancy, and observability remediations:
 - WebSocket tenant isolation
 """
 
-import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import httpx
-from main import app
+import pytest
 from fastapi import Request
-from services.trusted_proxy import get_trusted_client_ip
+
+from main import app
+from observability.prometheus import record_audit_event, record_http_request
 from routers.alerts import sanitize_csv_cell
 from services.ml_model import AMLAnomalyModel
-from observability.prometheus import record_http_request, record_audit_event
+from services.trusted_proxy import get_trusted_client_ip
 
 
 def test_csv_formula_injection_sanitization():

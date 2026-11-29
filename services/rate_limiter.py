@@ -12,16 +12,16 @@ Features:
   - Prometheus rejection counter (`aml_rate_limit_rejections_total{route}`)
 """
 
-from collections import OrderedDict
 import hashlib
 import logging
 import os
 import threading
 import time
 import uuid
-from typing import Optional, Tuple
+from collections import OrderedDict
 
 from fastapi import HTTPException, Request, status
+
 from database.redis_db import get_async_redis_client
 
 logger = logging.getLogger(__name__)
@@ -72,7 +72,7 @@ def _record_rejection(route_path: str) -> None:
             pass
 
 
-def _check_local_rate_limit(key: str, limit: int, window: int) -> Tuple[bool, int]:
+def _check_local_rate_limit(key: str, limit: int, window: int) -> tuple[bool, int]:
     """In-process sliding window rate limiting fallback when Redis is unreachable."""
     now = time.time()
     window_start = now - window
@@ -108,7 +108,7 @@ def _is_verified_api_key(request: Request) -> bool:
     return isinstance(verified, str) and bool(verified.strip())
 
 
-def _extract_identity(request: Request) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+def _extract_identity(request: Request) -> tuple[str | None, str | None, str | None]:
     """
     Extracts rate-limiting identity: (user_id, tenant_id, api_key_hash).
     Checks:
@@ -151,8 +151,8 @@ def _extract_identity(request: Request) -> Tuple[Optional[str], Optional[str], O
             payload = getattr(request.state, "jwt_payload", None)
 
         if payload is None:
-            from services.secrets_manager import decode_jwt_with_rotation
             from config import settings
+            from services.secrets_manager import decode_jwt_with_rotation
             payload = decode_jwt_with_rotation(token_str, algorithm=settings.jwt_algorithm)
             if hasattr(request, "state"):
                 request.state.jwt_raw_token = token_str
@@ -167,7 +167,7 @@ def _extract_identity(request: Request) -> Tuple[Optional[str], Optional[str], O
     return None, None, None
 
 
-def _extract_user_and_tenant(request: Request) -> Tuple[Optional[str], Optional[str]]:
+def _extract_user_and_tenant(request: Request) -> tuple[str | None, str | None]:
     """Backwards-compatible wrapper returning (user_id, tenant_id)."""
     user_id, tenant_id, _ = _extract_identity(request)
     return user_id, tenant_id
@@ -194,10 +194,10 @@ def _resolve_normalized_route_path(request: Request) -> str:
 def _build_rate_limit_key(
     request: Request,
     client_ip: str,
-    user_id: Optional[str],
-    tenant_id: Optional[str],
-    api_key_hash: Optional[str] = None,
-) -> Tuple[str, str]:
+    user_id: str | None,
+    tenant_id: str | None,
+    api_key_hash: str | None = None,
+) -> tuple[str, str]:
     normalized_path = _resolve_normalized_route_path(request)
     if api_key_hash:
         return f"rate_limit:apikey:{api_key_hash}:{normalized_path}", normalized_path
@@ -208,9 +208,9 @@ def _build_rate_limit_key(
 
 def _build_user_aggregate_key(
     normalized_path: str,
-    user_id: Optional[str],
-    tenant_id: Optional[str],
-) -> Optional[str]:
+    user_id: str | None,
+    tenant_id: str | None,
+) -> str | None:
     """Per-user aggregate bucket (independent of client IP) so IP rotation cannot multiply quota."""
     if user_id or tenant_id:
         return f"rate_limit:{tenant_id or 'global'}:{user_id or 'anon'}:{normalized_path}"
@@ -232,7 +232,7 @@ async def _check_redis_rate_limit(
     route_path: str,
     limit: int,
     window: int,
-    aggregate_key: Optional[str] = None,
+    aggregate_key: str | None = None,
 ) -> dict[str, str]:
     now_ms = int(time.time() * 1000)
     window_ms = int(window * 1000)

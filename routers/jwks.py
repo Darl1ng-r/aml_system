@@ -7,9 +7,9 @@ with Cache-Control, strong ETag, and HTTP 304 Not Modified support (P3-05).
 
 import hashlib
 import json
-from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, Response
+
 from services.rate_limiter import RateLimiter
 from services.secrets_manager import get_jwks
 
@@ -19,7 +19,7 @@ router = APIRouter(tags=["Cryptographic Keys"])
 @router.get("/.well-known/jwks.json", summary="Get JSON Web Key Set (JWKS)")
 def jwks(
     response: Response,
-    if_none_match: Optional[str] = Header(None),
+    if_none_match: str | None = Header(None),
     _rate_limit=Depends(RateLimiter(limit=120, window=60, ip_only=True)),
 ):
     """

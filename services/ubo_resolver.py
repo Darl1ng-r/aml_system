@@ -13,7 +13,7 @@ Multi-Layer Corporate UBO Ownership Tree (>25% Indirect Equity) & Cross-Entity M
 
 import logging
 from decimal import Decimal
-from typing import Any, Dict, List
+from typing import Any
 
 from domain.ubo_core import resolve_ubo_ownership_tree_pure
 
@@ -21,11 +21,11 @@ logger = logging.getLogger("aml.ubo_resolver")
 
 
 def resolve_ubo_ownership_tree(
-    edges: List[Dict[str, Any]],
+    edges: list[dict[str, Any]],
     target_company: str,
     threshold_pct: float | Decimal = 25.0,
     max_depth: int = 10,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Delegates multi-layer indirect equity ownership tree resolution to the pure
     zero-I/O domain engine (`domain/ubo_core.py`).
@@ -41,7 +41,7 @@ def resolve_ubo_ownership_tree(
 async def find_cross_entity_mdm_links(
     conn: Any,
     account_number: str,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Uncovers hidden cross-entity Master Data Management (MDM) links for an account:
       1. Shared Tax ID across distinct account numbers
@@ -60,7 +60,7 @@ async def find_cross_entity_mdm_links(
         return {"account_number": account_number, "found": False, "links": []}
 
     acc_id = subject["id"]
-    links: List[Dict[str, Any]] = []
+    links: list[dict[str, Any]] = []
 
     # 1. Shared Tax ID
     if subject.get("tax_id"):

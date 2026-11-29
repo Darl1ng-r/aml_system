@@ -135,8 +135,9 @@ async def _sample_postgres_telemetry() -> dict[str, Any]:
                         """
                     )
                     lag_sec = max(0.0, float(lag_val or 0.0))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001
                 # Non-superuser `aml_app` may lack pg_monitor grant on pg_stat_replication; degrade gracefully
+                logger.debug("Primary replication lag query skipped: %s", exc)
                 lag_sec = 0.0
 
             # Also check replica pool directly when physically distinct from primary
@@ -149,8 +150,8 @@ async def _sample_postgres_telemetry() -> dict[str, Any]:
                                 "SELECT COALESCE(EXTRACT(EPOCH FROM (NOW() - pg_last_xact_replay_timestamp())), 0.0);"
                             )
                             lag_sec = max(0.0, float(r_lag or 0.0))
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Standby replication lag query skipped: %s", exc)
 
             set_observed_replica_lag_seconds(lag_sec)
             snapshot["replica_lag_seconds"] = round(lag_sec, 4)
@@ -179,9 +180,9 @@ async def _sample_postgres_telemetry() -> dict[str, Any]:
                             float(srow["mean_sec"] or 0.0),
                             float(srow["max_sec"] or 0.0),
                         )
-            except Exception:
-                pass
-    except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("pg_stat_statements sample skipped: %s", exc)
+    except Exception as exc:  # noqa: BLE001
         logger.debug("PostgreSQL storage telemetry sample skipped: %s", exc)
 
     return snapshot
@@ -203,7 +204,7 @@ async def _sample_single_redis(role: str, client_coro) -> dict[str, Any]:
             used_memory_bytes=parsed["used_memory_bytes"],
         )
         return parsed
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.debug("Redis (%s) storage telemetry sample skipped: %s", role, exc)
         return {}
 
@@ -240,7 +241,7 @@ async def start_storage_monitor(
                 try:
                     await asyncio.wait_for(shutdown_event.wait(), timeout=interval)
                     break
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     continue
             else:
                 await asyncio.sleep(interval)

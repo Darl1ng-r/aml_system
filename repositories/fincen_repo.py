@@ -12,8 +12,9 @@ import inspect
 import logging
 import re
 import uuid
+from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Any, Callable, Mapping, Optional
+from typing import Any
 
 from fastapi import HTTPException, status
 
@@ -36,15 +37,15 @@ def extract_row_field(row: Any, key: str) -> Any:
         return row[key]
     try:
         return row[key]
-    except Exception:
+    except (KeyError, IndexError, TypeError):
         return None
 
 
 def sar_draft_etag(draft: Any) -> str:
     updated = (
         draft["updated_at"]
-        if ("updated_at" in draft and draft["updated_at"])
-        else (draft["created_at"] if ("created_at" in draft and draft["created_at"]) else "")
+        if (draft.get("updated_at"))
+        else (draft["created_at"] if (draft.get("created_at")) else "")
     )
     return build_entity_etag("sar-draft", draft["id"], updated, draft["status"])
 
@@ -229,7 +230,7 @@ async def preflight_and_lock_alert_for_filing_atomic(
                         "UPDATE sar_drafts SET status = 'FILING_PENDING', updated_at = NOW() WHERE id = $1 AND status = 'APPROVED';",
                         draft_id,
                     )
-            except Exception as lock_err:
+            except Exception as lock_err:  # noqa: BLE001
                 logger.debug("SAR draft FILING_PENDING transition skipped on mock/legacy schema: %s", lock_err)
         return draft_to_validate
 
@@ -252,8 +253,8 @@ async def mark_alert_filing_failed_repo(
                 "UPDATE sar_drafts SET status = 'APPROVED', updated_at = NOW() WHERE alert_id = $1 AND status = 'FILING_PENDING';",
                 alert_uuid,
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("SAR draft FILING_PENDING rollback skipped: %s", exc)
 
 
 async def fetch_draft_xml_fallback_repo(
@@ -262,7 +263,7 @@ async def fetch_draft_xml_fallback_repo(
     alert_id: str,
     tenant_id: Any,
     conn_factory: Any = None,
-) -> Optional[str]:
+) -> str | None:
     factory = conn_factory or get_async_db_conn
     async with factory(tenant_id=tenant_id) as conn:
         d_row = await conn.fetchrow(
@@ -348,7 +349,7 @@ async def persist_fincen_receipt_atomic(
                         await _mark_draft_status()
                 else:
                     await _mark_draft_status()
-            except Exception as ex_draft:
+            except Exception as ex_draft:  # noqa: BLE001
                 logger.warning(
                     "Could not update sar_drafts filing receipt for draft %s: %s",
                     draft_to_validate.get("id"),
@@ -409,12 +410,12 @@ async def create_sar_draft_atomic(
     *,
     tenant_id: str,
     alert_uuid: uuid.UUID,
-    case_uuid: Optional[uuid.UUID],
-    user_uuid: Optional[uuid.UUID],
+    case_uuid: uuid.UUID | None,
+    user_uuid: uuid.UUID | None,
     username: str,
     draft_status: str,
     narrative: str,
-    xml_payload: Optional[str],
+    xml_payload: str | None,
     now_utc: datetime,
     statutory_deadline: datetime,
     xsd_ok: bool,
@@ -478,7 +479,7 @@ async def fetch_sar_statutory_deadlines_repo(
 async def list_sar_drafts_repo(
     *,
     tenant_id: str,
-    status_filter: Optional[str] = None,
+    status_filter: str | None = None,
     conn_factory: Any = None,
 ) -> list[Any]:
     factory = conn_factory or get_async_db_conn
@@ -515,7 +516,7 @@ async def review_sar_draft_atomic(
     draft_uuid: uuid.UUID,
     tenant_id: str,
     action: str,
-    rejection_reason: Optional[str],
+    rejection_reason: str | None,
     current_user: Mapping[str, Any],
     conn_factory: Any = None,
 ) -> dict[str, Any]:
@@ -602,9 +603,9 @@ async def update_sar_draft_atomic(
     *,
     draft_uuid: uuid.UUID,
     tenant_id: str,
-    narrative: Optional[str],
-    xml_payload: Optional[str],
-    requested_status: Optional[str],
+    narrative: str | None,
+    xml_payload: str | None,
+    requested_status: str | None,
     request: Any,
     conn_factory: Any = None,
 ) -> dict[str, Any]:

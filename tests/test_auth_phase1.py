@@ -1,9 +1,12 @@
-import pytest
 from unittest.mock import AsyncMock, patch
+
 import httpx
+import pytest
+
 from main import app
-from services.auth import hash_password, verify_password
 from observability.sanitizer import sanitize_text
+from services.auth import hash_password, verify_password
+
 
 def test_sanitizer_xss_protection():
     """Verify that decoded entities do not re-introduce active script tags."""

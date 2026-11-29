@@ -3,20 +3,21 @@ Wave 5 Observability, PII Scrubbing & Real PostgreSQL Verification Tests
 """
 
 import logging
-import pytest
+
 import httpx
+import pytest
 from httpx import ASGITransport
 
 from main import app
-from observability.logging import mask_sensitive_text, sentry_before_send_scrubber, JsonFormatter
+from observability.logging import JsonFormatter, mask_sensitive_text, sentry_before_send_scrubber
+from observability.middleware import tenant_id_var
 from observability.prometheus import (
     generate_metrics_text,
+    record_rule_triggered,
     record_transaction_ingested,
     record_transaction_scored,
-    record_rule_triggered,
     set_outbox_pending_events,
 )
-from observability.middleware import tenant_id_var
 
 
 def test_w5_prometheus_exports_business_and_http_metrics():

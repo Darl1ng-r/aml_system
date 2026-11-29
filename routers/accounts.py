@@ -9,7 +9,7 @@ webhook outbox enqueues live in `repositories/account_repo.py`.
 
 import logging
 import uuid
-from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 
@@ -49,34 +49,34 @@ class CIPVerifyRequest(BaseModel):
     document_type: str = Field(..., pattern=r"^(PASSPORT|NATIONAL_ID|DRIVERS_LICENSE|CORPORATE_REGISTRY)$")
     document_number: str = Field(..., min_length=3, max_length=50)
     verification_method: str = Field("DOC_SCAN", max_length=50)
-    verification_notes: Optional[str] = Field(None, max_length=1000)
+    verification_notes: str | None = Field(None, max_length=1000)
 
     @field_validator("document_number", "verification_notes", mode="before")
     @classmethod
-    def sanitize_strings(cls, v: Optional[str]) -> Optional[str]:
+    def sanitize_strings(cls, v: str | None) -> str | None:
         return sanitize_text(v) if v else None
 
 
 class AccountFreezeRequest(BaseModel):
     reason: str = Field(..., min_length=5, max_length=500)
-    freezing_order_ref: Optional[str] = Field(None, max_length=100)
+    freezing_order_ref: str | None = Field(None, max_length=100)
 
     @field_validator("reason", "freezing_order_ref", mode="before")
     @classmethod
-    def sanitize_strings(cls, v: Optional[str]) -> Optional[str]:
+    def sanitize_strings(cls, v: str | None) -> str | None:
         return sanitize_text(v) if v else None
 
 
 class EDDCreateRequest(BaseModel):
     account_id: str
-    case_id: Optional[str] = None
+    case_id: str | None = None
     trigger_reason: str = Field(..., pattern=r"^(PEP_HIT|HIGH_RISK_JURISDICTION|SUSPICIOUS_TURNOVER|MANUAL_ESCALATION)$")
-    source_of_wealth: Optional[str] = Field(None, max_length=2000)
-    source_of_funds: Optional[str] = Field(None, max_length=2000)
+    source_of_wealth: str | None = Field(None, max_length=2000)
+    source_of_funds: str | None = Field(None, max_length=2000)
 
     @field_validator("source_of_wealth", "source_of_funds", mode="before")
     @classmethod
-    def sanitize_strings(cls, v: Optional[str]) -> Optional[str]:
+    def sanitize_strings(cls, v: str | None) -> str | None:
         return sanitize_text(v) if v else None
 
 
@@ -229,7 +229,7 @@ async def create_edd_request(
 
 @edd_router.get("/requests")
 async def list_edd_requests(
-    status_filter: Optional[str] = None,
+    status_filter: str | None = None,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):

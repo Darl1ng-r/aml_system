@@ -1,5 +1,7 @@
-import pytest
 import uuid
+
+import pytest
+
 from services.rules import RulesEngine, get_rules_config
 
 

@@ -24,9 +24,9 @@ Verifies all 5 Stage 2 Offload, Replicas & Async Buffering capabilities:
 
 from __future__ import annotations
 
-from collections import namedtuple
 import pathlib
 import uuid
+from collections import namedtuple
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 

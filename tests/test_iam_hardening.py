@@ -1,12 +1,14 @@
-import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
-import httpx
 import json
-from services.mfa import generate_totp_secret, generate_totp_code
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+import pytest
+from fastapi import Request
+
 from main import app
 from services.auth import create_access_token, hash_password
+from services.mfa import generate_totp_code, generate_totp_secret
 from services.rate_limiter import RateLimiter
-from fastapi import Request
 
 
 class InMemoryRedis:

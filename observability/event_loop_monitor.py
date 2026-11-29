@@ -40,13 +40,12 @@ class EventLoopLagMonitor:
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self.interval_seconds)
                 break
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
             actual = loop.time()
             lag = max(0.0, actual - expected)
             self.last_lag_seconds = lag
-            if lag > self.max_lag_seconds:
-                self.max_lag_seconds = lag
+            self.max_lag_seconds = max(self.max_lag_seconds, lag)
             self.samples_recorded += 1
             record_event_loop_lag(lag)
             if lag >= self.warn_threshold_seconds:
@@ -68,12 +67,14 @@ class EventLoopLagMonitor:
         if self._task is not None:
             try:
                 await asyncio.wait_for(self._task, timeout=1.0)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+            except (TimeoutError, asyncio.CancelledError):
                 self._task.cancel()
                 try:
                     await self._task
-                except (asyncio.CancelledError, Exception):
+                except asyncio.CancelledError:
                     pass
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("EventLoopLagMonitor stop warning: %s", exc)
             self._task = None
 
     def snapshot(self) -> dict[str, Any]:

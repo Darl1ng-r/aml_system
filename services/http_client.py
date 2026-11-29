@@ -16,7 +16,7 @@ import random
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Deque, Dict, Optional
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -57,7 +57,7 @@ try:
         "Outbound retries suppressed because the rolling retry budget was exhausted",
         ["target"],
     )
-except Exception:  # pragma: no cover
+except Exception:  # noqa: BLE001  # pragma: no cover
     OUTBOUND_REQUEST_DURATION = None
     CIRCUIT_BREAKER_STATE_GAUGE = None
     OUTBOUND_RETRY_COUNTER = None
@@ -95,7 +95,7 @@ class CircuitBreaker:
     window_seconds: float = 30.0
     recovery_timeout: float = 30.0
     _state: str = field(default="closed", init=False)
-    _failures: Deque[float] = field(default_factory=deque, init=False)
+    _failures: deque[float] = field(default_factory=deque, init=False)
     _opened_at: float = field(default=0.0, init=False)
     _half_open_probe_in_flight: bool = field(default=False, init=False)
 
@@ -104,8 +104,8 @@ class CircuitBreaker:
             val = {"closed": 0.0, "half_open": 1.0, "open": 2.0}.get(self._state, 0.0)
             try:
                 CIRCUIT_BREAKER_STATE_GAUGE.labels(target=self.target).set(val)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Circuit breaker gauge update skipped: %s", exc)
 
     @property
     def state(self) -> str:
@@ -180,8 +180,8 @@ class RetryBudget:
     window_seconds: float = 10.0
     max_retry_ratio: float = 0.20
     min_retries_per_window: int = 3
-    _requests: Deque[float] = field(default_factory=deque, init=False)
-    _retries: Deque[float] = field(default_factory=deque, init=False)
+    _requests: deque[float] = field(default_factory=deque, init=False)
+    _retries: deque[float] = field(default_factory=deque, init=False)
 
     def _prune(self, now: float) -> None:
         cutoff = now - self.window_seconds
@@ -206,13 +206,13 @@ class RetryBudget:
             if OUTBOUND_RETRY_BUDGET_REJECTED is not None:
                 try:
                     OUTBOUND_RETRY_BUDGET_REJECTED.labels(target=self.target).inc()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Retry budget metric update skipped: %s", exc)
             return False
         self._retries.append(now)
         return True
 
-    def snapshot(self) -> Dict[str, Any]:
+    def snapshot(self) -> dict[str, Any]:
         now = time.monotonic()
         self._prune(now)
         req_count = len(self._requests)
@@ -226,8 +226,8 @@ class RetryBudget:
         }
 
 
-_breakers: Dict[str, CircuitBreaker] = {}
-_retry_budgets: Dict[str, RetryBudget] = {}
+_breakers: dict[str, CircuitBreaker] = {}
+_retry_budgets: dict[str, RetryBudget] = {}
 _MAX_BREAKERS = 512
 
 
@@ -293,8 +293,8 @@ def reset_all_circuit_breakers() -> None:
 
 # ── Shared Pooled httpx.AsyncClient ──────────────────────────────────────────
 
-_shared_client: Optional[httpx.AsyncClient] = None
-_shared_client_loop_id: Optional[int] = None
+_shared_client: httpx.AsyncClient | None = None
+_shared_client_loop_id: int | None = None
 
 
 def get_http_client() -> httpx.AsyncClient:
@@ -328,19 +328,19 @@ async def close_http_client() -> None:
     if _shared_client is not None and not _shared_client.is_closed:
         try:
             await _shared_client.aclose()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug("Error closing shared HTTP client: %s", exc)
     _shared_client = None
     _shared_client_loop_id = None
 
 
-def _inject_trace_headers(headers: Optional[Dict[str, str]]) -> Dict[str, str]:
+def _inject_trace_headers(headers: dict[str, str] | None) -> dict[str, str]:
     merged = dict(headers or {})
     try:
         from opentelemetry.propagate import inject
         inject(merged)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Trace header injection skipped: %s", exc)
     return merged
 
 
@@ -363,11 +363,11 @@ def target_from_url(url: str, prefix: str = "http") -> str:
     try:
         host = urlparse(url).hostname or "unknown"
         return f"{prefix}:{host}"
-    except Exception:
+    except (ValueError, TypeError, AttributeError):
         return f"{prefix}:unknown"
 
 
-def is_httpx_patched(method: Optional[str] = None) -> bool:
+def is_httpx_patched(method: str | None = None) -> bool:
     """Returns True when unit tests have monkeypatched httpx.AsyncClient or one of its verb methods."""
     if httpx.AsyncClient is not _ORIGINAL_ASYNC_CLIENT:
         return True
@@ -383,7 +383,7 @@ def is_httpx_patched(method: Optional[str] = None) -> bool:
     return False
 
 
-def _filter_callable_kwargs(fn: Any, call_kwargs: Dict[str, Any]) -> Dict[str, Any]:
+def _filter_callable_kwargs(fn: Any, call_kwargs: dict[str, Any]) -> dict[str, Any]:
     """Filters keyword arguments to those accepted by a patched test double."""
     try:
         sig = inspect.signature(fn)
@@ -397,13 +397,13 @@ def _filter_callable_kwargs(fn: Any, call_kwargs: Dict[str, Any]) -> Dict[str, A
 
 
 async def _send_http_attempt(
-    http_client: Optional[httpx.AsyncClient],
+    http_client: httpx.AsyncClient | None,
     method_upper: str,
     url: str,
-    req_headers: Dict[str, str],
+    req_headers: dict[str, str],
     req_timeout: httpx.Timeout,
     follow_redirects: bool,
-    kwargs: Dict[str, Any],
+    kwargs: dict[str, Any],
 ) -> httpx.Response:
     method_lower = method_upper.lower()
     if http_client is None and httpx.AsyncClient is not _ORIGINAL_ASYNC_CLIENT:
@@ -454,15 +454,15 @@ async def request_with_resilience(
     method: str,
     url: str,
     *,
-    target: Optional[str] = None,
-    timeout: Optional[httpx.Timeout | float] = None,
+    target: str | None = None,
+    timeout: httpx.Timeout | float | None = None,
     follow_redirects: bool = False,
     retries: int = 0,
     retry_base: float = 0.25,
     retry_statuses: tuple[int, ...] = (429, 502, 503, 504),
     use_circuit_breaker: bool = True,
-    headers: Optional[Dict[str, str]] = None,
-    client: Optional[httpx.AsyncClient] = None,
+    headers: dict[str, str] | None = None,
+    client: httpx.AsyncClient | None = None,
     **kwargs: Any,
 ) -> httpx.Response:
     """
@@ -490,7 +490,7 @@ async def request_with_resilience(
     req_headers = _inject_trace_headers(headers)
     method_upper = method.upper()
 
-    last_exc: Optional[Exception] = None
+    last_exc: Exception | None = None
     attempts = max(1, int(retries) + 1)
 
     for attempt in range(attempts):
@@ -509,8 +509,8 @@ async def request_with_resilience(
             if OUTBOUND_REQUEST_DURATION is not None:
                 try:
                     OUTBOUND_REQUEST_DURATION.labels(target=logical_target, status=str(resp.status_code)).observe(elapsed)
-                except Exception:
-                    pass
+                except Exception as m_exc:  # noqa: BLE001
+                    logger.debug("Outbound duration metric skipped: %s", m_exc)
 
             if resp.status_code in retry_statuses:
                 if cb is not None:
@@ -519,8 +519,8 @@ async def request_with_resilience(
                     if OUTBOUND_RETRY_COUNTER is not None:
                         try:
                             OUTBOUND_RETRY_COUNTER.labels(target=logical_target).inc()
-                        except Exception:
-                            pass
+                        except Exception as m_exc:  # noqa: BLE001
+                            logger.debug("Outbound retry metric skipped: %s", m_exc)
                     await asyncio.sleep(full_jitter_backoff(retry_base, attempt, cap=5.0))
                     continue
                 if attempt + 1 < attempts:
@@ -543,8 +543,8 @@ async def request_with_resilience(
             if OUTBOUND_REQUEST_DURATION is not None:
                 try:
                     OUTBOUND_REQUEST_DURATION.labels(target=logical_target, status="error").observe(elapsed)
-                except Exception:
-                    pass
+                except Exception as m_exc:  # noqa: BLE001
+                    logger.debug("Outbound error duration metric skipped: %s", m_exc)
             if cb is not None:
                 cb.record_failure()
             last_exc = exc
@@ -552,8 +552,8 @@ async def request_with_resilience(
                 if OUTBOUND_RETRY_COUNTER is not None:
                     try:
                         OUTBOUND_RETRY_COUNTER.labels(target=logical_target).inc()
-                    except Exception:
-                        pass
+                    except Exception as m_exc:  # noqa: BLE001
+                        logger.debug("Outbound retry metric skipped: %s", m_exc)
                 await asyncio.sleep(full_jitter_backoff(retry_base, attempt, cap=5.0))
                 continue
             if attempt + 1 < attempts:

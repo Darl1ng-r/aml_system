@@ -7,10 +7,13 @@ Verifies that:
 3. Deletions on audit_log are blocked/ignored by PostgreSQL non-bypassable rule.
 """
 
-import pytest
 import uuid
+
+import pytest
+
 from database.postgres import get_async_db_conn
 from services.audit import record_audit_event_async
+
 
 @pytest.mark.asyncio
 async def test_immutable_audit_log_append_and_protection():

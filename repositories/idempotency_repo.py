@@ -11,14 +11,14 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from database.postgres import get_async_db_conn
 
 logger = logging.getLogger(__name__)
 
 
-def _parse_tenant_uuid(tenant_id: Optional[str]) -> Optional[uuid.UUID]:
+def _parse_tenant_uuid(tenant_id: str | None) -> uuid.UUID | None:
     if not tenant_id:
         return None
     try:
@@ -29,12 +29,12 @@ def _parse_tenant_uuid(tenant_id: Optional[str]) -> Optional[uuid.UUID]:
 
 async def try_reserve_db_idempotency(
     *,
-    tenant_id: Optional[str],
+    tenant_id: str | None,
     scope: str,
     idempotency_key: str,
     request_hash: str,
     ttl_seconds: int = 86400,
-) -> Tuple[str, Optional[Dict[str, Any]]]:
+) -> tuple[str, dict[str, Any] | None]:
     """
     Atomically reserves `(tenant_id, scope, idempotency_key)` in PostgreSQL.
 
@@ -129,7 +129,7 @@ async def try_reserve_db_idempotency(
                 if isinstance(body, str):
                     try:
                         body = json.loads(body)
-                    except Exception:
+                    except (json.JSONDecodeError, TypeError, ValueError):
                         body = {}
                 return "COMPLETED", {
                     "status": "COMPLETED",
@@ -139,14 +139,14 @@ async def try_reserve_db_idempotency(
                 }
 
             return "RESERVED", None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.debug("PostgreSQL L2 idempotency reserve skipped/unavailable: %s", exc)
         return "SKIPPED", None
 
 
 async def complete_db_idempotency(
     *,
-    tenant_id: Optional[str],
+    tenant_id: str | None,
     scope: str,
     idempotency_key: str,
     status_code: int,
@@ -193,14 +193,14 @@ async def complete_db_idempotency(
                 int(max(60, ttl_seconds)),
             )
             return True
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.debug("PostgreSQL L2 idempotency complete skipped/unavailable: %s", exc)
         return False
 
 
 async def release_in_flight_db_idempotency(
     *,
-    tenant_id: Optional[str],
+    tenant_id: str | None,
     scope: str,
     idempotency_key: str,
 ) -> bool:
@@ -227,6 +227,6 @@ async def release_in_flight_db_idempotency(
                 norm_key,
             )
             return True
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.debug("PostgreSQL L2 idempotency release skipped/unavailable: %s", exc)
         return False

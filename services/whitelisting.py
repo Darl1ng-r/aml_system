@@ -21,11 +21,11 @@ import asyncio
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
-from typing import Optional, Dict, Any
+from datetime import UTC, datetime
+from typing import Any
 
-from database.redis_db import get_async_redis_client
 from database.postgres import get_async_db_conn, get_async_db_read_conn
+from database.redis_db import get_async_redis_client
 
 _ORIGINAL_GET_ASYNC_REDIS_CLIENT = get_async_redis_client
 logger = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ DEFAULT_WHITELIST_CACHE_TTL = 604800  # 7 days default TTL in Redis
 UTC_OFFSET_SUFFIX = "+00:00"
 
 # Fast in-memory L1 cache for whitelist evaluations (per-process micro-cache)
-_LOCAL_WHITELIST_STORE: Dict[str, Dict[str, Any]] = {}
+_LOCAL_WHITELIST_STORE: dict[str, dict[str, Any]] = {}
 _background_tasks: set[asyncio.Future] = set()
 
 
@@ -80,13 +80,13 @@ def _build_redis_key(tenant_id: str, rule: str, identifier: str, is_customer: bo
 async def _persist_whitelist_db(
     entry_id: str,
     tenant_id: str,
-    customer_id: Optional[str],
+    customer_id: str | None,
     matched_entity_name: str,
     rule_upper: str,
     cleared_by: str,
     now: datetime,
-    expires_at: Optional[datetime],
-    notes: Optional[str],
+    expires_at: datetime | None,
+    notes: str | None,
     conn=None
 ) -> None:
     insert_sql = """
@@ -116,10 +116,10 @@ async def _populate_redis_whitelist(
     tenant_id: str,
     rule_upper: str,
     norm_name: str,
-    customer_id: Optional[str],
+    customer_id: str | None,
     entry: dict,
     now: datetime,
-    expires_at: Optional[datetime]
+    expires_at: datetime | None
 ) -> None:
     try:
         redis = await get_async_redis_client()
@@ -127,7 +127,7 @@ async def _populate_redis_whitelist(
             return
         ttl = DEFAULT_WHITELIST_CACHE_TTL
         if expires_at:
-            exp_dt = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
+            exp_dt = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=UTC)
             delta = int((exp_dt - now).total_seconds())
             if delta > 0:
                 ttl = delta
@@ -149,19 +149,19 @@ async def add_to_whitelist(
     matched_entity_name: str,
     matched_rule: str,
     cleared_by: str,
-    customer_id: Optional[str] = None,
-    expires_at: Optional[datetime] = None,
-    notes: Optional[str] = None,
+    customer_id: str | None = None,
+    expires_at: datetime | None = None,
+    notes: str | None = None,
     conn=None
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Persists an adjudicated false positive disposition in PostgreSQL FIRST, then updates
     scope-isolated L1/L2 caches and broadcasts invalidation across the cluster.
     """
     entry_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if expires_at is not None and expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
+        expires_at = expires_at.replace(tzinfo=UTC)
     norm_name = matched_entity_name.strip().lower()
     rule_upper = matched_rule.strip().upper()
 
@@ -187,8 +187,8 @@ async def add_to_whitelist(
     if len(_LOCAL_WHITELIST_STORE) >= 5000:
         _LOCAL_WHITELIST_STORE.clear()
 
-    cache_key: Optional[str] = None
-    cust_cache_key: Optional[str] = None
+    cache_key: str | None = None
+    cust_cache_key: str | None = None
     if customer_id:
         # Customer-scoped whitelist: ONLY populate customer-scoped cache key
         cust_cache_key = f"{tenant_id}:{rule_upper}:cust:{customer_id}"
@@ -216,7 +216,7 @@ async def add_to_whitelist(
     return entry
 
 
-def _is_entry_valid(entry: Optional[dict], now: datetime) -> bool:
+def _is_entry_valid(entry: dict | None, now: datetime) -> bool:
     if not entry:
         return False
     exp = entry.get("expires_at")
@@ -225,8 +225,8 @@ def _is_entry_valid(entry: Optional[dict], now: datetime) -> bool:
     try:
         parsed = datetime.fromisoformat(str(exp).replace("Z", UTC_OFFSET_SUFFIX))
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        now_utc = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+            parsed = parsed.replace(tzinfo=UTC)
+        now_utc = now if now.tzinfo is not None else now.replace(tzinfo=UTC)
         return parsed > now_utc
     except (ValueError, TypeError):
         return False
@@ -235,8 +235,8 @@ def _is_entry_valid(entry: Optional[dict], now: datetime) -> bool:
 def _check_l1_whitelist(
     tenant_id: str,
     rule_upper: str,
-    entity_name: Optional[str],
-    customer_id: Optional[str],
+    entity_name: str | None,
+    customer_id: str | None,
     now: datetime
 ) -> bool:
     if entity_name:
@@ -263,8 +263,8 @@ def _check_l1_whitelist(
 async def _check_l2_whitelist(
     tenant_id: str,
     rule_upper: str,
-    entity_name: Optional[str],
-    customer_id: Optional[str],
+    entity_name: str | None,
+    customer_id: str | None,
     now: datetime
 ) -> bool:
     try:
@@ -297,7 +297,7 @@ async def _check_l2_whitelist(
     return False
 
 
-def _format_datetime_str(val: Any) -> Optional[str]:
+def _format_datetime_str(val: Any) -> str | None:
     if hasattr(val, "isoformat"):
         return val.isoformat()
     return str(val) if val else None
@@ -306,10 +306,10 @@ def _format_datetime_str(val: Any) -> Optional[str]:
 async def _query_l3_whitelist_row(
     tenant_id: str,
     rule_upper: str,
-    entity_name: Optional[str],
-    customer_id: Optional[str],
+    entity_name: str | None,
+    customer_id: str | None,
     conn=None
-) -> Optional[Any]:
+) -> Any | None:
     query_sql = """
             SELECT id, tenant_id, customer_id, matched_entity_name, matched_rule,
                    disposition, cleared_by, cleared_at, expires_at, notes
@@ -341,8 +341,8 @@ async def _query_l3_whitelist_row(
 async def _hydrate_redis_l2(
     tenant_id: str,
     rule_upper: str,
-    entity_name: Optional[str],
-    customer_id: Optional[str],
+    entity_name: str | None,
+    customer_id: str | None,
     expires_at_val: Any,
     now: datetime,
     db_entry: dict
@@ -353,7 +353,7 @@ async def _hydrate_redis_l2(
             return
         ttl = DEFAULT_WHITELIST_CACHE_TTL
         if expires_at_val and hasattr(expires_at_val, "__sub__"):
-            exp_dt = expires_at_val if getattr(expires_at_val, "tzinfo", None) else expires_at_val.replace(tzinfo=timezone.utc)
+            exp_dt = expires_at_val if getattr(expires_at_val, "tzinfo", None) else expires_at_val.replace(tzinfo=UTC)
             delta = int((exp_dt - now).total_seconds())
             if delta > 0:
                 ttl = delta
@@ -370,8 +370,8 @@ async def _hydrate_redis_l2(
 async def _check_l3_db_whitelist(
     tenant_id: str,
     rule_upper: str,
-    entity_name: Optional[str],
-    customer_id: Optional[str],
+    entity_name: str | None,
+    customer_id: str | None,
     now: datetime,
     conn=None
 ) -> bool:
@@ -410,10 +410,10 @@ async def _check_l3_db_whitelist(
 
 
 async def is_entity_whitelisted(
-    tenant_id: Optional[str],
-    entity_name: Optional[str],
+    tenant_id: str | None,
+    entity_name: str | None,
     rule_name: str,
-    customer_id: Optional[str] = None,
+    customer_id: str | None = None,
     conn=None
 ) -> bool:
     """
@@ -425,7 +425,7 @@ async def is_entity_whitelisted(
     if not tenant_id:
         tenant_id = "00000000-0000-0000-0000-000000000001"
     rule_upper = rule_name.strip().upper()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     if _check_l1_whitelist(tenant_id, rule_upper, entity_name, customer_id, now):
         return True
@@ -434,7 +434,7 @@ async def is_entity_whitelisted(
     return await _check_l3_db_whitelist(tenant_id, rule_upper, entity_name, customer_id, now, conn=conn)
 
 
-def _handle_whitelist_pubsub_message(msg: Optional[dict]) -> None:
+def _handle_whitelist_pubsub_message(msg: dict | None) -> None:
     if not msg or msg.get("type") != "message":
         return
     try:
@@ -465,14 +465,14 @@ def _sync_local_whitelist_entry(data: dict) -> None:
         _LOCAL_WHITELIST_STORE[k2] = entry
 
 
-async def _consume_whitelist_pubsub_messages(pubsub, shutdown_event: Optional[asyncio.Event]) -> None:
+async def _consume_whitelist_pubsub_messages(pubsub, shutdown_event: asyncio.Event | None) -> None:
     while shutdown_event is None or not shutdown_event.is_set():
         msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
         _handle_whitelist_pubsub_message(msg)
         await asyncio.sleep(0.5)
 
 
-async def start_redis_whitelist_listener(shutdown_event: Optional[asyncio.Event] = None) -> None:
+async def start_redis_whitelist_listener(shutdown_event: asyncio.Event | None = None) -> None:
     """
     Subscribes to Redis Pub/Sub channel 'aml:whitelist:cache_invalidate' using the
     dedicated Pub/Sub client (socket_timeout=None) with jittered reconnect recovery (P2-23).

@@ -20,7 +20,7 @@ import pathlib
 import time
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -385,7 +385,7 @@ async def test_qa_03_explain_analyze_buffers_no_sort_and_equality_range_sort_ord
         assert "(tenant_id, resource_type, expires_at)" in defs["idx_resource_locks_tenant_type_expiry"]
 
         # 3b. Run EXPLAIN (ANALYZE, BUFFERS, SETTINGS, FORMAT JSON) on keyset cursor predicates
-        now_utc = datetime.now(timezone.utc)
+        now_utc = datetime.now(UTC)
         pivot_id = uuid.UUID("ffffffff-ffff-ffff-ffff-ffffffffffff")
 
         def _collect_nodes(node: dict, out: list[dict]) -> None:
@@ -596,7 +596,7 @@ async def test_qa_05_keyset_pagination_disjoint_complete_with_timestamp_ties_acr
     str_ids = [f"STR-QA-{ephemeral_tenant.hex[:6]}-{i}" for i in range(5)]
 
     # Timestamps intentionally include an exact tie between index 1 and index 2!
-    base_ts = datetime(2026, 11, 20, 10, 0, 0, tzinfo=timezone.utc)
+    base_ts = datetime(2026, 11, 20, 10, 0, 0, tzinfo=UTC)
     timestamps = [
         base_ts + timedelta(seconds=1),
         base_ts + timedelta(seconds=2),  # exact tie!
@@ -703,7 +703,7 @@ async def test_qa_05_keyset_pagination_disjoint_complete_with_timestamp_ties_acr
             elif "/audit/logs" in base_url:
                 pivot_id_val = 9_223_372_036_854_775_807
             future_cursor = encode_keyset_cursor(
-                datetime(2099, 1, 1, tzinfo=timezone.utc),
+                datetime(2099, 1, 1, tzinfo=UTC),
                 pivot_id_val,
             )
             cur: str | None = future_cursor
@@ -1202,7 +1202,7 @@ async def test_qa_10_post_commit_invalidation_rollback_safety_and_outbox_crash_r
                 updated_data={"sla_hours": 24},
                 default_before={"sla_hours": 48},
                 actor={"id": str(uuid.uuid4()), "username": "qa.mlro", "role": "MLRO"},
-                now_utc=datetime.now(timezone.utc),
+                now_utc=datetime.now(UTC),
                 sla_hours=24,
                 edd_threshold=50000.0,
                 write_conn_factory=_failing_tx,
@@ -1238,7 +1238,7 @@ async def test_qa_10_post_commit_invalidation_rollback_safety_and_outbox_crash_r
                 updated_data={"sla_hours": 12},
                 default_before={"sla_hours": 24},
                 actor={"id": str(uuid.uuid4()), "username": "qa.mlro", "role": "MLRO"},
-                now_utc=datetime.now(timezone.utc),
+                now_utc=datetime.now(UTC),
                 sla_hours=12,
                 edd_threshold=25000.0,
                 write_conn_factory=_tracking_tx,
@@ -1349,7 +1349,6 @@ async def test_qa_11_live_redis_30_way_stampede_lua_fencing_per_and_penetration(
         async def _ghost_db():
             nonlocal ghost_hits
             ghost_hits += 1
-            return None
 
         r_first = await cache.get_or_load(
             namespace=ns, tenant_id=DEFAULT_TENANT_ID, key="ghost_999",
