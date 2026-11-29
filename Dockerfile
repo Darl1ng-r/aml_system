@@ -9,6 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
+# Track latest Debian Bookworm security patches (hard-pinning breaks builds when deb12 security updates supersede older point versions)
+# hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     gcc \
@@ -42,6 +44,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc
 
 # Minimal runtime libs + unprivileged user with /usr/sbin/nologin (no curl, node, or bash shell)
+# Track latest Debian Bookworm security patches so Trivy OS CVE scans stay green
+# hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
     libgomp1 \
