@@ -71,6 +71,8 @@ spec:
           value: "100"
         - name: AML_APP_PASSWORD
           valueFrom: { secretKeyRef: { name: aml-secrets, key: AML_APP_PASSWORD } }
+        - name: AML_OUTBOX_WORKER_PASSWORD
+          valueFrom: { secretKeyRef: { name: aml-secrets, key: AML_OUTBOX_WORKER_PASSWORD } }
         - name: REDIS_PASSWORD
           valueFrom: { secretKeyRef: { name: aml-secrets, key: REDIS_PASSWORD } }
         - name: PII_ENCRYPTION_KEY

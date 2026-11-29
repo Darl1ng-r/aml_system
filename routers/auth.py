@@ -70,7 +70,7 @@ def _hash_token_for_key(raw_token: str) -> str:
 
 def set_auth_cookies(response: Response, access_token: str, refresh_token: str | None = None):
     """Sets secure HttpOnly cookies for browser web sessions."""
-    is_secure = bool(settings.enable_tls or settings.is_production)
+    is_secure = bool(settings.cookie_secure or settings.enable_tls or settings.is_hardened)
     response.set_cookie(
         key="access_token",
         value=access_token,
@@ -94,7 +94,7 @@ def set_auth_cookies(response: Response, access_token: str, refresh_token: str |
 
 def clear_auth_cookies(response: Response):
     """Clears authentication cookies on logout with matching security attributes."""
-    is_secure = bool(settings.enable_tls or settings.is_production)
+    is_secure = bool(settings.cookie_secure or settings.enable_tls or settings.is_hardened)
     response.delete_cookie(
         key="access_token",
         path="/",

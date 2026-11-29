@@ -50,7 +50,7 @@
       </div>
 
       <div class="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2 font-mono text-xs">
-        <button onclick="window.location.reload()" class="w-full sm:w-auto px-5 py-2.5 rounded-lg font-semibold text-white bg-[#1B1F2B] hover:bg-[#2B3040] transition">
+        <button id="retry-operation-btn" type="button" class="w-full sm:w-auto px-5 py-2.5 rounded-lg font-semibold text-white bg-[#1B1F2B] hover:bg-[#2B3040] transition">
           Retry Operation
         </button>
         <a href="/" class="w-full sm:w-auto px-5 py-2.5 rounded-lg font-semibold text-[#1B1F2B] bg-[#ECE7DD] hover:bg-[#E2DDD1] border border-[#DAD3C3] transition">
@@ -69,6 +69,10 @@
   <script>
     document.addEventListener('DOMContentLoaded', () => {
       if (window.lucide) lucide.createIcons();
+      const retryBtn = document.getElementById('retry-operation-btn');
+      if (retryBtn) {
+        retryBtn.addEventListener('click', () => window.location.reload());
+      }
       // Inspect URL parameters for correlation ID if supplied
       const params = new URLSearchParams(window.location.search);
       const cid = params.get('correlation_id');

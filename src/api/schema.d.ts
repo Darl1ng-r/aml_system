@@ -364,6 +364,7 @@ export interface Schemas {
 export type ApiEndpoints = {
   "/": "GET";
   "/.well-known/jwks.json": "GET";
+  "/.well-known/security.txt": "GET";
   "/admin/health": "GET";
   "/admin/ml-governance": "GET";
   "/admin/rules": "GET";

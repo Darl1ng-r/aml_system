@@ -2607,6 +2607,23 @@
         ]
       }
     },
+    "/.well-known/security.txt": {
+      "get": {
+        "description": "RFC 9116 vulnerability disclosure metadata for security researchers.",
+        "operationId": "read_security_txt__well_known_security_txt_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read Security Txt"
+      }
+    },
     "/admin/health": {
       "get": {
         "description": "Server-side cookie authentication guard for Admin System Health.",
@@ -15800,6 +15817,11 @@
         "operationId": "read_landing_landing_get",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
             "description": "Successful Response"
           }
         },
@@ -15811,6 +15833,11 @@
         "operationId": "read_login_login_get",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
             "description": "Successful Response"
           }
         },
@@ -16008,6 +16035,11 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
             "description": "Successful Response"
           },
           "422": {

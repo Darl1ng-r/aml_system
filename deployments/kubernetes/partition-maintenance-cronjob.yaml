@@ -60,9 +60,9 @@ spec:
             - name: PGBOUNCER_ENABLED
               value: "false"
             - name: POSTGRES_USER
-              value: "postgres"
-            - name: POSTGRES_PASSWORD
-              valueFrom: { secretKeyRef: { name: aml-secrets, key: POSTGRES_PASSWORD } }
+              value: "aml_outbox_worker"
+            - name: AML_OUTBOX_WORKER_PASSWORD
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: AML_OUTBOX_WORKER_PASSWORD } }
             - name: OUTBOX_PARTITIONS_WEEKS_AHEAD
               value: "8"
             - name: AUDIT_PARTITIONS_MONTHS_AHEAD

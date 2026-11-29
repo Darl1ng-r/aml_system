@@ -21,6 +21,8 @@ data:
   TRUSTED_PROXY_CIDRS: "10.244.0.0/16,127.0.0.1/32"
   ENABLE_TLS: "true"
   STRICT_MTLS: "true"
+  COOKIE_SECURE: "true"
+  SECURITY_CONTACT: "mailto:security@aml.example.com"
   WEB_CONCURRENCY: "2"
   RUN_EMBEDDED_WORKER: "false"
   # P0-01 / P0-10: Production S3 evidence locker & explicit FinCEN transport

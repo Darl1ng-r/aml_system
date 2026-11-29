@@ -19,6 +19,7 @@ Starlette `BaseHTTPMiddleware` stream-buffering overhead:
 
 from __future__ import annotations
 
+import re
 import secrets
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
@@ -28,14 +29,21 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from config import settings
 
 # Exact SRI-pinned external CDN assets used by static/index.html & static/network.html
+# plus Cloudflare Turnstile bot-verification script/iframe origin for /login in production.
+_TURNSTILE_ORIGIN = "https://challenges.cloudflare.com"
+_TURNSTILE_SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js"
+
 _PINNED_SCRIPT_CDNS = (
     "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js "
-    "https://unpkg.com/vis-network@10.1.2/standalone/umd/vis-network.min.js"
+    "https://unpkg.com/vis-network@10.1.2/standalone/umd/vis-network.min.js "
+    f"{_TURNSTILE_SCRIPT_SRC}"
 )
 _PINNED_STYLE_CDNS = (
     "https://fonts.googleapis.com "
     "https://unpkg.com/vis-network@10.1.2/styles/vis-network.min.css"
 )
+
+_SCRIPT_TAG_NO_NONCE_RE = re.compile(r"<script\b(?![^>]*\bnonce=)", re.IGNORECASE)
 
 # Locked-down machine/API CSP: zero 'unsafe-inline', zero third-party CDNs
 API_CSP = (
@@ -51,7 +59,8 @@ DEFAULT_CSP = (
     f"script-src 'self' 'unsafe-inline' {_PINNED_SCRIPT_CDNS}; "
     f"style-src 'self' 'unsafe-inline' {_PINNED_STYLE_CDNS}; "
     "font-src 'self' https://fonts.gstatic.com; "
-    "connect-src 'self' ws: wss:; "
+    f"connect-src 'self' ws: wss: {_TURNSTILE_ORIGIN}; "
+    f"frame-src {_TURNSTILE_ORIGIN}; "
     "img-src 'self' data: blob:; "
     "worker-src 'self' blob:; "
     "child-src 'none'; "
@@ -67,7 +76,8 @@ HARDENED_CSP = (
     f"script-src 'self' 'unsafe-inline' {_PINNED_SCRIPT_CDNS}; "
     f"style-src 'self' 'unsafe-inline' {_PINNED_STYLE_CDNS}; "
     "font-src 'self' https://fonts.gstatic.com; "
-    "connect-src 'self' wss:; "
+    f"connect-src 'self' wss: {_TURNSTILE_ORIGIN}; "
+    f"frame-src {_TURNSTILE_ORIGIN}; "
     "img-src 'self' data: blob:; "
     "worker-src 'self' blob:; "
     "child-src 'none'; "
@@ -83,6 +93,13 @@ _API_CSP_PREFIXES = ("/api/", "/health", "/.well-known/", "/metrics")
 
 def _is_api_or_machine_path(path: str) -> bool:
     return path == "/health" or path == "/metrics" or path.startswith(_API_CSP_PREFIXES)
+
+
+def stamp_csp_nonce(html_content: str, nonce: str) -> str:
+    """Stamps a per-request cryptographic CSP nonce onto every `<script>` tag lacking one."""
+    if not nonce or not html_content:
+        return html_content
+    return _SCRIPT_TAG_NO_NONCE_RE.sub(f'<script nonce="{nonce}"', html_content)
 
 
 def build_nonce_enforced_csp(base_csp: str, nonce: str) -> str:

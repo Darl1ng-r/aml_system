@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     postgres_user: str = "aml_app"
     postgres_password: str = ""
     aml_app_password: str = ""
+    aml_outbox_worker_password: str = ""
     postgres_pool_min_size: int = 2
     postgres_pool_max_size: int = 15
     postgres_replica_pool_max_size: int = 4
@@ -149,9 +150,14 @@ class Settings(BaseSettings):
     # Mutual TLS (mTLS) & In-Transit Encryption Settings
     enable_tls: bool = False
     strict_mtls: bool = False
+    cookie_secure: bool = False
     tls_ca_cert: str | None = None
     tls_client_cert: str | None = None
     tls_client_key: str | None = None
+
+    # RFC 9116 /.well-known/security.txt disclosure metadata
+    security_contact: str = "mailto:security@aml-sentinel.example.com"
+    security_pgp_key_url: str = ""
 
     # Internal API Gateway verification secret
     internal_gateway_secret: str = "aml-internal-gateway-secret-dev-only"
@@ -215,6 +221,7 @@ class Settings(BaseSettings):
             ("neo4j_password", self.neo4j_password),
             ("elastic_password", self.elastic_password),
             ("aml_app_password", self.aml_app_password),
+            ("aml_outbox_worker_password", self.aml_outbox_worker_password),
             ("redis_password", self.redis_password),
             ("turnstile_secret_key", self.turnstile_secret_key),
         ]
@@ -295,6 +302,11 @@ class Settings(BaseSettings):
                 raise ValueError("CRITICAL: ENABLE_TLS=false is forbidden in production environment!")
             self.enable_tls = True
 
+        # Enforce Secure cookies across all hardened environments (production & staging)
+        if "cookie_secure" in self.model_fields_set and not self.cookie_secure:
+            raise ValueError("CRITICAL: COOKIE_SECURE=false is forbidden in hardened environments!")
+        self.cookie_secure = True
+
         # Fail-Closed: Production & staging must NEVER run in offline development mode or allow public signup
         self.allow_offline_dev = False
         self.allow_public_signup = False
@@ -318,7 +330,12 @@ POSTGRES_PASSWORD = (
 )
 _PG_USER_ENC = quote_plus(POSTGRES_USER)
 _PG_PASS_ENC = quote_plus(POSTGRES_PASSWORD)
-_PG_SSL_SUFFIX = "?sslmode=require" if settings.enable_tls else ""
+if settings.enable_tls and (settings.strict_mtls or settings.tls_ca_cert):
+    _PG_SSL_SUFFIX = "?sslmode=verify-full"
+elif settings.enable_tls:
+    _PG_SSL_SUFFIX = "?sslmode=require"
+else:
+    _PG_SSL_SUFFIX = ""
 POSTGRES_URL = f"postgresql://{_PG_USER_ENC}:{_PG_PASS_ENC}@{POSTGRES_HOST}:{POSTGRES_PORT}/{POSTGRES_DB}{_PG_SSL_SUFFIX}"
 POSTGRES_REPLICA_URL = f"postgresql://{_PG_USER_ENC}:{_PG_PASS_ENC}@{POSTGRES_REPLICA_HOST}:{POSTGRES_REPLICA_PORT}/{POSTGRES_DB}{_PG_SSL_SUFFIX}"
 

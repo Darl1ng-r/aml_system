@@ -619,11 +619,46 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         headers=resp_headers,
     )
 
+_PUBLIC_HTML_CACHE: dict[tuple[str, float], str] = {}
+
+
+def _serve_public_html_page(
+    request: Request,
+    static_file_path: str,
+    *,
+    status_code: int = 200,
+    headers: Optional[dict[str, str]] = None,
+) -> HTMLResponse:
+    """
+    Serves public/error HTML pages with per-request cryptographic CSP nonces stamped onto
+    every `<script>` element (`script-src-elem 'self' 'nonce-...'`), cached by file mtime.
+    """
+    from services.security_headers import stamp_csp_nonce
+
+    mtime = os.path.getmtime(static_file_path)
+    cache_key = (static_file_path, mtime)
+    raw_html = _PUBLIC_HTML_CACHE.get(cache_key)
+    if raw_html is None:
+        with open(static_file_path, "r", encoding="utf-8") as fh:
+            raw_html = fh.read()
+        if len(_PUBLIC_HTML_CACHE) > 32:
+            _PUBLIC_HTML_CACHE.clear()
+        _PUBLIC_HTML_CACHE[cache_key] = raw_html
+
+    rendered_html = raw_html
+    csp_nonce = getattr(request.state, "csp_nonce", None)
+    if csp_nonce:
+        rendered_html = stamp_csp_nonce(rendered_html, csp_nonce)
+        request.state.csp_nonce_applied = True
+
+    return HTMLResponse(content=rendered_html, status_code=status_code, headers=headers)
+
+
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     accept = request.headers.get("accept", "")
     if exc.status_code == 404 and MIME_TEXT_HTML in accept and os.path.exists("static/404.html"):
-        return FileResponse("static/404.html", status_code=404)
+        return _serve_public_html_page(request, "static/404.html", status_code=404)
     correlation_id = correlation_id_var.get("")
     trace_id = get_current_trace_id()
     merged_headers = dict(getattr(exc, "headers", None) or {})
@@ -653,7 +688,8 @@ async def global_exception_handler(request: Request, exc: Exception):
         err_headers = {"X-Correlation-ID": correlation_id}
         if trace_id:
             err_headers["X-Trace-ID"] = trace_id
-        return FileResponse(
+        return _serve_public_html_page(
+            request,
             "static/500.html",
             status_code=500,
             headers=err_headers,
@@ -677,6 +713,36 @@ def read_robots():
 def read_sitemap():
     return FileResponse("static/sitemap.xml", media_type="application/xml")
 
+@app.get("/.well-known/security.txt")
+def read_security_txt(request: Request):
+    """RFC 9116 vulnerability disclosure metadata for security researchers."""
+    from datetime import datetime, timedelta, timezone
+    from fastapi.responses import PlainTextResponse
+
+    base_url = (getattr(settings, "public_base_url", "") or str(request.base_url)).rstrip("/")
+    contact = (getattr(settings, "security_contact", "") or "mailto:security@aml-sentinel.example.com").strip()
+    pgp_url = (getattr(settings, "security_pgp_key_url", "") or "").strip()
+    expires_utc = (datetime.now(timezone.utc) + timedelta(days=180)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    lines = [
+        f"Contact: {contact}",
+        f"Expires: {expires_utc}",
+        "Preferred-Languages: en",
+        f"Canonical: {base_url}/.well-known/security.txt",
+        f"Policy: {base_url}/.well-known/security.txt",
+    ]
+    if pgp_url:
+        lines.append(f"Encryption: {pgp_url}")
+    body = "\n".join(lines) + "\n"
+    return PlainTextResponse(
+        content=body,
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "CDN-Cache-Control": "public, max-age=86400",
+        },
+    )
+
 @app.get("/")
 def read_root(request: Request):
     accept = request.headers.get("accept", "")
@@ -686,11 +752,11 @@ def read_root(request: Request):
             "service": "AML Platform Ingestion Gateway",
             "version": "1.0.0"
         }
-    return FileResponse("static/landing.html")
+    return _serve_public_html_page(request, "static/landing.html")
 
-@app.get("/landing", response_class=FileResponse)
-def read_landing():
-    return FileResponse("static/landing.html")
+@app.get("/landing")
+def read_landing(request: Request):
+    return _serve_public_html_page(request, "static/landing.html")
 
 SENTINEL_ASSET_VERSION = "20261125-cp1"
 _TOPBAR_PARTIAL_PATH = "static/partials/topbar.html"
@@ -804,13 +870,8 @@ def _serve_authenticated_page(
     # enforces `script-src-elem 'self' 'nonce-...'` without breaking cached template composition.
     csp_nonce = getattr(request.state, "csp_nonce", None)
     if csp_nonce:
-        import re as _re
-        rendered_html = _re.sub(
-            r"<script\b(?![^>]*\bnonce=)",
-            f'<script nonce="{csp_nonce}"',
-            rendered_html,
-            flags=_re.IGNORECASE,
-        )
+        from services.security_headers import stamp_csp_nonce
+        rendered_html = stamp_csp_nonce(rendered_html, csp_nonce)
         request.state.csp_nonce_applied = True
 
     return HTMLResponse(content=rendered_html, headers=headers)
@@ -821,14 +882,14 @@ def read_dashboard(request: Request):
     """Server-side cookie authentication guard for compliance dashboard."""
     return _serve_authenticated_page(request, "static/index.html", active_nav="investigations", header_class="topbar")
 
-@app.get(LOGIN_ROUTE, response_class=FileResponse)
-def read_login():
-    return FileResponse("static/login.html")
+@app.get(LOGIN_ROUTE)
+def read_login(request: Request):
+    return _serve_public_html_page(request, "static/login.html")
 
-@app.get("/rfi/{token}", response_class=FileResponse)
-def read_external_rfi_portal(token: str):
+@app.get("/rfi/{token}")
+def read_external_rfi_portal(request: Request, token: str):
     """Public white-label Customer/RM RFI upload portal (token-gated via /api/v1/rfi/public/{token})."""
-    return FileResponse("static/rfi-portal.html")
+    return _serve_public_html_page(request, "static/rfi-portal.html")
 
 @app.get("/alerts/triage")
 @app.get("/triage")
