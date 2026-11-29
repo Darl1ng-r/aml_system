@@ -23,6 +23,7 @@ from repositories.case_repo import (
     fetch_case_evidence_for_download_repo,
     insert_case_evidence_atomic,
     list_case_evidence_repo,
+    resolve_case_uuid_tx as _resolve_case_uuid,  # noqa: F401 — retained for test mock patches
     verify_case_exists_for_evidence_repo,
 )
 from services.auth import RoleChecker, enforce_tenant_data_scope

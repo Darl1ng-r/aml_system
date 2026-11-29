@@ -14,6 +14,7 @@ import hashlib
 import os
 import stat
 import sys
+import tempfile
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -60,7 +61,7 @@ def main() -> None:
     parser.add_argument(
         "--out",
         type=str,
-        default="/tmp/jwt_private.pem",
+        default=os.path.join(tempfile.gettempdir(), "jwt_private.pem"),
         help="Output path for generated RSA private key PEM",
     )
     parser.add_argument(

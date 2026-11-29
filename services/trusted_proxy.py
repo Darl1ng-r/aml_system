@@ -103,7 +103,7 @@ def get_trusted_client_ip(request: Request, trusted_networks=None) -> str:
     nets = get_effective_trusted_networks(trusted_networks)
     if not request.client or not getattr(request.client, "host", None):
         # Never default missing client peer to trusted loopback 127.0.0.1
-        return "0.0.0.0"
+        return "0.0.0.0"  # nosec B104  # untrusted IPv4 sentinel string, not a socket bind
     peer_ip = request.client.host
 
     if not is_ip_trusted(peer_ip, nets):

@@ -33,7 +33,7 @@ def _safe_fromstring(xml_content: str) -> ET.Element:
         raise ValueError("Unsafe XML rejected: DOCTYPE and ENTITY declarations are forbidden (XXE protection).")
     if _SafeET is not None:
         return _SafeET.fromstring(xml_content)
-    return ET.fromstring(xml_content)
+    return ET.fromstring(xml_content)  # nosec B314  # DTD/ENTITY declarations rejected above
 
 
 def _parse_iso_wire_timestamp(raw_ts: str) -> str:

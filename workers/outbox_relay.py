@@ -16,6 +16,7 @@ import logging
 import os
 import signal
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -25,7 +26,10 @@ from database.postgres import close_db_pool, init_db_pool
 from observability.logging import setup_json_logging
 
 logger = logging.getLogger("aml.outbox_relay_worker")
-HEARTBEAT_FILE = os.getenv("WORKER_HEARTBEAT_FILE", "/tmp/outbox_relay.hb")
+HEARTBEAT_FILE = os.getenv(
+    "WORKER_HEARTBEAT_FILE",
+    os.path.join(tempfile.gettempdir(), "outbox_relay.hb"),
+)
 
 
 async def _heartbeat_loop(shutdown_event: asyncio.Event) -> None:

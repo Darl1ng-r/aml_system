@@ -226,7 +226,11 @@ def validate_regulatory_xml(xml_str: str, fiu_format: str | None = None) -> Tupl
         return False, ["Security violation: XML DOCTYPE / ENTITY declarations (XXE) are strictly forbidden."]
 
     try:
-        root = ET.fromstring(xml_str)
+        try:
+            from defusedxml import ElementTree as _SafeET  # type: ignore
+            root = _SafeET.fromstring(xml_str)
+        except ImportError:
+            root = ET.fromstring(xml_str)  # nosec B314  # DTD/ENTITY declarations rejected above
     except ET.ParseError as exc:
         return False, [f"Malformed XML syntax: {exc}"]
 

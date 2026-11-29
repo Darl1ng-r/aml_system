@@ -104,7 +104,7 @@ def _safe_parse_xml_root(content: bytes):
         from defusedxml import ElementTree as SafeET  # type: ignore
         return SafeET.fromstring(content)
     except ImportError:
-        return ET.fromstring(content)
+        return ET.fromstring(content)  # nosec B314  # DTD/ENTITY declarations rejected above
 
 
 async def _fetch_feed_content(url: str, client=None) -> bytes | None:

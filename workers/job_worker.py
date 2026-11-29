@@ -15,6 +15,7 @@ import logging
 import os
 import signal
 import sys
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from enum import StrEnum
@@ -193,7 +194,10 @@ async def main() -> None:
     await VaultSecretsLoader.bootstrap()
     await init_db_pool()
 
-    heartbeat_path = os.getenv("WORKER_HEARTBEAT_FILE", "/tmp/job_worker.hb")
+    heartbeat_path = os.getenv(
+        "WORKER_HEARTBEAT_FILE",
+        os.path.join(tempfile.gettempdir(), "job_worker.hb"),
+    )
     shutdown_event = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
