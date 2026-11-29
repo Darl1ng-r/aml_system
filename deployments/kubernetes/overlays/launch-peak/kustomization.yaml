@@ -1,0 +1,54 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Launch-Peak Pre-Warm Kustomize Overlay (10,000+ Concurrent User Spike Ready)
+# ════════════════════════════════════════════════════════════════════════════
+# Apply ahead of public launch / press spike to eliminate the 60-90s cold HPA
+# scale-out delay:
+#   kubectl apply -k deployments/kubernetes/overlays/launch-peak
+# Revert to baseline production autoscaling after traffic stabilizes:
+#   kubectl apply -k deployments/kubernetes/overlays/prod
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: aml-system
+resources:
+  - ../prod
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: aml-fastapi-app
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 6
+  - target:
+      group: autoscaling
+      version: v2
+      kind: HorizontalPodAutoscaler
+      name: aml-fastapi-hpa
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 6
+      - op: replace
+        path: /spec/behavior/scaleUp/stabilizationWindowSeconds
+        value: 15
+      - op: replace
+        path: /spec/behavior/scaleUp/policies
+        value:
+          - type: Percent
+            value: 100
+            periodSeconds: 30
+          - type: Pods
+            value: 6
+            periodSeconds: 30
+  - target:
+      group: policy
+      version: v1
+      kind: PodDisruptionBudget
+      name: aml-fastapi-pdb
+    patch: |-
+      - op: replace
+        path: /spec/minAvailable
+        value: 4

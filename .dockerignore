@@ -41,4 +41,4 @@ storage/
 load_test_k6.js
 locustfile.py
 playwright.config.*
-package-lock.json
+static/dist/

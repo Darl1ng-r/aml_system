@@ -4,10 +4,12 @@
   "private": true,
   "description": "Institutional AML Sentinel System",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:assets": "node scripts/build_frontend_assets.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.6.3"
   }
 }

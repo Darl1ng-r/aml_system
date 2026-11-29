@@ -22,6 +22,21 @@ spec:
     authenticated_origin_pulls_mtls: true
     origin_shield_enabled: true
   cache_rules:
+    - id: immutable-hashed-dist-and-fonts
+      priority: 5
+      match:
+        any_of:
+          - path_prefix: "/static/dist/"
+          - path_prefix: "/static/fonts/"
+        methods: ["GET", "HEAD"]
+      action: CACHE
+      edge_ttl_seconds: 31536000
+      browser_ttl_seconds: 31536000
+      respect_origin_cdn_cache_control: true
+      cache_key_ignore_cookies: true
+      enforce_response_headers:
+        Cache-Control: "public, max-age=31536000, immutable"
+        CDN-Cache-Control: "public, max-age=31536000, immutable"
     - id: immutable-versioned-static-assets
       priority: 10
       match:
@@ -43,6 +58,19 @@ spec:
       stale_while_revalidate_seconds: 60
       respect_origin_cdn_cache_control: true
       cache_key_ignore_cookies: true
+    - id: public-security-txt-and-seo-files
+      priority: 25
+      match:
+        any_of:
+          - exact_path: "/.well-known/security.txt"
+          - exact_path: "/robots.txt"
+          - exact_path: "/sitemap.xml"
+        methods: ["GET", "HEAD"]
+      action: CACHE
+      edge_ttl_seconds: 86400
+      browser_ttl_seconds: 3600
+      respect_origin_cdn_cache_control: true
+      cache_key_ignore_cookies: true
     - id: public-oidc-jwks
       priority: 30
       match:
@@ -53,6 +81,20 @@ spec:
       stale_while_revalidate_seconds: 60
       respect_origin_cdn_cache_control: true
       cache_key_ignore_cookies: true
+    - id: public-landing-edge-offload-anonymous
+      priority: 35
+      match:
+        any_of:
+          - exact_path: "/"
+          - exact_path: "/landing"
+        methods: ["GET", "HEAD"]
+        cookie_absent: "access_token"
+        header_absent: "Authorization"
+      action: CACHE
+      edge_ttl_seconds: 60
+      stale_while_revalidate_seconds: 300
+      cache_key_ignore_cookies: true
+      edge_worker_csp_nonce_rewrite: true
     - id: bypass-all-api-pii-endpoints
       priority: 100
       match:

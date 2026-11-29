@@ -21,7 +21,9 @@ from services.trusted_proxy import TrustedProxyMiddleware
 from services.csrf import CSRFProtectionMiddleware
 import asyncio
 import hmac
+import json
 import logging
+import re
 
 # ── Structured JSON logging (called early; re-applied after Alembic in startup) ──
 setup_json_logging(level=logging.INFO)
@@ -557,14 +559,81 @@ app.include_router(risk_appetite.router)
 app.include_router(jobs.router)
 
 # Mount static files directory for dashboard styling and frontend client logic
+_ASSET_MANIFEST_PATH = "static/dist/asset-manifest.json"
+_ASSET_MANIFEST_CACHE: dict = {"mtime": -1.0, "data": {}}
+_HTML_STATIC_ASSET_RE = re.compile(
+    r"""(?P<attr>\b(?:href|src))=(?P<quote>["'])/static/(?P<path>[^"'?]+)(?:\?[^"']*)?(?P=quote)"""
+)
+
+
+def _load_asset_manifest() -> dict:
+    """Loads minified content-hashed asset manifest (`static/dist/asset-manifest.json`), cached by mtime."""
+    try:
+        mtime = os.path.getmtime(_ASSET_MANIFEST_PATH)
+    except OSError:
+        return {}
+    if _ASSET_MANIFEST_CACHE["mtime"] == mtime:
+        return _ASSET_MANIFEST_CACHE["data"]
+    try:
+        with open(_ASSET_MANIFEST_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        _ASSET_MANIFEST_CACHE["mtime"] = mtime
+        _ASSET_MANIFEST_CACHE["data"] = data if isinstance(data, dict) else {}
+    except Exception as exc:
+        logger.warning(f"Failed to load frontend asset manifest {_ASSET_MANIFEST_PATH}: {exc}")
+        return {}
+    return _ASSET_MANIFEST_CACHE["data"]
+
+
+def _rewrite_html_asset_urls(html_content: str, *, exclude_assets: frozenset[str] = frozenset()) -> str:
+    """Rewrites `/static/<asset>` references to content-hashed `/static/dist/<name>.<hash>.min.*` URLs."""
+    assets = _load_asset_manifest().get("assets") or {}
+    if not assets:
+        return html_content
+
+    def _replace(match: re.Match) -> str:
+        rel_path = match.group("path")
+        if rel_path in exclude_assets:
+            return match.group(0)
+        entry = assets.get(rel_path)
+        if not entry or not entry.get("url"):
+            return match.group(0)
+        dist_fs_path = os.path.join("static", entry["dist"])
+        if not os.path.exists(dist_fs_path):
+            return match.group(0)
+        attr = match.group("attr")
+        quote = match.group("quote")
+        return f"{attr}={quote}{entry['url']}{quote}"
+
+    return _HTML_STATIC_ASSET_RE.sub(_replace, html_content)
+
+
 class VersionedStaticFiles(StaticFiles):
-    """Serves versioned static assets (?v=...) with immutable caching to eliminate 304 stalls during page navigation."""
+    """
+    Serves content-hashed (`/static/dist/*`), WOFF2 font (`/static/fonts/*.woff2`),
+    and versioned (`?v=...`) static assets with 1-year immutable CDN/browser caching,
+    and transparently serves minified bundles from `static/dist/` when available.
+    """
 
     async def get_response(self, path: str, scope):
-        response = await super().get_response(path, scope)
+        normalized = path.lstrip("/")
+        resolved_path = normalized
+        assets = _load_asset_manifest().get("assets") or {}
+        entry = assets.get(normalized)
+        if entry and entry.get("dist"):
+            candidate = entry["dist"]
+            if os.path.exists(os.path.join(self.directory, candidate)):
+                resolved_path = candidate
+
+        response = await super().get_response(resolved_path, scope)
         if response.status_code == 200:
             qs = (scope.get("query_string") or b"").decode("latin-1")
-            if "v=" in qs:
+            is_immutable = (
+                normalized.startswith("dist/")
+                or (normalized.startswith("fonts/") and normalized.endswith(".woff2"))
+                or "v=" in qs
+            )
+            if is_immutable:
                 response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
                 response.headers["CDN-Cache-Control"] = "public, max-age=31536000, immutable"
             else:
@@ -619,7 +688,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         headers=resp_headers,
     )
 
-_PUBLIC_HTML_CACHE: dict[tuple[str, float], str] = {}
+_PUBLIC_HTML_CACHE: dict[tuple[str, float, float], str] = {}
 
 
 def _serve_public_html_page(
@@ -630,17 +699,19 @@ def _serve_public_html_page(
     headers: Optional[dict[str, str]] = None,
 ) -> HTMLResponse:
     """
-    Serves public/error HTML pages with per-request cryptographic CSP nonces stamped onto
-    every `<script>` element (`script-src-elem 'self' 'nonce-...'`), cached by file mtime.
+    Serves public/error HTML pages with minified content-hashed asset URLs and
+    per-request cryptographic CSP nonces stamped onto every `<script>` element
+    (`script-src-elem 'self' 'nonce-...'`), cached by `(file_mtime, manifest_mtime)`.
     """
     from services.security_headers import stamp_csp_nonce
 
     mtime = os.path.getmtime(static_file_path)
-    cache_key = (static_file_path, mtime)
+    manifest_mtime = os.path.getmtime(_ASSET_MANIFEST_PATH) if os.path.exists(_ASSET_MANIFEST_PATH) else 0.0
+    cache_key = (static_file_path, mtime, manifest_mtime)
     raw_html = _PUBLIC_HTML_CACHE.get(cache_key)
     if raw_html is None:
         with open(static_file_path, "r", encoding="utf-8") as fh:
-            raw_html = fh.read()
+            raw_html = _rewrite_html_asset_urls(fh.read())
         if len(_PUBLIC_HTML_CACHE) > 32:
             _PUBLIC_HTML_CACHE.clear()
         _PUBLIC_HTML_CACHE[cache_key] = raw_html
@@ -758,9 +829,10 @@ def read_root(request: Request):
 def read_landing(request: Request):
     return _serve_public_html_page(request, "static/landing.html")
 
-SENTINEL_ASSET_VERSION = "20261125-cp1"
+SENTINEL_ASSET_VERSION = _load_asset_manifest().get("build_hash") or "20261129-cp2"
 _TOPBAR_PARTIAL_PATH = "static/partials/topbar.html"
 _WORKSPACE_HTML_CACHE: dict[tuple, tuple[str, str]] = {}
+_HEAD_SNIPPET_ASSETS = frozenset({"style.css", "api-client.js", "sentinel-query.js", "sentinel-shell.js"})
 
 
 def _build_head_assets_snippet() -> str:
@@ -778,15 +850,25 @@ def _render_workspace_page(
     header_class: str = "header-nav",
 ) -> tuple[str, str]:
     """
-    Server-side composition of ONE shared topbar partial (`static/partials/topbar.html`)
-    and unified head assets into each workspace page, cached by `(page_mtime, partial_mtime)`.
+    Server-side composition of ONE shared topbar partial (`static/partials/topbar.html`),
+    unified head assets, and minified content-hashed bundle URLs into each workspace page,
+    cached by `(page_mtime, partial_mtime, manifest_mtime)`.
     Returns `(rendered_html, strong_etag)`.
     """
     import hashlib
 
     page_mtime = os.path.getmtime(static_file_path)
     partial_mtime = os.path.getmtime(_TOPBAR_PARTIAL_PATH) if os.path.exists(_TOPBAR_PARTIAL_PATH) else 0.0
-    cache_key = (static_file_path, active_nav or "", header_class, SENTINEL_ASSET_VERSION, page_mtime, partial_mtime)
+    manifest_mtime = os.path.getmtime(_ASSET_MANIFEST_PATH) if os.path.exists(_ASSET_MANIFEST_PATH) else 0.0
+    cache_key = (
+        static_file_path,
+        active_nav or "",
+        header_class,
+        SENTINEL_ASSET_VERSION,
+        page_mtime,
+        partial_mtime,
+        manifest_mtime,
+    )
 
     cached = _WORKSPACE_HTML_CACHE.get(cache_key)
     if cached is not None:
@@ -819,6 +901,7 @@ def _render_workspace_page(
 
         page_html = page_html.replace("<!-- @SENTINEL_TOPBAR -->", topbar_html.strip(), 1)
 
+    page_html = _rewrite_html_asset_urls(page_html, exclude_assets=_HEAD_SNIPPET_ASSETS)
     etag = f'"{hashlib.sha256(page_html.encode("utf-8")).hexdigest()[:24]}"'
 
     # Keep cache bounded if files are edited repeatedly during dev reloads
