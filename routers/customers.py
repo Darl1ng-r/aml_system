@@ -16,6 +16,7 @@ from database.elasticsearch_db import get_async_elasticsearch_client
 from database.neo4j_db import get_async_neo4j_driver
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from repositories.customer_privacy_repo import (
+    fetch_customer_activity_tx as _fetch_customer_activity,  # noqa: F401 — retained for test imports
     fetch_customer_dossier_db_repo,
     list_customers_repo,
     list_pkyc_rescreen_runs_repo,
