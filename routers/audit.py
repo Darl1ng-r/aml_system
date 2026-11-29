@@ -163,8 +163,18 @@ async def verify_audit_hash_chain(
         prev_hash = GENESIS_AUDIT_HASH
         genesis_hash = prev_hash
         persisted_hash_count = 0
+        unhashed_records = 0
 
         for r in rows:
+            stored_prev = r["prev_hash"] if "prev_hash" in r else None
+            stored_hash = r["record_hash"] if "record_hash" in r else None
+
+            # `record_audit_event_tx` chains strictly across rows with `record_hash IS NOT NULL`.
+            # Pre-migration / unhashed rows must not advance `prev_hash` and corrupt subsequent valid links.
+            if stored_prev is None and stored_hash is None:
+                unhashed_records += 1
+                continue
+
             raw_details = r["details"]
             if isinstance(raw_details, str):
                 try:
@@ -181,9 +191,6 @@ async def verify_audit_hash_chain(
                 resource_id=r["resource_id"],
                 details=raw_details,
             )
-
-            stored_prev = r["prev_hash"] if "prev_hash" in r else None
-            stored_hash = r["record_hash"] if "record_hash" in r else None
 
             if stored_prev is not None and stored_prev != prev_hash:
                 return {
@@ -215,6 +222,7 @@ async def verify_audit_hash_chain(
             "status": "VALID",
             "verified_records": len(rows),
             "persisted_hashes_verified": persisted_hash_count,
+            "unhashed_legacy_records": unhashed_records,
             "genesis_hash": genesis_hash,
             "chain_head": prev_hash,
             "tampered": False,

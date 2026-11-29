@@ -81,6 +81,9 @@ def decode_keyset_cursor(
             row_id = uuid.UUID(raw_id)
         elif effective_type == "int":
             row_id = int(raw_id)
+            # Enforce PostgreSQL signed BIGINT (int64) non-negative primary key bounds
+            if row_id < 0 or row_id > 9_223_372_036_854_775_807:
+                raise ValueError("Cursor integer id out of BIGINT range")
         else:
             row_id = raw_id
         return sort_ts, row_id

@@ -126,20 +126,26 @@ class RequestBodySizeLimitMiddleware:
 
         # Streaming byte-counter wrapper to defeat chunked Transfer-Encoding bypasses
         bytes_received = 0
+        limit_exceeded = False
         response_started = False
 
         async def bounded_receive() -> Message:
-            nonlocal bytes_received
+            nonlocal bytes_received, limit_exceeded
             message = await receive()
             if message.get("type") == "http.request":
                 chunk = message.get("body") or b""
                 bytes_received += len(chunk)
                 if bytes_received > max_bytes:
+                    limit_exceeded = True
                     raise _PayloadTooLargeError()
             return message
 
         async def tracking_send(message: Message) -> None:
             nonlocal response_started
+            if limit_exceeded:
+                # Suppress inner framework 400 error if FastAPI swallowed _PayloadTooLargeError
+                # while reading the body stream; we emit canonical 413 below instead.
+                return
             if message.get("type") == "http.response.start":
                 response_started = True
             await send(message)
@@ -147,9 +153,11 @@ class RequestBodySizeLimitMiddleware:
         try:
             await self.app(scope, bounded_receive, tracking_send)
         except _PayloadTooLargeError:
-            if not response_started:
-                await _send_json_error(
-                    send,
-                    413,
-                    f"Request payload too large (limit: {max_bytes // (1024 * 1024)} MB).",
-                )
+            limit_exceeded = True
+
+        if limit_exceeded and not response_started:
+            await _send_json_error(
+                send,
+                413,
+                f"Request payload too large (limit: {max_bytes // (1024 * 1024)} MB).",
+            )

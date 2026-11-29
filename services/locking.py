@@ -192,6 +192,15 @@ async def _persist_and_validate_db_lock(
                     "locked_by_name": holder_row["locked_by_name"],
                     "expires_at": holder_row["expires_at"].isoformat() if holder_row["expires_at"] else None,
                 }
+            # Fail closed: UPSERT returned NULL (e.g. PK conflict owned by another tenant under RLS
+            # or concurrent contention) — NEVER report a phantom lock acquisition!
+            return False, {
+                "resource_type": res_type,
+                "resource_id": str(resource_id),
+                "locked_by": "unavailable",
+                "locked_by_name": "another active holder",
+                "expires_at": None,
+            }
     return True, None
 
 

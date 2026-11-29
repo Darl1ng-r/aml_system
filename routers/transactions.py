@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -57,6 +58,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/transactions", tags=["Transactions"])
 
 
+_TX_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+
 class TransactionRequest(BaseModel):
     sender_account: str = Field(..., min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_-]+$")
     receiver_account: str = Field(..., min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_-]+$")
@@ -67,7 +71,7 @@ class TransactionRequest(BaseModel):
     merchant: str | None = Field(None, max_length=100)
     device: str | None = Field(None, max_length=100)
     channel: str | None = Field(None, max_length=50)
-    idempotency_key: str | None = Field(None, max_length=128)
+    idempotency_key: str | None = Field(None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]{1,128}$")
 
     @field_validator("amount", mode="before")
     @classmethod
@@ -120,6 +124,11 @@ async def _check_tx_idempotency(
     raw_key = await extract_idempotency_key(request, body_key)
     if not raw_key:
         return None, None, None
+    if not _TX_IDEMPOTENCY_KEY_RE.match(raw_key):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid 'Idempotency-Key' format: expected 1-128 ASCII URL-safe characters.",
+        )
     scoped_key = f"{scope}:{raw_key}"
     body_hash = _hash_tx_request(payload)
     is_cached, cached_val = await check_idempotency(

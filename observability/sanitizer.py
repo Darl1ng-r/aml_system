@@ -46,20 +46,18 @@ def sanitize_text(val: Any) -> Any:
     return cleaned.strip()
 
 
+def _sanitize_value(val: Any) -> Any:
+    if isinstance(val, str):
+        return sanitize_text(val)
+    if isinstance(val, dict):
+        return {k: _sanitize_value(v) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_sanitize_value(item) for item in val]
+    if isinstance(val, tuple):
+        return tuple(_sanitize_value(item) for item in val)
+    return val
+
+
 def sanitize_model_dict(data: dict) -> dict:
-    """Recursively sanitizes all string fields in a dictionary."""
-    sanitized = {}
-    for key, val in data.items():
-        if isinstance(val, str):
-            sanitized[key] = sanitize_text(val)
-        elif isinstance(val, dict):
-            sanitized[key] = sanitize_model_dict(val)
-        elif isinstance(val, list):
-            sanitized[key] = [
-                sanitize_text(item) if isinstance(item, str)
-                else (sanitize_model_dict(item) if isinstance(item, dict) else item)
-                for item in val
-            ]
-        else:
-            sanitized[key] = val
-    return sanitized
+    """Recursively sanitizes all string fields in a dictionary, including nested lists and dicts."""
+    return {key: _sanitize_value(val) for key, val in data.items()}

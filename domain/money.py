@@ -124,10 +124,11 @@ def to_decimal(
     allow_negative: bool = True,
     allow_zero: bool = True,
     field_name: str = "amount",
+    max_magnitude: Decimal | None = MAX_MONEY_MAGNITUDE,
 ) -> Decimal:
     """
     Strictly parses an exact Decimal from str, int, Decimal, or finite float.
-    Rejects booleans, NaN, ±Infinity, and non-numeric strings.
+    Rejects booleans, NaN, ±Infinity, extreme exponents, and non-numeric strings.
     """
     if isinstance(value, bool) or value is None:
         raise InvalidMoneyError(f"{field_name} must be a finite numeric value, got {value!r}")
@@ -152,6 +153,10 @@ def to_decimal(
 
     if not dec.is_finite():
         raise InvalidMoneyError(f"{field_name} must be finite (got {dec})")
+    if max_magnitude is not None and abs(dec) > max_magnitude:
+        raise InvalidMoneyError(
+            f"{field_name} magnitude {dec} exceeds maximum ledger capacity ({max_magnitude})"
+        )
     if not allow_negative and dec < Decimal("0"):
         raise InvalidMoneyError(f"{field_name} cannot be negative (got {dec})")
     if not allow_zero and dec == Decimal("0"):

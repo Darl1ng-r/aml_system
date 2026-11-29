@@ -6,16 +6,28 @@ Generates regulatory XML filings conforming to the United Nations Office on Drug
 regulators for Suspicious Transaction Reports (STRs) and Suspicious Activity Reports (SARs).
 """
 
+import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP
 from typing import Any, Dict, Tuple, Union, List
+
+from domain.money import InvalidMoneyError, normalize_currency, quantize_amount, to_decimal
+
+# XML 1.0 forbids NUL and ASCII control chars outside TAB/LF/CR; also strip Trojan Source bidi overrides
+_XML_FORBIDDEN_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069\ufeff]")
+
+
+def _xml_safe_text(val: Any) -> str:
+    return _XML_FORBIDDEN_CHARS_RE.sub("", str(val if val is not None else ""))
 
 
 def _first_present(data: dict[str, Any], keys: list[str], default: Any) -> Any:
     for k in keys:
-        val = data.get(k)
-        if val is not None and val != "":
-            return val
+        if k in data:
+            val = data.get(k)
+            if val != "":
+                return val
     return default
 
 
@@ -94,6 +106,17 @@ def generate_goaml_xml(
     else:
         ts_str = str(ts)
 
+    # Strictly validate currency and finite non-negative Decimal amount (never lossy float())
+    try:
+        curr_code = normalize_currency(str(curr) if curr is not None else "EUR", default="EUR")
+        amt_dec = quantize_amount(
+            to_decimal(amt, allow_negative=False, allow_zero=True, field_name="amount_local"),
+            curr_code,
+            rounding=ROUND_HALF_UP,
+        )
+    except InvalidMoneyError as exc:
+        raise ValueError(f"Invalid goAML monetary payload: {exc}") from exc
+
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     root = ET.Element("report", {
@@ -102,42 +125,42 @@ def generate_goaml_xml(
     })
 
     # Header / Reporting Entity Metadata
-    ET.SubElement(root, "rentity_id").text = str(reporting_entity)
+    ET.SubElement(root, "rentity_id").text = _xml_safe_text(reporting_entity)
     ET.SubElement(root, "rentity_branch").text = "HEADQUARTERS"
-    ET.SubElement(root, "submission_code").text = str(submission_code)
-    ET.SubElement(root, "report_code").text = str(report_code)
-    ET.SubElement(root, "entity_reference").text = str(alert_id)
+    ET.SubElement(root, "submission_code").text = _xml_safe_text(submission_code)
+    ET.SubElement(root, "report_code").text = _xml_safe_text(report_code)
+    ET.SubElement(root, "entity_reference").text = _xml_safe_text(alert_id)
     ET.SubElement(root, "submission_date").text = now_iso
-    ET.SubElement(root, "currency_code_local").text = str(curr)
+    ET.SubElement(root, "currency_code_local").text = curr_code
 
     # Narrative & Reason
-    ET.SubElement(root, "reason").text = f"[{rule_name} | {threat} | Score: {score}] {narrative}"
+    ET.SubElement(root, "reason").text = _xml_safe_text(f"[{rule_name} | {threat} | Score: {score}] {narrative}")
     ET.SubElement(root, "action").text = "TRANSACTION_BLOCKED_AND_REFERRED"
 
     # Transaction node
     txn_elem = ET.SubElement(root, "transaction")
-    ET.SubElement(txn_elem, "transactionnumber").text = str(txn_id)
-    ET.SubElement(txn_elem, "internal_ref_number").text = str(alert_id)
+    ET.SubElement(txn_elem, "transactionnumber").text = _xml_safe_text(txn_id)
+    ET.SubElement(txn_elem, "internal_ref_number").text = _xml_safe_text(alert_id)
     ET.SubElement(txn_elem, "transaction_location").text = "CORE_BANKING_SWIFT"
-    ET.SubElement(txn_elem, "transaction_description").text = f"Triggered AML rule: {rule_name}"
-    ET.SubElement(txn_elem, "date_transaction").text = ts_str
-    ET.SubElement(txn_elem, "amount_local").text = f"{float(amt):.2f}"
+    ET.SubElement(txn_elem, "transaction_description").text = _xml_safe_text(f"Triggered AML rule: {rule_name}")
+    ET.SubElement(txn_elem, "date_transaction").text = _xml_safe_text(ts_str)
+    ET.SubElement(txn_elem, "amount_local").text = format(amt_dec, "f")
 
     # Originator / From Client
     from_client = ET.SubElement(txn_elem, "t_from_my_client")
     from_account = ET.SubElement(from_client, "from_account")
     ET.SubElement(from_account, "institution_name").text = "AML Sentinel Partner Bank"
-    ET.SubElement(from_account, "account_number").text = str(s_acc)
-    ET.SubElement(from_account, "account_name").text = str(s_owner)
-    ET.SubElement(from_account, "currency_code").text = str(curr)
+    ET.SubElement(from_account, "account_number").text = _xml_safe_text(s_acc)
+    ET.SubElement(from_account, "account_name").text = _xml_safe_text(s_owner)
+    ET.SubElement(from_account, "currency_code").text = curr_code
 
     # Beneficiary / To Counterparty
     to_client = ET.SubElement(txn_elem, "t_to")
     to_account = ET.SubElement(to_client, "to_account")
     ET.SubElement(to_account, "institution_name").text = "External Beneficiary Institution"
-    ET.SubElement(to_account, "account_number").text = str(r_acc)
-    ET.SubElement(to_account, "account_name").text = str(r_owner)
-    ET.SubElement(to_account, "currency_code").text = str(curr)
+    ET.SubElement(to_account, "account_number").text = _xml_safe_text(r_acc)
+    ET.SubElement(to_account, "account_name").text = _xml_safe_text(r_owner)
+    ET.SubElement(to_account, "currency_code").text = curr_code
 
     ET.indent(root, space="  ")
     return ET.tostring(root, encoding="utf-8").decode("utf-8")
