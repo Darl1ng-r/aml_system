@@ -328,13 +328,29 @@ async def list_notifications_repo(
     async with factory(tenant_id=tenant_id) as conn:
         rows = await conn.fetch(
             """
-            SELECT id, category, severity, title, body, link_url,
-                   resource_type, resource_id, is_read, created_at
-            FROM notifications
-            WHERE (recipient_user_id IS NULL OR recipient_user_id = $1)
-              AND (recipient_role IS NULL OR recipient_role = $2 OR $2 IN ('ADMIN', 'SUPER_ADMIN'))
-              AND ($3 = FALSE OR is_read = FALSE)
-            ORDER BY created_at DESC
+            SELECT n.id, n.category, n.severity, n.title, n.body, n.link_url,
+                   n.resource_type, n.resource_id,
+                   CASE
+                       WHEN n.recipient_user_id IS NULL THEN (nr.read_at IS NOT NULL OR n.is_read)
+                       ELSE n.is_read
+                   END AS is_read,
+                   n.created_at
+            FROM notifications n
+            LEFT JOIN notification_reads nr
+                   ON nr.notification_id = n.id
+                  AND nr.user_id = $1
+            WHERE (n.recipient_user_id IS NULL OR n.recipient_user_id = $1)
+              AND (n.recipient_role IS NULL OR n.recipient_role = $2 OR $2 IN ('ADMIN', 'TENANT_ADMIN', 'SUPER_ADMIN'))
+              AND (
+                  $3 = FALSE
+                  OR (
+                      CASE
+                          WHEN n.recipient_user_id IS NULL THEN (nr.read_at IS NULL AND n.is_read = FALSE)
+                          ELSE n.is_read = FALSE
+                      END
+                  )
+              )
+            ORDER BY n.created_at DESC
             LIMIT $4;
             """,
             user_uuid,
@@ -345,10 +361,18 @@ async def list_notifications_repo(
         unread_count = await conn.fetchval(
             """
             SELECT COUNT(*)
-            FROM notifications
-            WHERE is_read = FALSE
-              AND (recipient_user_id IS NULL OR recipient_user_id = $1)
-              AND (recipient_role IS NULL OR recipient_role = $2 OR $2 IN ('ADMIN', 'SUPER_ADMIN'));
+            FROM notifications n
+            LEFT JOIN notification_reads nr
+                   ON nr.notification_id = n.id
+                  AND nr.user_id = $1
+            WHERE (
+                    CASE
+                        WHEN n.recipient_user_id IS NULL THEN (nr.read_at IS NULL AND n.is_read = FALSE)
+                        ELSE n.is_read = FALSE
+                    END
+                  )
+              AND (n.recipient_user_id IS NULL OR n.recipient_user_id = $1)
+              AND (n.recipient_role IS NULL OR n.recipient_role = $2 OR $2 IN ('ADMIN', 'TENANT_ADMIN', 'SUPER_ADMIN'));
             """,
             user_uuid,
             user_role,
@@ -366,6 +390,37 @@ async def mark_notification_read_repo(
 ) -> Any:
     factory = _write_factory(conn_factory)
     async with factory(tenant_id=tenant_id) as conn:
+        target = await conn.fetchrow(
+            """
+            SELECT id, recipient_user_id
+            FROM notifications
+            WHERE id = $1
+              AND tenant_id = $4::uuid
+              AND (recipient_user_id IS NULL OR recipient_user_id = $2)
+              AND (recipient_role IS NULL OR recipient_role = $3 OR $3 IN ('ADMIN', 'TENANT_ADMIN', 'SUPER_ADMIN'));
+            """,
+            nid,
+            user_uuid,
+            user_role,
+            str(tenant_id),
+        )
+        if not target:
+            return None
+
+        if target["recipient_user_id"] is None and user_uuid is not None:
+            # Broadcast notification: record per-user read receipt so peers still see it unread.
+            await conn.execute(
+                """
+                INSERT INTO notification_reads (notification_id, user_id, tenant_id)
+                VALUES ($1, $2, $3::uuid)
+                ON CONFLICT (notification_id, user_id) DO NOTHING;
+                """,
+                nid,
+                user_uuid,
+                str(tenant_id),
+            )
+            return nid
+
         return await conn.fetchval(
             """
             UPDATE notifications
@@ -392,17 +447,50 @@ async def mark_all_notifications_read_repo(
 ) -> None:
     factory = _write_factory(conn_factory)
     async with factory(tenant_id=tenant_id) as conn:
-        await conn.execute(
-            """
-            UPDATE notifications
-            SET is_read = TRUE
-            WHERE is_read = FALSE
-              AND (recipient_user_id IS NULL OR recipient_user_id = $1)
-              AND (recipient_role IS NULL OR recipient_role = $2 OR $2 IN ('ADMIN', 'SUPER_ADMIN'));
-            """,
-            user_uuid,
-            user_role,
-        )
+        # 1. Mark direct user-addressed notifications read directly on the row.
+        if user_uuid is not None:
+            await conn.execute(
+                """
+                UPDATE notifications
+                SET is_read = TRUE
+                WHERE is_read = FALSE
+                  AND tenant_id = $3::uuid
+                  AND recipient_user_id = $1
+                  AND (recipient_role IS NULL OR recipient_role = $2 OR $2 IN ('ADMIN', 'TENANT_ADMIN', 'SUPER_ADMIN'));
+                """,
+                user_uuid,
+                user_role,
+                str(tenant_id),
+            )
+            # 2. Record per-user read receipts for broadcast notifications (never mutating shared is_read!).
+            await conn.execute(
+                """
+                INSERT INTO notification_reads (notification_id, user_id, tenant_id)
+                SELECT n.id, $1, $3::uuid
+                FROM notifications n
+                WHERE n.tenant_id = $3::uuid
+                  AND n.recipient_user_id IS NULL
+                  AND n.is_read = FALSE
+                  AND (n.recipient_role IS NULL OR n.recipient_role = $2 OR $2 IN ('ADMIN', 'TENANT_ADMIN', 'SUPER_ADMIN'))
+                ON CONFLICT (notification_id, user_id) DO NOTHING;
+                """,
+                user_uuid,
+                user_role,
+                str(tenant_id),
+            )
+        else:
+            await conn.execute(
+                """
+                UPDATE notifications
+                SET is_read = TRUE
+                WHERE is_read = FALSE
+                  AND tenant_id = $2::uuid
+                  AND recipient_user_id IS NULL
+                  AND (recipient_role IS NULL OR recipient_role = $1 OR $1 IN ('ADMIN', 'TENANT_ADMIN', 'SUPER_ADMIN'));
+                """,
+                user_role,
+                str(tenant_id),
+            )
 
 
 async def trigger_sla_sweep_repo(

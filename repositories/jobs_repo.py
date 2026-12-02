@@ -155,6 +155,7 @@ async def list_async_jobs_repo(
     limit: int = 25,
     cursor: str | None = None,
     status_filter: str | None = None,
+    requested_by_values: list[str] | None = None,
     read_conn_factory: Any = None,
 ) -> tuple[list[dict[str, Any]], str | None, bool]:
     factory = read_conn_factory or get_async_db_read_conn
@@ -165,6 +166,13 @@ async def list_async_jobs_repo(
         where_clauses = ["tenant_id = $1"]
         params: list[Any] = [tenant_uuid]
         idx = 2
+
+        if requested_by_values is not None:
+            if not requested_by_values:
+                return [], None, False
+            where_clauses.append(f"requested_by = ANY(${idx}::text[])")
+            params.append(requested_by_values)
+            idx += 1
 
         if status_filter and status_filter.upper() != "ALL":
             where_clauses.append(f"status = ${idx}")

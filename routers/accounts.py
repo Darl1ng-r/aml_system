@@ -140,6 +140,9 @@ async def freeze_account(
     current_user: dict = Depends(PermissionChecker("accounts:freeze")),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
+    from services.abac import enforce_step_up_auth
+
+    await enforce_step_up_auth(current_user)
     try:
         acc_uuid = uuid.UUID(id)
     except ValueError:
@@ -173,9 +176,12 @@ async def freeze_account(
 async def unfreeze_account(
     id: str,
     request: Request = _DEFAULT_REQUEST,
-    current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN"])),
+    current_user: dict = Depends(PermissionChecker("accounts:unfreeze")),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):
+    from services.abac import enforce_step_up_auth
+
+    await enforce_step_up_auth(current_user)
     try:
         acc_uuid = uuid.UUID(id)
     except ValueError:

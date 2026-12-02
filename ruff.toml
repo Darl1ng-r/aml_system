@@ -19,6 +19,8 @@ extend-immutable-calls = [
     "fastapi.Security",
     "services.auth.RoleChecker",
     "services.auth.PermissionChecker",
+    "services.auth.ScopeChecker",
+    "services.abac.RequireStepUpAuth",
     "services.rate_limiter.RateLimiter",
     "services.iam.dependencies.RoleChecker",
     "services.iam.dependencies.PermissionChecker",

@@ -329,7 +329,7 @@ class UserProvision(BaseModel):
     password: str = Field(..., min_length=8, max_length=128)
     role: str = Field(
         "ANALYST",
-        pattern=r"^(L1_ANALYST|L2_INVESTIGATOR|MLRO|ANALYST|AUDITOR|QA_REVIEWER|ADMIN|TENANT_ADMIN|SUPER_ADMIN)$",
+        pattern=r"^(L1_ANALYST|L2_INVESTIGATOR|MLRO|ANALYST|AUDITOR|GLOBAL_AUDITOR|QA_REVIEWER|ADMIN|TENANT_ADMIN|SUPER_ADMIN)$",
     )
     tenant_id: str | None = None
 
@@ -425,6 +425,7 @@ async def _process_supabase_login_success(
             "tenant_id": tenant_id,
             "token_version": token_version,
             "auth_time": auth_time_epoch,
+            "mfa_verified": False,
             "sid": session_id,
         }
     )
@@ -437,6 +438,7 @@ async def _process_supabase_login_success(
             "token_version": token_version,
             "family_id": family_id,
             "auth_time": auth_time_epoch,
+            "mfa_verified": False,
             "sid": session_id,
         }
     )
@@ -961,10 +963,10 @@ async def provision(
         if not target_tenant_id:
             raise HTTPException(status_code=403, detail="Caller tenant scope missing.")
 
-    if payload.role == "SUPER_ADMIN" and caller_role != "SUPER_ADMIN":
+    if payload.role in ("SUPER_ADMIN", "GLOBAL_AUDITOR") and caller_role != "SUPER_ADMIN":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only SUPER_ADMIN can provision a SUPER_ADMIN account.",
+            detail=f"Only SUPER_ADMIN can provision a {payload.role} account.",
         )
     assigned_role = payload.role or "ANALYST"
 
@@ -1013,7 +1015,7 @@ async def provision(
 class UserRoleUpdate(BaseModel):
     role: str = Field(
         ...,
-        pattern=r"^(L1_ANALYST|L2_INVESTIGATOR|MLRO|ANALYST|AUDITOR|QA_REVIEWER|ADMIN|TENANT_ADMIN|SUPER_ADMIN)$",
+        pattern=r"^(L1_ANALYST|L2_INVESTIGATOR|MLRO|ANALYST|AUDITOR|GLOBAL_AUDITOR|QA_REVIEWER|ADMIN|TENANT_ADMIN|SUPER_ADMIN)$",
     )
 
 
@@ -1072,9 +1074,19 @@ async def update_user_role(
     current_user: dict = Depends(RoleChecker(["SUPER_ADMIN", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
+    from services.abac import enforce_step_up_auth
+
+    await enforce_step_up_auth(current_user)
+
     caller_role = current_user.get("role", "")
-    if payload.role == "SUPER_ADMIN" and caller_role != "SUPER_ADMIN":
-        raise HTTPException(status_code=403, detail="Only SUPER_ADMIN can assign SUPER_ADMIN role.")
+    caller_id = str(current_user.get("id") or "")
+    if payload.role in ("SUPER_ADMIN", "GLOBAL_AUDITOR") and caller_role != "SUPER_ADMIN":
+        raise HTTPException(status_code=403, detail=f"Only SUPER_ADMIN can assign {payload.role} role.")
+    if caller_id and str(user_id) == caller_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Segregation of Duties Violation: Administrators cannot modify their own role.",
+        )
 
     tenant_id = enforce_tenant_data_scope(current_user)
     from services.auth import revoke_user_sessions
@@ -1088,6 +1100,7 @@ async def update_user_role(
         u_uuid=u_uuid,
         new_role=payload.role,
         caller_role=caller_role,
+        actor_id=caller_id,
         tenant_id=str(tenant_id),
     )
     target_tenant = updated["target_tenant"]
@@ -1369,6 +1382,7 @@ async def refresh_access_token(
             redis, token_to_refresh, ttl, response, family_id, sub, role, username, tenant_id, credentials_exception
         )
 
+        mfa_verified_flag = bool(payload.get("mfa_verified", False))
         access_claims: dict[str, object] = {
             "sub": sub,
             "role": role,
@@ -1376,6 +1390,7 @@ async def refresh_access_token(
             "tenant_id": tenant_id,
             "token_version": auth_token_version,
             "auth_time": auth_time_epoch,
+            "mfa_verified": mfa_verified_flag,
         }
         refresh_claims: dict[str, object] = {
             "sub": sub,
@@ -1385,6 +1400,7 @@ async def refresh_access_token(
             "token_version": auth_token_version,
             "family_id": family_id,
             "auth_time": auth_time_epoch,
+            "mfa_verified": mfa_verified_flag,
         }
         if sid:
             access_claims["sid"] = sid
@@ -1966,6 +1982,7 @@ async def mfa_verify(
             "tenant_id": tenant_id,
             "token_version": token_version,
             "auth_time": auth_time_epoch,
+            "mfa_verified": True,
             "sid": session_id,
         }
     )
@@ -1978,6 +1995,7 @@ async def mfa_verify(
             "token_version": token_version,
             "family_id": family_id,
             "auth_time": auth_time_epoch,
+            "mfa_verified": True,
             "sid": session_id,
         }
     )

@@ -217,12 +217,15 @@ async def unfreeze_account_atomic(
 
         # Enforce Four-Eyes separation: the officer who imposed a freeze cannot unilaterally lift it
         actor_id_str = str(current_user.get("id") or "")
+        actor_role = str(current_user.get("role") or "")
+        last_freeze_role: str | None = None
+        last_freeze_username: str | None = None
         if actor_id_str and hasattr(conn, "fetchrow"):
             try:
                 async with conn.transaction():
                     last_freeze = await conn.fetchrow(
                         """
-                        SELECT actor_id, actor_username
+                        SELECT actor_id, actor_username, actor_role
                         FROM audit_log
                         WHERE tenant_id = $1
                           AND resource_type = 'ACCOUNT'
@@ -234,11 +237,14 @@ async def unfreeze_account_atomic(
                         tenant_uuid,
                         acc_id_str,
                     )
-                if last_freeze and str(last_freeze["actor_id"] or "") == actor_id_str:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Four-Eyes violation: The officer who froze an account cannot unilaterally unfreeze it. A second MLRO or Admin must approve.",
-                    )
+                if last_freeze:
+                    last_freeze_role = str(last_freeze.get("actor_role") or "") if hasattr(last_freeze, "get") else ""
+                    last_freeze_username = str(last_freeze.get("actor_username") or "") if hasattr(last_freeze, "get") else ""
+                    if str(last_freeze["actor_id"] or "") == actor_id_str:
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Four-Eyes violation: The officer who froze an account cannot unilaterally unfreeze it. A second MLRO must approve.",
+                        )
             except HTTPException:
                 raise
             except Exception as fe_err:  # noqa: BLE001
@@ -255,6 +261,30 @@ async def unfreeze_account_atomic(
             """,
             acc_uuid,
         )
+
+        # Immediate MLRO alert whenever SUPER_ADMIN lifts an MLRO-initiated financial freeze
+        if actor_role == "SUPER_ADMIN" and last_freeze_role == "MLRO":
+            try:
+                from services.notifications import create_notification
+
+                await create_notification(
+                    conn=conn,
+                    tenant_id=str(tenant_id),
+                    category="SUPER_ADMIN_UNFREEZE_OVERRIDE",
+                    severity="CRITICAL",
+                    recipient_role="MLRO",
+                    title=f"SUPER_ADMIN Unfroze MLRO-Frozen Account {acc_id_str[:8]}",
+                    body=(
+                        f"SUPER_ADMIN '{current_user.get('username', 'super_admin')}' lifted an account freeze "
+                        f"originally imposed by MLRO '{last_freeze_username or 'unknown'}'."
+                    ),
+                    link_url=f"/customers/{acc_id_str}",
+                    resource_type="ACCOUNT",
+                    resource_id=acc_id_str,
+                    dedup_hours=0,
+                )
+            except Exception as notif_err:  # noqa: BLE001
+                logger.warning("Failed to dispatch MLRO notification for SUPER_ADMIN unfreeze override: %s", notif_err)
 
         try:
             await record_audit_event_tx(

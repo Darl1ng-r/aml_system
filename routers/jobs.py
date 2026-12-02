@@ -104,11 +104,31 @@ class AsyncJobCreateRequest(BaseModel):
         return self
 
 
+# Strict per-job-type RBAC matrix preventing read-only roles (AUDITOR) from triggering
+# outbound email notifications or heavy rule backtest analytics jobs.
+JOB_TYPE_ALLOWED_ROLES: dict[str, frozenset[str]] = {
+    "EMAIL_NOTIFICATION": frozenset({"ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"}),
+    "RULE_BACKTEST_ANALYTICS": frozenset({"MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"}),
+    "EXAMINER_PACKET_ZIP": frozenset({"AUDITOR", "GLOBAL_AUDITOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"}),
+    "ALERT_PDF_EXPORT": frozenset({"L1_ANALYST", "ANALYST", "L2_INVESTIGATOR", "AUDITOR", "GLOBAL_AUDITOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"}),
+}
+_COMPLIANCE_EXPORT_JOB_TYPES: frozenset[str] = frozenset({"EXAMINER_PACKET_ZIP", "ALERT_PDF_EXPORT"})
+
+
+def _actor_job_identifiers(current_user: dict) -> set[str]:
+    ids: set[str] = set()
+    for field in ("username", "id"):
+        val = str(current_user.get(field) or "").strip()
+        if val:
+            ids.add(val)
+    return ids
+
+
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 async def enqueue_async_job(
     body: AsyncJobCreateRequest,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    current_user: dict = Depends(RoleChecker(["ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])),
+    current_user: dict = Depends(RoleChecker(["L1_ANALYST", "ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
     """Enqueues a heavy export, analytics, or notification job onto the Transactional Outbox + Redpanda."""
@@ -119,6 +139,14 @@ async def enqueue_async_job(
             detail=f"Unsupported job_type '{job_type}'. Allowed: {sorted(ALLOWED_JOB_TYPES)}",
         )
 
+    caller_role = str(current_user.get("role") or "")
+    allowed_for_type = JOB_TYPE_ALLOWED_ROLES.get(job_type, frozenset({"SUPER_ADMIN"}))
+    if caller_role not in allowed_for_type:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Role '{caller_role}' is not permitted to enqueue '{job_type}' jobs.",
+        )
+
     tenant_id = enforce_tenant_data_scope(current_user)
     topic = resolve_topic_for_job_type(job_type)
     job, deduplicated = await enqueue_async_job_atomic(
@@ -126,7 +154,7 @@ async def enqueue_async_job(
         job_type=job_type,
         payload=body.payload,
         requested_by=str(current_user.get("username") or current_user.get("id") or "analyst"),
-        requested_role=str(current_user.get("role") or "ANALYST"),
+        requested_role=caller_role or "ANALYST",
         topic=topic,
         idempotency_key=idempotency_key,
         correlation_id=correlation_id_var.get(None),
@@ -136,7 +164,7 @@ async def enqueue_async_job(
     log_audit_event(
         event_type="ASYNC_JOB_QUEUED",
         actor_id=str(current_user.get("id", "")),
-        actor_role=str(current_user.get("role", "ANALYST")),
+        actor_role=caller_role or "ANALYST",
         action="ENQUEUE_ASYNC_JOB",
         resource_type="ASYNC_JOB",
         resource_id=job["job_id"],
@@ -159,16 +187,26 @@ async def list_async_jobs(
     limit: int = Query(default=25, ge=1, le=100),
     cursor: str | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status"),
-    current_user: dict = Depends(RoleChecker(["ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])),
+    mine_only: bool = Query(default=False),
+    current_user: dict = Depends(RoleChecker(["L1_ANALYST", "ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
-    """Lists tenant-scoped async jobs using deterministic keyset cursor pagination."""
+    """Lists tenant-scoped async jobs using deterministic keyset cursor pagination with owner isolation."""
+    from services.auth import COMPLIANCE_SUPERVISORY_ROLES
+
     tenant_id = enforce_tenant_data_scope(current_user)
+    caller_role = str(current_user.get("role") or "")
+    # Non-supervisory roles strictly see only their own requested jobs (prevents cross-user export enumeration).
+    owner_filter: list[str] | None = None
+    if mine_only or caller_role not in COMPLIANCE_SUPERVISORY_ROLES:
+        owner_filter = sorted(_actor_job_identifiers(current_user))
+
     items, next_cursor, has_more = await list_async_jobs_repo(
         tenant_id=str(tenant_id),
         limit=limit,
         cursor=cursor,
         status_filter=status_filter,
+        requested_by_values=owner_filter,
         read_conn_factory=get_async_db_read_conn,
     )
     return {
@@ -181,10 +219,12 @@ async def list_async_jobs(
 @router.get("/{job_id}")
 async def get_async_job_status(
     job_id: str,
-    current_user: dict = Depends(RoleChecker(["ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])),
+    current_user: dict = Depends(RoleChecker(["L1_ANALYST", "ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=120, window=60)),
 ):
-    """Returns current job status and a short-lived pre-signed S3 download URL when completed."""
+    """Returns current job status and a short-lived pre-signed S3 download URL when completed (owner-enforced)."""
+    from services.auth import COMPLIANCE_SUPERVISORY_ROLES
+
     try:
         job_uuid = uuid.UUID(job_id)
     except ValueError:
@@ -198,6 +238,16 @@ async def get_async_job_status(
     )
     if not job:
         raise HTTPException(status_code=404, detail="Async job not found.")
+
+    caller_role = str(current_user.get("role") or "")
+    caller_ids = _actor_job_identifiers(current_user)
+    owner_val = str(job.get("requested_by") or "").strip()
+    is_owner = bool(owner_val and owner_val in caller_ids)
+    if not is_owner and caller_role not in COMPLIANCE_SUPERVISORY_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Ownership violation: You can only access async jobs and export artifacts that you requested.",
+        )
 
     download_url: str | None = None
     storage_key = job.get("artifact_storage_key")

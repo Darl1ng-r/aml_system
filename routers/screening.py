@@ -18,7 +18,7 @@ from config import SANCTIONS_INDEX
 from database.elasticsearch_db import get_async_elasticsearch_client
 from observability.sanitizer import sanitize_text
 from repositories.ops_repo import query_pep_entities_pg_repo
-from services.auth import RoleChecker, enforce_tenant_data_scope
+from services.auth import ScopeChecker, enforce_tenant_data_scope
 from services.rate_limiter import RateLimiter
 
 logger = logging.getLogger(__name__)
@@ -376,7 +376,7 @@ async def get_screening(
     threshold: float = Query(0.80, ge=0.50, le=1.00),
     date_of_birth: str | None = Query(None, max_length=10, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     es=Depends(get_async_elasticsearch_client),
-    current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST", "AUDITOR"])),
+    current_user: dict = Depends(ScopeChecker("screening:query", fallback_roles=["ADMIN", "ANALYST", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
     """RESTful idempotent identity screening query via GET."""
@@ -388,7 +388,7 @@ async def get_screening(
 async def search_sanctions_and_pep(
     payload: ScreeningRequest,
     es=Depends(get_async_elasticsearch_client),
-    current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST", "AUDITOR"])),
+    current_user: dict = Depends(ScopeChecker("screening:query", fallback_roles=["ADMIN", "ANALYST", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
     """Multi-tiered identity screening querying Global Sanctions + PEP databases."""
@@ -446,7 +446,9 @@ class LiveAdverseMediaRequest(BaseModel):
 @router.post("/adverse-media/live")
 async def screen_live_adverse_media_endpoint(
     payload: LiveAdverseMediaRequest,
-    current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR"])),
+    current_user: dict = Depends(
+        ScopeChecker("screening:query", fallback_roles=["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR"])
+    ),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
     """P2-5 Live Adverse Media NLP Screening & Entity Disambiguation."""

@@ -32,7 +32,7 @@ from repositories.transaction_repo import (
     get_transaction_by_id_repo,
     list_transactions_page_repo,
 )
-from services.auth import RoleChecker, enforce_tenant_data_scope
+from services.auth import ScopeChecker, enforce_tenant_data_scope
 from services.behavioral import calculate_customer_baseline, get_customer_baseline
 from services.dynamic_scorer import compute_dynamic_risk
 from services.idempotency import (
@@ -200,7 +200,7 @@ async def ingest_transaction(
     background_tasks: BackgroundTasks,
     request: Request = _DEFAULT_REQUEST,
     response: Response = _DEFAULT_RESPONSE,
-    current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST"])),
+    current_user: dict = Depends(ScopeChecker("transactions:ingest", fallback_roles=["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=100, window=60)),
 ):
     """
@@ -362,7 +362,7 @@ async def ingest_transaction_async(
     background_tasks: BackgroundTasks,
     request: Request = _DEFAULT_REQUEST,
     response: Response = _DEFAULT_RESPONSE,
-    current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST"])),
+    current_user: dict = Depends(ScopeChecker("transactions:ingest", fallback_roles=["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=1000, window=60)),
 ):
     """
@@ -459,7 +459,7 @@ async def ingest_transaction_async(
 @router.get("/{id}")
 async def get_transaction_by_id(
     id: str,
-    current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST", "AUDITOR"])),
+    current_user: dict = Depends(ScopeChecker("transactions:read", fallback_roles=["ADMIN", "ANALYST", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
     """Retrieves a single transaction by UUID with sender/receiver details and provenance."""
@@ -550,7 +550,7 @@ async def list_transactions(
     cursor: str | None = Query(default=None, max_length=512),
     cursor_timestamp: datetime | None = Query(default=None),
     cursor_id: uuid.UUID | None = Query(default=None),
-    current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST", "AUDITOR"])),
+    current_user: dict = Depends(ScopeChecker("transactions:read", fallback_roles=["ADMIN", "ANALYST", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
     """Retrieves a paginated list of transactions within the caller's tenant boundary."""

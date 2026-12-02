@@ -344,6 +344,7 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
         "nbf": now,
         "exp": expire,
         "auth_time": int(data.get("auth_time") or now.timestamp()),
+        "mfa_verified": bool(data.get("mfa_verified", False)),
         "jti": str(uuid.uuid4()),
         "type": "access",
         "token_version": data.get("token_version", 1)
@@ -717,7 +718,8 @@ async def get_current_user(
         token_version = payload.get("token_version")
         jti = payload.get("jti")
         sid = payload.get("sid")
-        auth_time = payload.get("auth_time")
+        auth_time = payload.get("auth_time") or payload.get("iat")
+        mfa_verified = bool(payload.get("mfa_verified", False))
 
         # Fail closed on missing required identity / authorization claims (AUTHN-04)
         if not user_id or not role or not tenant_id:
@@ -743,7 +745,9 @@ async def get_current_user(
             "tenant_id": tenant_id,
             "jti": jti,
             "sid": sid,
-            "auth_time": auth_time,
+            "auth_time": int(auth_time) if isinstance(auth_time, (int, float)) else None,
+            "mfa_verified": mfa_verified,
+            "is_m2m": False,
         }
     except HTTPException:
         raise
@@ -806,18 +810,41 @@ PERM_TRANSACTIONS_READ = "transactions:read"
 PERM_REPORTS_ALL = "reports:*"
 PERM_KYC_ALL = "kyc:*"
 
+# Canonical supervisory roles permitted to override compliance artifact ownership
+# (alerts, cases, evidence, SAR drafts) and inspect restricted ethical-wall entities.
+# IT ADMIN / TENANT_ADMIN are intentionally excluded to preserve BSA/FinCEN separation of duties.
+COMPLIANCE_SUPERVISORY_ROLES: frozenset[str] = frozenset({"MLRO", "SUPER_ADMIN"})
+
+# Strict allowlist of Machine-to-Machine (M2M) API key scopes.
+# Wildcards ("*") and admin/governance/SAR-filing scopes are strictly forbidden on M2M keys.
+ALLOWED_M2M_SCOPES: frozenset[str] = frozenset({
+    "transactions:ingest",
+    "transactions:read",
+    "screening:query",
+    "alerts:read",
+    "cases:read",
+    "webhooks:read",
+})
+
 ROLE_HIERARCHY = {
     "SUPER_ADMIN": ["*"],
-    "TENANT_ADMIN": ["users:*", "rules:*", PERM_CASES_ALL, PERM_ALERTS_ALL, PERM_TRANSACTIONS_ALL, "sar:*", PERM_REPORTS_ALL, PERM_KYC_ALL, "ctr:*"],
-    "ADMIN": ["users:*", "rules:*", PERM_CASES_ALL, PERM_ALERTS_ALL, PERM_TRANSACTIONS_ALL, "sar:*", PERM_REPORTS_ALL, PERM_KYC_ALL, "ctr:*"],
-    "MLRO": ["sar:approve", "sar:submit", PERM_CASES_ALL, PERM_ALERTS_ALL, PERM_TRANSACTIONS_READ, "edd:review", "accounts:freeze", PERM_KYC_ALL, "ctr:approve", "ctr:submit", PERM_REPORTS_ALL],
-    "L2_INVESTIGATOR": [PERM_CASES_ALL, PERM_ALERTS_ALL, PERM_TRANSACTIONS_READ, "sar:draft", "edd:request", "kyc:review"],
+    # IT Admins manage users, rules, API keys, and system config — NOT financial account freezes/unfreezes.
+    "TENANT_ADMIN": ["users:*", "rules:*", "api_keys:*", "audit_log:read", PERM_CASES_ALL, PERM_ALERTS_ALL, PERM_TRANSACTIONS_ALL, "sar:read", PERM_REPORTS_ALL, PERM_KYC_ALL, "ctr:*"],
+    "ADMIN": ["users:*", "rules:*", "api_keys:*", "audit_log:read", PERM_CASES_ALL, PERM_ALERTS_ALL, PERM_TRANSACTIONS_ALL, "sar:read", PERM_REPORTS_ALL, PERM_KYC_ALL, "ctr:*"],
+    # MLRO is the sole non-SUPER_ADMIN role authorized to freeze & unfreeze financial accounts and approve/submit SARs.
+    "MLRO": [
+        "sar:approve", "sar:submit", "sar:draft", "sar:read",
+        "accounts:freeze", "accounts:unfreeze",
+        "audit_log:read", PERM_CASES_ALL, PERM_ALERTS_ALL, PERM_TRANSACTIONS_READ,
+        "edd:review", PERM_KYC_ALL, "ctr:approve", "ctr:submit", PERM_REPORTS_ALL,
+    ],
+    "L2_INVESTIGATOR": [PERM_CASES_ALL, PERM_ALERTS_ALL, PERM_TRANSACTIONS_READ, "sar:draft", "sar:read", "edd:request", "kyc:review"],
     "L1_ANALYST": [PERM_ALERTS_READ, "alerts:triage", PERM_TRANSACTIONS_READ, PERM_CASES_READ, "cases:triage"],
-    "ANALYST": [PERM_ALERTS_READ, "alerts:triage", "alerts:action", PERM_CASES_ALL, PERM_TRANSACTIONS_ALL, "sar:draft", "edd:request", "kyc:review"],
+    "ANALYST": [PERM_ALERTS_READ, "alerts:triage", "alerts:action", PERM_CASES_ALL, PERM_TRANSACTIONS_ALL, "sar:draft", "sar:read", "edd:request", "kyc:review"],
     "AUDITOR": ["audit_log:read", "reports:read", PERM_CASES_READ, PERM_ALERTS_READ, PERM_TRANSACTIONS_READ, "pii:masked"],
     "QA_REVIEWER": ["qa:sample", "qa:review", "audit_log:read", "reports:read", PERM_CASES_READ, PERM_ALERTS_READ],
     "GLOBAL_AUDITOR": ["audit_log:read", "reports:read", PERM_CASES_READ, PERM_ALERTS_READ, PERM_TRANSACTIONS_READ, "cross_tenant:read"],
-    "API_CONSUMER": ["transactions:ingest", "screening:query", PERM_ALERTS_READ],
+    "API_CONSUMER": sorted(ALLOWED_M2M_SCOPES),
     "SYSTEM": ["*"]
 }
 
@@ -826,29 +853,37 @@ ROLE_ALIASES = {
     # Security (S-5): L1_ANALYST is strictly excluded from ANALYST (L2 equivalent)
     # so Tier-1 analysts cannot file/close SARs, retrain ML models, or onboard entities.
     "ANALYST": ["ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"],
-    "AUDITOR": ["AUDITOR", "GLOBAL_AUDITOR", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"],
+    # MLRO is explicitly included in AUDITOR read-only inheritance so MLROs are never locked out of audit/history views.
+    "AUDITOR": ["AUDITOR", "GLOBAL_AUDITOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"],
     "QA_REVIEWER": ["QA_REVIEWER", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"],
     "L1_ANALYST": ["L1_ANALYST", "ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"],
     "L2_INVESTIGATOR": ["L2_INVESTIGATOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"],
-    "MLRO": ["MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"]
+    "MLRO": ["MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"],
+    "SUPER_ADMIN": ["SUPER_ADMIN"],
+    "GLOBAL_AUDITOR": ["GLOBAL_AUDITOR", "SUPER_ADMIN"],
 }
+
+
+def expand_allowed_roles(allowed_roles: list[str]) -> set[str]:
+    """Expands role aliases using the single canonical ROLE_ALIASES mapping."""
+    expanded = set(allowed_roles)
+    for r in allowed_roles:
+        if r in ROLE_ALIASES:
+            expanded.update(ROLE_ALIASES[r])
+    return expanded
 
 
 class RoleChecker:
     def __init__(self, allowed_roles: list[str]):
-        expanded = set(allowed_roles)
-        for r in allowed_roles:
-            if r in ROLE_ALIASES:
-                expanded.update(ROLE_ALIASES[r])
-            if r == "L1_ANALYST":
-                expanded.update(["L2_INVESTIGATOR", "MLRO", "TENANT_ADMIN", "ADMIN", "SUPER_ADMIN"])
-            elif r == "L2_INVESTIGATOR":
-                expanded.update(["MLRO", "TENANT_ADMIN", "ADMIN", "SUPER_ADMIN"])
-            elif r == "MLRO":
-                expanded.update(["TENANT_ADMIN", "ADMIN", "SUPER_ADMIN"])
-        self.allowed_roles = list(expanded)
+        self.allowed_roles = list(expand_allowed_roles(allowed_roles))
 
     def __call__(self, current_user: dict = Depends(get_current_user)):
+        if current_user.get("is_m2m"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="API keys cannot access human-interactive endpoints; authenticate with a user session.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
         user_role = current_user.get("role") or ""
         if user_role not in self.allowed_roles and user_role != "SUPER_ADMIN":
             raise HTTPException(
@@ -864,6 +899,16 @@ class PermissionChecker:
         self.required_permission = required_permission
 
     def __call__(self, current_user: dict = Depends(get_current_user)):
+        if current_user.get("is_m2m"):
+            key_scopes = set(current_user.get("scopes") or []) & ALLOWED_M2M_SCOPES
+            if self.required_permission in key_scopes:
+                return current_user
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"API key lacks required scope '{self.required_permission}'.",
+                headers={"WWW-Authenticate": "X-API-Key"},
+            )
+
         user_role = current_user.get("role") or ""
         permissions = ROLE_HIERARCHY.get(user_role, [])
         if "*" in permissions or self.required_permission in permissions:
@@ -876,6 +921,74 @@ class PermissionChecker:
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"User role '{user_role}' lacks required permission '{self.required_permission}'.",
             headers={"WWW-Authenticate": "Bearer"}
+        )
+
+
+class ScopeChecker:
+    """
+    Dual-mode authorization dependency supporting both:
+      1. Machine-to-Machine `X-API-Key` credentials (strictly validated against key scopes ∩ ALLOWED_M2M_SCOPES)
+      2. Human JWT sessions (validated against `fallback_roles` via canonical ROLE_ALIASES, or `required_scope` via ROLE_HIERARCHY).
+    """
+
+    def __init__(self, required_scope: str, fallback_roles: list[str] | None = None):
+        if required_scope not in ALLOWED_M2M_SCOPES:
+            raise ValueError(f"Scope '{required_scope}' is not in ALLOWED_M2M_SCOPES.")
+        self.required_scope = required_scope
+        self.fallback_roles = list(expand_allowed_roles(fallback_roles)) if fallback_roles else None
+
+    async def __call__(
+        self,
+        request: Request = _DEFAULT_REQUEST,
+        bearer_token: str | None = Depends(oauth2_scheme),
+    ) -> dict:
+        raw_api_key = request.headers.get("x-api-key") if request is not None else None
+        if raw_api_key:
+            from services.api_keys import verify_api_key
+
+            identity = await verify_api_key(raw_api_key.strip())
+            if not identity:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid, expired, or revoked API key.",
+                    headers={"WWW-Authenticate": "X-API-Key"},
+                )
+            key_scopes = set(identity.get("scopes") or []) & ALLOWED_M2M_SCOPES
+            if self.required_scope not in key_scopes:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"API key lacks required scope '{self.required_scope}'.",
+                    headers={"WWW-Authenticate": "X-API-Key"},
+                )
+            from observability.middleware import tenant_id_var, user_id_var
+
+            user_id_var.set(str(identity.get("id", "")))
+            tenant_id_var.set(str(identity.get("tenant_id", "")))
+            return identity
+
+        current_user = await get_current_user(request=request, bearer_token=bearer_token)
+        user_role = current_user.get("role") or ""
+        if user_role == "SUPER_ADMIN":
+            return current_user
+
+        if self.fallback_roles is not None:
+            if user_role in self.fallback_roles:
+                return current_user
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Operation not permitted for user role '{user_role}'.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        permissions = ROLE_HIERARCHY.get(user_role, [])
+        domain_wildcard = self.required_scope.split(":")[0] + ":*"
+        if "*" in permissions or self.required_scope in permissions or domain_wildcard in permissions:
+            return current_user
+
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"User role '{user_role}' lacks required permission '{self.required_scope}'.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
 
@@ -1044,24 +1157,43 @@ class DownstreamAuthValidator:
             raw_payload=payload,
         )
 
+    async def validate_request_async(self, request: Request) -> UserClaims:
+        """Async variant of validate_request that also verifies token_version & JTI revocation."""
+        claims = self.validate_request(request)
+        if claims.raw_payload:
+            await _verify_token_version(
+                claims.user_id,
+                claims.raw_payload.get("token_version"),
+                tenant_id=claims.tenant_id,
+                jti=claims.raw_payload.get("jti"),
+                sid=str(claims.raw_payload.get("sid")) if claims.raw_payload.get("sid") else None,
+            )
+        return claims
+
     def decode_token(self, token: str) -> dict[str, Any]:
         """
         Decodes and verifies a JWT against JWKS (strict asymmetric-only when configured)
         or local configured secrets. Never falls back from JWKS to symmetric HS256 (AUTHN-08).
         """
+        expected_aud = (getattr(settings, "jwt_audience", "") or "").strip()
         if self._jwks_client:
             try:
                 signing_key = self._jwks_client.get_signing_key_from_jwt(token)
+                decode_kwargs: dict[str, Any] = {
+                    "algorithms": ["RS256", "ES256"],
+                    "options": {
+                        "verify_signature": True,
+                        "verify_exp": True,
+                        "verify_aud": bool(expected_aud),
+                        "require": ["exp", "sub"],
+                    },
+                }
+                if expected_aud:
+                    decode_kwargs["audience"] = expected_aud
                 return jwt.decode(
                     token,
                     signing_key.key,
-                    algorithms=["RS256", "ES256"],
-                    options={
-                        "verify_signature": True,
-                        "verify_exp": True,
-                        "verify_aud": False,
-                        "require": ["exp", "sub"],
-                    },
+                    **decode_kwargs,
                 )
             except Exception as jwks_err:  # noqa: BLE001
                 logger.debug(f"JWKS verification failed (fail-closed, no HS256 fallback): {jwks_err}")

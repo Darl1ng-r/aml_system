@@ -23,9 +23,10 @@ from repositories.case_repo import (
     create_case_atomic,
     get_case_detail_repo,
     list_cases_repo,
+    reassign_case_atomic,
     update_case_atomic,
 )
-from services.auth import RoleChecker, enforce_tenant_data_scope
+from services.auth import RoleChecker, ScopeChecker, enforce_tenant_data_scope
 from services.http_cache import build_conditional_json_response
 from services.idempotency import run_idempotent_operation
 from services.rate_limiter import RateLimiter
@@ -191,7 +192,12 @@ async def list_cases(
     cursor: str | None = Query(default=None, max_length=512),
     status_filter: str | None = None,
     priority_filter: str | None = None,
-    current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR"])),
+    current_user: dict = Depends(
+        ScopeChecker(
+            "cases:read",
+            fallback_roles=["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR", "QA_REVIEWER"],
+        )
+    ),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
     from database.pagination import encode_keyset_cursor
@@ -223,7 +229,12 @@ async def list_cases(
 async def get_case_detail(
     id: str,
     request: Request = _DEFAULT_REQUEST,
-    current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR"])),
+    current_user: dict = Depends(
+        ScopeChecker(
+            "cases:read",
+            fallback_roles=["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR", "QA_REVIEWER"],
+        )
+    ),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
     try:
@@ -235,6 +246,7 @@ async def get_case_detail(
     payload, etag = await get_case_detail_repo(
         case_uuid=case_uuid,
         tenant_id=str(tenant_id),
+        current_user=current_user,
         read_conn_factory=get_async_db_read_conn,
     )
     return build_conditional_json_response(request, payload, etag=etag)
@@ -295,19 +307,35 @@ def _build_case_updates(payload: CaseUpdateRequest) -> tuple[list[str], list[Any
     return updates, params, p_idx
 
 
+class CaseReassignRequest(BaseModel):
+    assignee_id: str = Field(..., min_length=36, max_length=36)
+    reason: str = Field(..., min_length=5, max_length=500)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def sanitize_reason(cls, v: str) -> str:
+        return sanitize_text(str(v or "").strip())
+
+
 @router.patch("/{id}")
 async def update_case(
     id: str,
     payload: CaseUpdateRequest,
     request: Request = _DEFAULT_REQUEST,
     response: Response = _DEFAULT_RESPONSE,
-    current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN"])),
+    current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
     try:
         case_uuid = uuid.UUID(id)
     except ValueError:
         raise HTTPException(status_code=400, detail=INVALID_CASE_ID)
+
+    if payload.status and str(payload.status).upper() == "CLOSED" and current_user.get("role") == "L1_ANALYST":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Vertical privilege restriction: L1_ANALYST cannot close cases. Escalate to L2_INVESTIGATOR or MLRO.",
+        )
 
     tenant_id = enforce_tenant_data_scope(current_user)
     result = await update_case_atomic(
@@ -316,11 +344,36 @@ async def update_case(
         payload=payload,
         request=request,
         build_updates_fn=_build_case_updates,
+        current_user=current_user,
         conn_factory=get_async_db_conn,
     )
     if response is not None:
         response.headers["ETag"] = result["etag"]
     return result
+
+
+@router.post("/{id}/reassign", summary="Explicitly reassign a case for PTO/workload handover (WORM-audited)")
+async def reassign_case(
+    id: str,
+    payload: CaseReassignRequest,
+    current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO"])),
+    _rate_limit=Depends(RateLimiter(limit=30, window=60)),
+):
+    try:
+        case_uuid = uuid.UUID(id)
+        target_assignee_uuid = uuid.UUID(payload.assignee_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid case ID or assignee_id UUID format.")
+
+    tenant_id = enforce_tenant_data_scope(current_user)
+    return await reassign_case_atomic(
+        case_uuid=case_uuid,
+        target_assignee_uuid=target_assignee_uuid,
+        reason=payload.reason,
+        tenant_id=str(tenant_id),
+        current_user=current_user,
+        conn_factory=get_async_db_conn,
+    )
 
 
 @router.post("/{id}/close")

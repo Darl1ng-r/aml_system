@@ -163,10 +163,26 @@ async def validate_maker_checker_tx(
     drafted_by = extract_row_field(draft, "drafted_by")
     reviewed_by = extract_row_field(draft, "reviewed_by")
     is_same_author = bool(drafted_by and str(drafted_by) == str(reviewed_by))
-    if is_same_author and caller_role != "SUPER_ADMIN":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Segregation of Duties Violation: Filer cannot be both the author and the sole approver of the SAR draft.",
+    if is_same_author:
+        from config import settings
+
+        break_glass_allowed = bool(getattr(settings, "allow_sar_break_glass", False))
+        break_glass_reason = str(getattr(payload, "break_glass_reason", None) or "").strip()
+        if not (break_glass_allowed and caller_role == "SUPER_ADMIN" and len(break_glass_reason) >= 20):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Segregation of Duties Violation: Filer cannot be both the author and the sole approver of the SAR draft.",
+            )
+        await record_audit_event_tx(
+            conn=conn,
+            action="SAR_SOD_BREAK_GLASS_FILING",
+            actor_id=str(current_user.get("id") or "super_admin"),
+            actor_username=current_user.get("username", "super_admin"),
+            actor_role=caller_role,
+            resource_type="SAR_DRAFT",
+            resource_id=str(extract_row_field(draft, "id") or alert_uuid),
+            tenant_id=str(tenant_id or ""),
+            details={"break_glass_reason": break_glass_reason, "alert_id": str(alert_uuid)},
         )
 
     approved_xml = extract_row_field(draft, "xml_payload")
@@ -518,6 +534,7 @@ async def review_sar_draft_atomic(
     action: str,
     rejection_reason: str | None,
     current_user: Mapping[str, Any],
+    break_glass_reason: str | None = None,
     conn_factory: Any = None,
 ) -> dict[str, Any]:
     factory = conn_factory or get_async_db_conn
@@ -531,11 +548,45 @@ async def review_sar_draft_atomic(
 
         caller_id = str(current_user.get("id", ""))
         caller_role = current_user.get("role", "")
-        if draft["drafted_by"] and str(draft["drafted_by"]) == caller_id and caller_role != "SUPER_ADMIN":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Segregation of Duties Violation: Reviewer cannot approve a SAR draft they authored.",
+        if draft["drafted_by"] and str(draft["drafted_by"]) == caller_id:
+            from config import settings
+
+            break_glass_allowed = bool(getattr(settings, "allow_sar_break_glass", False))
+            cleaned_bg = (break_glass_reason or "").strip()
+            if not (break_glass_allowed and caller_role == "SUPER_ADMIN" and len(cleaned_bg) >= 20):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Segregation of Duties Violation: Reviewer cannot approve a SAR draft they authored.",
+                )
+            await record_audit_event_tx(
+                conn=conn,
+                action="SAR_SOD_BREAK_GLASS_APPROVAL",
+                actor_id=caller_id or "super_admin",
+                actor_username=current_user.get("username", "super_admin"),
+                actor_role=caller_role,
+                resource_type="SAR_DRAFT",
+                resource_id=str(draft_uuid),
+                tenant_id=str(tenant_id),
+                details={"break_glass_reason": cleaned_bg, "action": action},
             )
+            try:
+                from services.notifications import create_notification
+
+                await create_notification(
+                    conn=conn,
+                    tenant_id=str(tenant_id),
+                    category="SAR_SOD_BREAK_GLASS",
+                    severity="CRITICAL",
+                    recipient_role="MLRO",
+                    title=f"Break-Glass SAR Approval Override on Draft {str(draft_uuid)[:8]}",
+                    body=f"SUPER_ADMIN '{current_user.get('username', 'super_admin')}' used configured break-glass: {cleaned_bg}",
+                    link_url=f"/sar/draft/{draft_uuid}",
+                    resource_type="SAR_DRAFT",
+                    resource_id=str(draft_uuid),
+                    dedup_hours=0,
+                )
+            except Exception as notif_err:  # noqa: BLE001
+                logger.warning("Break-glass MLRO notification skipped: %s", notif_err)
         user_uuid = None
         if caller_id:
             try:
@@ -607,19 +658,32 @@ async def update_sar_draft_atomic(
     xml_payload: str | None,
     requested_status: str | None,
     request: Any,
+    current_user: Mapping[str, Any] | None = None,
     conn_factory: Any = None,
 ) -> dict[str, Any]:
+    from services.auth import COMPLIANCE_SUPERVISORY_ROLES
+
     factory = conn_factory or get_async_db_conn
     tenant_uuid = uuid.UUID(str(tenant_id))
 
     async with factory(tenant_id=tenant_id) as conn:
         draft = await conn.fetchrow(
-            "SELECT id, status, created_at, updated_at FROM sar_drafts WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
+            "SELECT id, status, drafted_by, created_at, updated_at FROM sar_drafts WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
             draft_uuid,
             tenant_uuid,
         )
         if not draft:
             raise HTTPException(status_code=404, detail=SAR_DRAFT_NOT_FOUND)
+
+        if current_user is not None:
+            caller_id = str(current_user.get("id") or "")
+            caller_role = str(current_user.get("role") or "")
+            author_id = str(extract_row_field(draft, "drafted_by") or "")
+            if author_id and caller_id and author_id != caller_id and caller_role not in COMPLIANCE_SUPERVISORY_ROLES:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Ownership violation: Only the SAR draft author or an MLRO/SUPER_ADMIN can edit this draft.",
+                )
 
         current_etag = sar_draft_etag(draft)
         check_if_match(request, current_etag, resource_label=f"SAR draft {draft_uuid}")

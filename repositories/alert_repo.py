@@ -261,13 +261,18 @@ async def execute_alert_resolution_atomic(
     tenant_id: Any,
     conn_factory: Any = None,
 ) -> Any:
+    from services.abac import enforce_ethical_wall
+    from services.auth import COMPLIANCE_SUPERVISORY_ROLES
+
     factory = conn_factory or get_async_db_conn
     alert_uuid = uuid.UUID(alert_id)
     async with factory(tenant_id=tenant_id) as conn:
         alert = await conn.fetchrow(
             """
             SELECT a.id, a.transaction_id, a.rule_name, a.threat_level, a.ai_risk_score, a.status,
+                   a.assigned_officer_id,
                    t.amount, t.currency, t.timestamp,
+                   t.sender_account_id, t.receiver_account_id,
                    s.account_number, s.owner_name,
                    r.account_number, r.owner_name
             FROM alerts a
@@ -284,6 +289,31 @@ async def execute_alert_resolution_atomic(
 
         current_status = alert["status"] or "OPEN"
         validate_alert_transition(current_status, target_status)
+
+        sender_acc_id = get_row_field(alert, "sender_account_id")
+        receiver_acc_id = get_row_field(alert, "receiver_account_id")
+        if sender_acc_id or receiver_acc_id:
+            await enforce_ethical_wall(
+                conn,
+                current_user,
+                [sender_acc_id, receiver_acc_id],
+                resource_type="ALERT",
+                resource_id=alert_id,
+            )
+
+        assigned_officer_id = get_row_field(alert, "assigned_officer_id")
+        caller_id = str(current_user.get("id") or "")
+        caller_role = str(current_user.get("role") or "")
+        if (
+            assigned_officer_id
+            and caller_id
+            and str(assigned_officer_id) != caller_id
+            and caller_role not in COMPLIANCE_SUPERVISORY_ROLES
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Ownership violation: Alert is assigned to another investigator. Request MLRO override or formal reassignment.",
+            )
 
         update_result = await conn.execute(
             """
@@ -337,17 +367,49 @@ async def assign_alert_atomic(
     alert_uuid: uuid.UUID,
     officer_username: str,
     tenant_id: Any,
+    current_user: Mapping[str, Any] | None = None,
     conn_factory: Any = None,
 ) -> None:
+    from services.auth import COMPLIANCE_SUPERVISORY_ROLES
+
     factory = conn_factory or get_async_db_conn
     async with factory(tenant_id=tenant_id) as conn:
+        alert_row = await conn.fetchrow(
+            "SELECT id, assigned_officer_id, status FROM alerts WHERE id = $1 AND tenant_id = $2::uuid FOR UPDATE;",
+            alert_uuid,
+            str(tenant_id),
+        )
+        if not alert_row:
+            raise HTTPException(status_code=404, detail=ALERT_NOT_FOUND)
+
+        if current_user is not None:
+            caller_id = str(current_user.get("id") or "")
+            caller_role = str(current_user.get("role") or "")
+            existing_assignee = str(get_row_field(alert_row, "assigned_officer_id") or "")
+            if (
+                existing_assignee
+                and caller_id
+                and existing_assignee != caller_id
+                and caller_role not in (COMPLIANCE_SUPERVISORY_ROLES | {"L2_INVESTIGATOR"})
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Ownership violation: Cannot reassign an alert owned by another officer.",
+                )
+
         officer = await conn.fetchrow(
-            "SELECT id FROM users WHERE username = $1 AND tenant_id = $2::uuid;",
+            "SELECT id, role, is_active FROM users WHERE username = $1 AND tenant_id = $2::uuid;",
             officer_username,
             str(tenant_id),
         )
-        if not officer:
-            raise HTTPException(status_code=404, detail=f"Officer '{officer_username}' not found.")
+        if not officer or (hasattr(officer, "get") and officer.get("is_active") is False):
+            raise HTTPException(status_code=404, detail=f"Officer '{officer_username}' not found or inactive.")
+        target_role = str(officer.get("role") or "") if hasattr(officer, "get") else ""
+        if target_role in ("AUDITOR", "GLOBAL_AUDITOR", "QA_REVIEWER"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot assign alert to read-only/QA role '{target_role}'.",
+            )
 
         updated = await conn.execute(
             "UPDATE alerts SET assigned_officer_id = $1 WHERE id = $2 AND tenant_id = $3::uuid;",
@@ -357,6 +419,24 @@ async def assign_alert_atomic(
         )
         if updated == UPDATE_ZERO:
             raise HTTPException(status_code=404, detail=ALERT_NOT_FOUND)
+
+        if current_user is not None:
+            try:
+                await record_audit_event_tx(
+                    conn=conn,
+                    action="ALERT_ASSIGNED",
+                    actor_id=str(current_user.get("id") or "unknown"),
+                    actor_role=str(current_user.get("role") or "ANALYST"),
+                    actor_username=current_user.get("username"),
+                    resource_type="ALERT",
+                    resource_id=str(alert_uuid),
+                    tenant_id=str(tenant_id),
+                    before_state={"assigned_officer_id": str(get_row_field(alert_row, "assigned_officer_id") or "") or None},
+                    after_state={"assigned_officer_id": str(officer["id"]), "assigned_officer": officer_username},
+                    details={"officer_username": officer_username},
+                )
+            except Exception as audit_err:  # noqa: BLE001
+                logger.debug("Optional ALERT_ASSIGNED audit write skipped: %s", audit_err)
 
 
 async def escalate_alert_atomic(
@@ -644,6 +724,7 @@ async def fetch_alert_workbench_bundle_repo(
     alert_uuid: uuid.UUID,
     tenant_id: Any,
     include_workbench_extras: bool,
+    current_user: Mapping[str, Any] | None = None,
     read_conn_factory: Any = None,
     timeline_fn: Any = None,
     counterparties_fn: Any = None,
@@ -657,6 +738,17 @@ async def fetch_alert_workbench_bundle_repo(
             raise HTTPException(status_code=404, detail=ALERT_NOT_FOUND)
 
         sender_id = row["sender_id"]
+        receiver_id = get_row_field(row, "receiver_id")
+        if current_user is not None:
+            from services.abac import enforce_ethical_wall
+
+            await enforce_ethical_wall(
+                conn,
+                current_user,
+                [sender_id, receiver_id],
+                resource_type="ALERT",
+                resource_id=str(alert_uuid),
+            )
         profile = await conn.fetchrow(
             """
             SELECT kyc_risk_tier, jurisdiction_risk_score, avg_amount, monthly_frequency

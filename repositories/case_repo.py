@@ -217,6 +217,7 @@ async def get_case_detail_repo(
     *,
     case_uuid: uuid.UUID,
     tenant_id: str,
+    current_user: Mapping[str, Any] | None = None,
     read_conn_factory: Any = None,
 ) -> tuple[dict[str, Any], str]:
     factory = read_conn_factory or get_async_db_read_conn
@@ -230,6 +231,17 @@ async def get_case_detail_repo(
         )
         if not case_row:
             raise HTTPException(status_code=404, detail=CASE_NOT_FOUND)
+
+        if current_user is not None and case_row.get("subject_account_id"):
+            from services.abac import enforce_ethical_wall
+
+            await enforce_ethical_wall(
+                conn,
+                current_user,
+                [case_row["subject_account_id"]],
+                resource_type="CASE",
+                resource_id=str(case_uuid),
+            )
 
         alert_rows = await conn.fetch(
             """
@@ -332,8 +344,11 @@ async def update_case_atomic(
     payload: Any,
     request: Any,
     build_updates_fn: Callable[[Any], tuple[list[str], list[Any], int]],
+    current_user: Mapping[str, Any] | None = None,
     conn_factory: Any = None,
 ) -> dict[str, Any]:
+    from services.auth import COMPLIANCE_SUPERVISORY_ROLES
+
     factory = conn_factory or get_async_db_conn
     tenant_uuid = uuid.UUID(str(tenant_id))
 
@@ -345,6 +360,42 @@ async def update_case_atomic(
         )
         if not case_row:
             raise HTTPException(status_code=404, detail=CASE_NOT_FOUND)
+
+        caller_role = str(current_user.get("role") or "") if current_user else ""
+        caller_id = str(current_user.get("id") or "") if current_user else ""
+        if current_user is not None:
+            if case_row.get("subject_account_id"):
+                from services.abac import enforce_ethical_wall
+
+                await enforce_ethical_wall(
+                    conn,
+                    current_user,
+                    [case_row["subject_account_id"]],
+                    resource_type="CASE",
+                    resource_id=str(case_uuid),
+                )
+
+            if payload.status and str(payload.status).upper() == "CLOSED" and caller_role == "L1_ANALYST":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Vertical privilege restriction: L1_ANALYST cannot close cases. Escalate to L2_INVESTIGATOR or MLRO.",
+                )
+
+            assigned_to_val = case_row.get("assigned_to") if hasattr(case_row, "get") else None
+            is_other_owner = bool(assigned_to_val and caller_id and str(assigned_to_val) != caller_id)
+            if is_other_owner and caller_role not in COMPLIANCE_SUPERVISORY_ROLES:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Ownership violation: Case is assigned to another investigator. Use POST /cases/{id}/reassign or request MLRO override.",
+                )
+
+            if payload.assigned_to is not None and caller_role == "L1_ANALYST" and (
+                not assigned_to_val or str(assigned_to_val) != caller_id
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Vertical privilege restriction: L1_ANALYST cannot reassign cases owned by others.",
+                )
 
         current_etag = _case_row_etag(case_row)
         check_if_match(request, current_etag, resource_label=f"case {case_uuid}")
@@ -377,6 +428,26 @@ async def update_case_atomic(
             if ret_ts is not None:
                 updated_at_val = ret_ts
 
+            if (
+                current_user is not None
+                and case_row.get("assigned_to")
+                and str(case_row.get("assigned_to")) != caller_id
+                and caller_role in COMPLIANCE_SUPERVISORY_ROLES
+            ):
+                await record_audit_event_tx(
+                    conn=conn,
+                    action="CASE_SUPERVISORY_OVERRIDE",
+                    actor_id=caller_id or "mlro",
+                    actor_username=current_user.get("username", "MLRO"),
+                    actor_role=caller_role,
+                    resource_type="CASE",
+                    resource_id=str(case_uuid),
+                    tenant_id=str(tenant_id),
+                    before_state={"assigned_to": str(case_row.get("assigned_to")), "status": case_row["status"]},
+                    after_state={"status": payload.status or case_row["status"]},
+                    details={"reason": "MLRO/SUPER_ADMIN supervisory edit on assigned case"},
+                )
+
         final_status = payload.status or case_row["status"]
         new_etag = build_entity_etag("case", case_uuid, updated_at_val, final_status)
 
@@ -385,6 +456,115 @@ async def update_case_atomic(
         "status": final_status,
         "etag": new_etag,
         "message": "Case updated successfully.",
+    }
+
+
+async def reassign_case_atomic(
+    *,
+    case_uuid: uuid.UUID,
+    target_assignee_uuid: uuid.UUID,
+    reason: str,
+    tenant_id: str,
+    current_user: Mapping[str, Any],
+    conn_factory: Any = None,
+) -> dict[str, Any]:
+    """Explicitly reassigns a case for PTO/sick-leave handovers with mandatory WORM audit trail."""
+    from services.auth import COMPLIANCE_SUPERVISORY_ROLES
+
+    factory = conn_factory or get_async_db_conn
+    tenant_uuid = uuid.UUID(str(tenant_id))
+    caller_id = str(current_user.get("id") or "")
+    caller_role = str(current_user.get("role") or "")
+
+    async with factory(tenant_id=tenant_id) as conn:
+        case_row = await conn.fetchrow(
+            "SELECT id, status, assigned_to, assigned_username, subject_account_id FROM cases WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
+            case_uuid,
+            tenant_uuid,
+        )
+        if not case_row:
+            raise HTTPException(status_code=404, detail=CASE_NOT_FOUND)
+        if str(case_row["status"]).upper() == "CLOSED":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot reassign a CLOSED case.",
+            )
+
+        existing_assignee = str(case_row.get("assigned_to") or "")
+        is_self_handover = bool(existing_assignee and existing_assignee == caller_id)
+        is_unassigned = not existing_assignee
+        if not (is_self_handover or is_unassigned or caller_role in COMPLIANCE_SUPERVISORY_ROLES):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the current assignee or an MLRO/SUPER_ADMIN can reassign this case.",
+            )
+
+        target_user = await conn.fetchrow(
+            "SELECT id, username, role, is_active FROM users WHERE id = $1 AND tenant_id = $2;",
+            target_assignee_uuid,
+            tenant_uuid,
+        )
+        if not target_user or target_user.get("is_active") is False:
+            raise HTTPException(status_code=404, detail="Target assignee not found or inactive in this tenant.")
+        if str(target_user.get("role") or "") in ("AUDITOR", "GLOBAL_AUDITOR", "QA_REVIEWER"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot assign active investigation case to read-only/QA role '{target_user['role']}'.",
+            )
+
+        await conn.execute(
+            """
+            UPDATE cases
+            SET assigned_to = $1,
+                assigned_username = $2,
+                updated_at = NOW()
+            WHERE id = $3 AND tenant_id = $4;
+            """,
+            target_assignee_uuid,
+            target_user["username"],
+            case_uuid,
+            tenant_uuid,
+        )
+
+        await record_audit_event_tx(
+            conn=conn,
+            action="CASE_REASSIGNED",
+            actor_id=caller_id or "unknown",
+            actor_username=current_user.get("username", "Investigator"),
+            actor_role=caller_role,
+            resource_type="CASE",
+            resource_id=str(case_uuid),
+            tenant_id=str(tenant_id),
+            before_state={"assigned_to": existing_assignee or None, "assigned_username": case_row.get("assigned_username")},
+            after_state={"assigned_to": str(target_assignee_uuid), "assigned_username": target_user["username"]},
+            details={"reason": reason},
+        )
+
+        try:
+            from services.notifications import create_notification
+
+            await create_notification(
+                conn=conn,
+                tenant_id=str(tenant_id),
+                category="CASE_REASSIGNED",
+                severity="INFO",
+                recipient_user_id=target_assignee_uuid,
+                title=f"Case {str(case_uuid)[:8]} Assigned to You",
+                body=f"Reassigned by {current_user.get('username', 'Investigator')}: {reason}",
+                link_url=f"/dashboard?case_id={case_uuid}",
+                resource_type="CASE",
+                resource_id=str(case_uuid),
+                dedup_hours=0,
+            )
+        except Exception as notif_err:  # noqa: BLE001
+            logger.debug("Case reassignment notification skipped: %s", notif_err)
+
+    return {
+        "case_id": str(case_uuid),
+        "assigned_to": str(target_assignee_uuid),
+        "assigned_username": target_user["username"],
+        "reason": reason,
+        "message": "Case reassigned and WORM-audited successfully.",
     }
 
 
@@ -660,14 +840,22 @@ async def delete_case_evidence_atomic(
     current_user: Mapping[str, Any],
     conn_factory: Any = None,
 ) -> dict[str, Any]:
+    from services.auth import COMPLIANCE_SUPERVISORY_ROLES
     from services.evidence_storage import LocalEvidenceBackend, S3EvidenceBackend
 
     factory = conn_factory or get_async_db_conn
     async with factory(tenant_id=tenant_id) as conn:
         case_uuid = await resolve_case_uuid_tx(conn, raw_uuid, tenant_id, current_user, auto_create=False)
+        case_status = await conn.fetchval("SELECT status FROM cases WHERE id = $1 FOR UPDATE;", case_uuid)
+        if isinstance(case_status, str) and case_status.upper() == "CLOSED":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Deterministic state guard violation: Cannot delete forensic evidence from a CLOSED case.",
+            )
+
         row = await conn.fetchrow(
             """
-            SELECT storage_key, filename, storage_backend FROM case_evidence
+            SELECT storage_key, filename, storage_backend, uploaded_by FROM case_evidence
             WHERE id = $1 AND case_id = $2
             FOR UPDATE;
             """,
@@ -676,6 +864,15 @@ async def delete_case_evidence_atomic(
         )
         if not row:
             raise HTTPException(status_code=404, detail="Evidence not found")
+
+        caller_id = str(current_user.get("id") or "")
+        caller_role = str(current_user.get("role") or "")
+        uploader_id = str(row.get("uploaded_by") or "") if hasattr(row, "get") else ""
+        if uploader_id and caller_id and uploader_id != caller_id and caller_role not in COMPLIANCE_SUPERVISORY_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Ownership violation: Only the original uploader or an MLRO/SUPER_ADMIN can delete forensic evidence.",
+            )
 
         storage_key = row["storage_key"]
         if storage_key:

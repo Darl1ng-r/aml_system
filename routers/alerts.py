@@ -52,7 +52,7 @@ from repositories.alert_repo import (
 from repositories.alert_repo import (
     get_row_field as _get_row_field,
 )
-from services.auth import RoleChecker, enforce_tenant_data_scope
+from services.auth import RoleChecker, ScopeChecker, enforce_tenant_data_scope
 from services.http_cache import build_conditional_json_response
 from services.idempotency import run_idempotent_operation
 from services.rate_limiter import RateLimiter
@@ -125,7 +125,12 @@ async def list_alerts(
     severity: Annotated[str | None, Query(max_length=32)] = None,
     status_filter: Annotated[str | None, Query(max_length=64)] = None,
     fields: Annotated[str | None, Query(max_length=32)] = None,
-    current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST", "AUDITOR", "MLRO"])),
+    current_user: dict = Depends(
+        ScopeChecker(
+            "alerts:read",
+            fallback_roles=["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR", "QA_REVIEWER"],
+        )
+    ),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
     from database.pagination import encode_keyset_cursor
@@ -566,6 +571,7 @@ async def assign_alert(
             alert_uuid=alert_uuid,
             officer_username=payload.officer_username,
             tenant_id=tenant_id,
+            current_user=current_user,
             conn_factory=get_async_db_conn,
         )
 
@@ -949,7 +955,9 @@ def _build_alert_details_response(row, profile, history, prior_alerts, linked_en
 async def get_alert_workbench(
     id: str,
     request: Request = _DEFAULT_REQUEST,
-    current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ADMIN", "ANALYST", "AUDITOR", "MLRO"])),
+    current_user: dict = Depends(
+        RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ADMIN", "ANALYST", "AUDITOR", "MLRO", "QA_REVIEWER"])
+    ),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
     """Composite BFF endpoint returning full alert details, escalation history, evidence count, and lock status."""
@@ -964,6 +972,7 @@ async def get_alert_workbench(
             alert_uuid=alert_uuid,
             tenant_id=tenant_id,
             include_workbench_extras=True,
+            current_user=current_user,
             read_conn_factory=get_async_db_read_conn,
             timeline_fn=_fetch_customer_timeline_and_alerts,
             counterparties_fn=_fetch_counterparties,
@@ -1013,7 +1022,12 @@ async def get_alert_workbench(
 @router.get("/{id}/details")
 async def get_alert_details(
     id: str,
-    current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST", "AUDITOR"])),
+    current_user: dict = Depends(
+        ScopeChecker(
+            "alerts:read",
+            fallback_roles=["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR", "QA_REVIEWER"],
+        )
+    ),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
     """Returns complete case details for the 3-Pane Cockpit."""
@@ -1028,6 +1042,7 @@ async def get_alert_details(
             alert_uuid=alert_uuid,
             tenant_id=tenant_id,
             include_workbench_extras=False,
+            current_user=current_user,
             read_conn_factory=get_async_db_read_conn,
             timeline_fn=_fetch_customer_timeline_and_alerts,
             counterparties_fn=_fetch_counterparties,

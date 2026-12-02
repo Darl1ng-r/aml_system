@@ -60,6 +60,7 @@ class FinCENSubmissionRequest(BaseModel):
     alert_id: str
     sar_xml: str | None = Field(default=None, max_length=100000)
     draft_id: str | None = None
+    break_glass_reason: str | None = Field(default=None, max_length=500)
 
     @field_validator("sar_xml", mode="before")
     @classmethod
@@ -67,6 +68,11 @@ class FinCENSubmissionRequest(BaseModel):
         if isinstance(v, str):
             return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufeff]", "", v).strip()
         return v
+
+    @field_validator("break_glass_reason", mode="before")
+    @classmethod
+    def sanitize_break_glass(cls, v: str | None) -> str | None:
+        return sanitize_text(v.strip()) if isinstance(v, str) and v.strip() else None
 
 
 class SARDraftCreate(BaseModel):
@@ -85,11 +91,12 @@ class SARDraftCreate(BaseModel):
 class SARDraftReview(BaseModel):
     action: str = Field(..., pattern=r"^(APPROVE|REJECT)$")
     rejection_reason: str | None = Field(None, max_length=1000)
+    break_glass_reason: str | None = Field(None, max_length=500)
 
-    @field_validator("rejection_reason", mode="before")
+    @field_validator("rejection_reason", "break_glass_reason", mode="before")
     @classmethod
     def sanitize_reason(cls, v: str | None) -> str | None:
-        return sanitize_text(v) if v else None
+        return sanitize_text(v.strip()) if isinstance(v, str) and v.strip() else None
 
 
 class SARDraftUpdate(BaseModel):
@@ -244,6 +251,9 @@ async def submit_sar_to_fincen(
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):
     """Submits a Suspicious Activity Report XML electronically to FinCEN BSA E-Filing."""
+    from services.abac import enforce_step_up_auth
+
+    await enforce_step_up_auth(current_user)
     try:
         alert_uuid = uuid.UUID(payload.alert_id)
     except ValueError:
@@ -535,10 +545,10 @@ async def review_sar_draft(
     id: str,
     payload: SARDraftReview,
     request: Request = _DEFAULT_REQUEST,
-    current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN"])),
+    current_user: dict = Depends(PermissionChecker("sar:approve")),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
-    """MLRO Four-Eyes Review on a SAR draft (enforces SoD & mandatory Idempotency-Key)."""
+    """MLRO Four-Eyes Review on a SAR draft (enforces strict SoD & mandatory Idempotency-Key)."""
     try:
         draft_uuid = uuid.UUID(id)
     except ValueError:
@@ -552,6 +562,7 @@ async def review_sar_draft(
             tenant_id=str(tenant_id),
             action=payload.action,
             rejection_reason=payload.rejection_reason,
+            break_glass_reason=payload.break_glass_reason,
             current_user=current_user,
             conn_factory=get_async_db_conn,
         )
@@ -658,6 +669,7 @@ async def update_sar_draft(
         xml_payload=payload.xml_payload,
         requested_status=payload.status,
         request=request,
+        current_user=current_user,
         conn_factory=get_async_db_conn,
     )
     if response is not None:

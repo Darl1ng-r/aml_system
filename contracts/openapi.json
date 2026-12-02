@@ -1,6 +1,64 @@
 {
   "components": {
     "schemas": {
+      "APIKeyCreateRequest": {
+        "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 90,
+            "title": "Expires In Days"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "title": "APIKeyCreateRequest",
+        "type": "object"
+      },
+      "APIKeyRotateRequest": {
+        "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          }
+        },
+        "title": "APIKeyRotateRequest",
+        "type": "object"
+      },
       "AccountFreezeRequest": {
         "properties": {
           "freezing_order_ref": {
@@ -519,6 +577,28 @@
         "title": "CaseNoteRequest",
         "type": "object"
       },
+      "CaseReassignRequest": {
+        "properties": {
+          "assignee_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "title": "Assignee Id",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 5,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "assignee_id",
+          "reason"
+        ],
+        "title": "CaseReassignRequest",
+        "type": "object"
+      },
       "CaseUpdateRequest": {
         "properties": {
           "assigned_to": {
@@ -923,6 +1003,18 @@
           "alert_id": {
             "title": "Alert Id",
             "type": "string"
+          },
+          "break_glass_reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Break Glass Reason"
           },
           "draft_id": {
             "anyOf": [
@@ -1820,6 +1912,18 @@
             "title": "Action",
             "type": "string"
           },
+          "break_glass_reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Break Glass Reason"
+          },
           "rejection_reason": {
             "anyOf": [
               {
@@ -2499,7 +2603,7 @@
           },
           "role": {
             "default": "ANALYST",
-            "pattern": "^(L1_ANALYST|L2_INVESTIGATOR|MLRO|ANALYST|AUDITOR|QA_REVIEWER|ADMIN|TENANT_ADMIN|SUPER_ADMIN)$",
+            "pattern": "^(L1_ANALYST|L2_INVESTIGATOR|MLRO|ANALYST|AUDITOR|GLOBAL_AUDITOR|QA_REVIEWER|ADMIN|TENANT_ADMIN|SUPER_ADMIN)$",
             "title": "Role",
             "type": "string"
           },
@@ -2532,7 +2636,7 @@
       "UserRoleUpdate": {
         "properties": {
           "role": {
-            "pattern": "^(L1_ANALYST|L2_INVESTIGATOR|MLRO|ANALYST|AUDITOR|QA_REVIEWER|ADMIN|TENANT_ADMIN|SUPER_ADMIN)$",
+            "pattern": "^(L1_ANALYST|L2_INVESTIGATOR|MLRO|ANALYST|AUDITOR|GLOBAL_AUDITOR|QA_REVIEWER|ADMIN|TENANT_ADMIN|SUPER_ADMIN)$",
             "title": "Role",
             "type": "string"
           }
@@ -2738,7 +2842,7 @@
     },
     "/admin/health": {
       "get": {
-        "description": "Server-side cookie authentication guard for Admin System Health.",
+        "description": "Server-side cookie authentication & RBAC guard for Admin System Health.",
         "operationId": "read_system_health_admin_health_get",
         "responses": {
           "200": {
@@ -2755,7 +2859,7 @@
     },
     "/admin/ml-governance": {
       "get": {
-        "description": "Server-side cookie authentication guard for ML Governance & Model Validation.",
+        "description": "Server-side cookie authentication & RBAC guard for ML Governance & Model Validation.",
         "operationId": "read_ml_governance_admin_ml_governance_get",
         "responses": {
           "200": {
@@ -2772,7 +2876,7 @@
     },
     "/admin/rules": {
       "get": {
-        "description": "Server-side cookie authentication guard for Rule Builder & Tuner.",
+        "description": "Server-side cookie authentication & RBAC guard for Rule Builder & Tuner.",
         "operationId": "read_rules_admin_admin_rules_get",
         "responses": {
           "200": {
@@ -2789,7 +2893,7 @@
     },
     "/admin/users": {
       "get": {
-        "description": "Server-side cookie authentication guard for User & Permissions Governance.",
+        "description": "Server-side cookie authentication & RBAC guard for User & Permissions Governance.",
         "operationId": "read_users_admin_admin_users_get",
         "responses": {
           "200": {
@@ -3673,22 +3777,6 @@
               ],
               "title": "Fields"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -4056,22 +4144,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -4391,22 +4463,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -4767,6 +4823,309 @@
         ]
       }
     },
+    "/api/v1/api-keys": {
+      "get": {
+        "operationId": "list_api_keys_endpoint_api_v1_api_keys_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List tenant M2M API keys (secrets redacted)",
+        "tags": [
+          "API Keys (M2M)"
+        ]
+      },
+      "post": {
+        "operationId": "create_api_key_endpoint_api_v1_api_keys_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/APIKeyCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Create a scoped M2M API key (Admin + Step-Up)",
+        "tags": [
+          "API Keys (M2M)"
+        ]
+      }
+    },
+    "/api/v1/api-keys/scopes": {
+      "get": {
+        "operationId": "get_supported_scopes_api_v1_api_keys_scopes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List supported M2M API key scopes",
+        "tags": [
+          "API Keys (M2M)"
+        ]
+      }
+    },
+    "/api/v1/api-keys/{key_id}": {
+      "delete": {
+        "operationId": "revoke_api_key_endpoint_api_v1_api_keys__key_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "title": "Key Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Revoke an M2M API key",
+        "tags": [
+          "API Keys (M2M)"
+        ]
+      }
+    },
+    "/api/v1/api-keys/{key_id}/rotate": {
+      "post": {
+        "operationId": "rotate_api_key_endpoint_api_v1_api_keys__key_id__rotate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "title": "Key Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/APIKeyRotateRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Atomically rotate an M2M API key",
+        "tags": [
+          "API Keys (M2M)"
+        ]
+      }
+    },
     "/api/v1/audit/examiner-packet/{case_id}": {
       "post": {
         "description": "Exports a regulator-ready RS256-signed ZIP dossier (or queues asynchronously when async_mode=true).",
@@ -4975,6 +5334,24 @@
               ],
               "description": "ISO timestamp end filter",
               "title": "Date To"
+            }
+          },
+          {
+            "description": "Target tenant UUID (GLOBAL_AUDITOR / SUPER_ADMIN only)",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Target tenant UUID (GLOBAL_AUDITOR / SUPER_ADMIN only)",
+              "title": "Tenant Id"
             }
           },
           {
@@ -7913,22 +8290,6 @@
               ],
               "title": "Priority Filter"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -8532,22 +8893,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -8787,6 +9132,77 @@
           }
         ],
         "summary": "Add Case Note",
+        "tags": [
+          "Case Management"
+        ]
+      }
+    },
+    "/api/v1/cases/{id}/reassign": {
+      "post": {
+        "operationId": "reassign_case_api_v1_cases__id__reassign_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseReassignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Explicitly reassign a case for PTO/workload handover (WORM-audited)",
         "tags": [
           "Case Management"
         ]
@@ -10110,7 +10526,7 @@
     },
     "/api/v1/fincen/sar/drafts/{id}/review": {
       "post": {
-        "description": "MLRO Four-Eyes Review on a SAR draft (enforces SoD & mandatory Idempotency-Key).",
+        "description": "MLRO Four-Eyes Review on a SAR draft (enforces strict SoD & mandatory Idempotency-Key).",
         "operationId": "review_sar_draft_api_v1_fincen_sar_drafts__id__review_post",
         "parameters": [
           {
@@ -10673,7 +11089,7 @@
     },
     "/api/v1/jobs": {
       "get": {
-        "description": "Lists tenant-scoped async jobs using deterministic keyset cursor pagination.",
+        "description": "Lists tenant-scoped async jobs using deterministic keyset cursor pagination with owner isolation.",
         "operationId": "list_async_jobs_api_v1_jobs_get",
         "parameters": [
           {
@@ -10718,6 +11134,16 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mine_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Mine Only",
+              "type": "boolean"
             }
           },
           {
@@ -10847,7 +11273,7 @@
     },
     "/api/v1/jobs/{job_id}": {
       "get": {
-        "description": "Returns current job status and a short-lived pre-signed S3 download URL when completed.",
+        "description": "Returns current job status and a short-lived pre-signed S3 download URL when completed (owner-enforced).",
         "operationId": "get_async_job_status_api_v1_jobs__job_id__get",
         "parameters": [
           {
@@ -14422,22 +14848,6 @@
               ],
               "title": "Date Of Birth"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -14475,24 +14885,6 @@
       "post": {
         "description": "P2-5 Live Adverse Media NLP Screening & Entity Disambiguation.",
         "operationId": "screen_live_adverse_media_endpoint_api_v1_screening_adverse_media_live_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -14579,22 +14971,6 @@
               ],
               "title": "Date Of Birth"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -14630,24 +15006,6 @@
       "post": {
         "description": "Multi-tiered identity screening querying Global Sanctions + PEP databases.",
         "operationId": "search_sanctions_and_pep_api_v1_screening_search_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -15738,22 +16096,6 @@
               ],
               "title": "Cursor Id"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -15789,24 +16131,6 @@
       "post": {
         "description": "Synchronous real-time transaction compliance ingestion endpoint.\nEnforces dual-layer idempotency (when `Idempotency-Key` is supplied), exact Decimal FX\nnormalization, consolidated single-query AML rule evaluation, offloaded ML + dynamic RBA\nscoring, and single-ACID ledger/alert/CTR/audit/outbox persistence.",
         "operationId": "ingest_transaction_api_v1_transactions_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -15852,24 +16176,6 @@
       "post": {
         "description": "Decoupled, high-throughput asynchronous ingestion buffer route (GAP-ASYNC).\nValidates dual-layer idempotency, persists durably to `transactional_outbox`\n(`aml.transactions.raw`) failing closed (503) on DB outage, returning HTTP 202\nfor `workers.scoring_worker` (which runs the identical `TransactionIngestionService`).",
         "operationId": "ingest_transaction_async_api_v1_transactions_ingest_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -15923,22 +16229,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -16187,7 +16477,7 @@
     },
     "/audit": {
       "get": {
-        "description": "Server-side cookie authentication guard for Audit Log Vault.",
+        "description": "Server-side cookie authentication & RBAC guard for Audit Log Vault.",
         "operationId": "read_audit_vault_audit_get",
         "responses": {
           "200": {
@@ -16204,7 +16494,7 @@
     },
     "/audit/logs": {
       "get": {
-        "description": "Server-side cookie authentication guard for Audit Log Vault.",
+        "description": "Server-side cookie authentication & RBAC guard for Audit Log Vault.",
         "operationId": "read_audit_vault_audit_logs_get",
         "responses": {
           "200": {
@@ -16221,7 +16511,7 @@
     },
     "/audit/model-reports": {
       "get": {
-        "description": "Server-side cookie authentication guard for ML Governance & Model Validation.",
+        "description": "Server-side cookie authentication & RBAC guard for ML Governance & Model Validation.",
         "operationId": "read_ml_governance_audit_model_reports_get",
         "responses": {
           "200": {
@@ -16460,7 +16750,7 @@
     },
     "/health-admin": {
       "get": {
-        "description": "Server-side cookie authentication guard for Admin System Health.",
+        "description": "Server-side cookie authentication & RBAC guard for Admin System Health.",
         "operationId": "read_system_health_health_admin_get",
         "responses": {
           "200": {
@@ -16613,7 +16903,7 @@
     },
     "/ml/governance": {
       "get": {
-        "description": "Server-side cookie authentication guard for ML Governance & Model Validation.",
+        "description": "Server-side cookie authentication & RBAC guard for ML Governance & Model Validation.",
         "operationId": "read_ml_governance_ml_governance_get",
         "responses": {
           "200": {
@@ -16775,7 +17065,7 @@
     },
     "/risk-appetite": {
       "get": {
-        "description": "Server-side cookie authentication guard for Institutional Risk Appetite Settings.",
+        "description": "Server-side cookie authentication & RBAC guard for Institutional Risk Appetite Settings.",
         "operationId": "read_risk_appetite_risk_appetite_get",
         "responses": {
           "200": {
@@ -16803,7 +17093,7 @@
     },
     "/rules-admin": {
       "get": {
-        "description": "Server-side cookie authentication guard for Rule Builder & Tuner.",
+        "description": "Server-side cookie authentication & RBAC guard for Rule Builder & Tuner.",
         "operationId": "read_rules_admin_rules_admin_get",
         "responses": {
           "200": {
@@ -16955,7 +17245,7 @@
     },
     "/sar/filings": {
       "get": {
-        "description": "Server-side cookie authentication guard for MLRO SAR Filing Queue.",
+        "description": "Server-side cookie authentication & RBAC guard for MLRO SAR Filing Queue.",
         "operationId": "read_sar_queue_sar_filings_get",
         "responses": {
           "200": {
@@ -16972,7 +17262,7 @@
     },
     "/sar/queue": {
       "get": {
-        "description": "Server-side cookie authentication guard for MLRO SAR Filing Queue.",
+        "description": "Server-side cookie authentication & RBAC guard for MLRO SAR Filing Queue.",
         "operationId": "read_sar_queue_sar_queue_get",
         "responses": {
           "200": {
@@ -16989,7 +17279,7 @@
     },
     "/settings/risk-appetite": {
       "get": {
-        "description": "Server-side cookie authentication guard for Institutional Risk Appetite Settings.",
+        "description": "Server-side cookie authentication & RBAC guard for Institutional Risk Appetite Settings.",
         "operationId": "read_risk_appetite_settings_risk_appetite_get",
         "responses": {
           "200": {
@@ -17034,7 +17324,7 @@
     },
     "/users-admin": {
       "get": {
-        "description": "Server-side cookie authentication guard for User & Permissions Governance.",
+        "description": "Server-side cookie authentication & RBAC guard for User & Permissions Governance.",
         "operationId": "read_users_admin_users_admin_get",
         "responses": {
           "200": {

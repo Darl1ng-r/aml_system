@@ -23,6 +23,7 @@ from observability.middleware import (
 from routers import (
     accounts,
     alerts,
+    api_keys,
     audit,
     auth,
     cases,
@@ -609,6 +610,7 @@ app.include_router(qa.router)
 app.include_router(rfi.router)
 app.include_router(risk_appetite.router)
 app.include_router(jobs.router)
+app.include_router(api_keys.router)
 
 # Mount static files directory for dashboard styling and frontend client logic
 _ASSET_MANIFEST_PATH = "static/dist/asset-manifest.json"
@@ -968,30 +970,61 @@ def _render_workspace_page(
     return page_html, etag
 
 
-def _serve_authenticated_page(
+async def _serve_authenticated_page(
     request: Request,
     static_file_path: str,
     active_nav: str | None = None,
     header_class: str = "header-nav",
+    required_roles: list[str] | None = None,
 ):
     """
-    Server-side cryptographic cookie authentication guard for all HTML workspace routes (S-9).
-    Verifies JWT signature via decode_jwt_with_rotation() and enforces type == 'access'.
-    Composes the single shared topbar component and enforces strict HTML revalidation
-    (`Cache-Control: private, no-cache, must-revalidate`) so browsers never serve stale page HTML.
+    Server-side cryptographic cookie authentication & RBAC guard for all HTML workspace routes (S-9).
+    Verifies JWT signature via decode_jwt_with_rotation(), enforces type == 'access', verifies live
+    token_version / JTI / session revocation via _verify_token_version(), and checks required_roles
+    via canonical ROLE_ALIASES before rendering privileged HTML pages.
     """
     token = request.cookies.get("access_token")
     if not token:
         return RedirectResponse(url=LOGIN_ROUTE, status_code=status.HTTP_303_SEE_OTHER)
 
     try:
+        from services.auth import _verify_token_version, expand_allowed_roles
         from services.secrets_manager import decode_jwt_with_rotation
+
         payload = decode_jwt_with_rotation(token)
         if not payload or payload.get("type") != "access":
             return RedirectResponse(url=LOGIN_ROUTE, status_code=status.HTTP_303_SEE_OTHER)
+
+        user_id = payload.get("id") or payload.get("user_id") or payload.get("sub")
+        tenant_id = payload.get("tenant_id")
+        role = str(payload.get("role") or "")
+        if not user_id or not role or not tenant_id:
+            return RedirectResponse(url=LOGIN_ROUTE, status_code=status.HTTP_303_SEE_OTHER)
+
+        await _verify_token_version(
+            str(user_id),
+            payload.get("token_version"),
+            tenant_id=str(tenant_id),
+            jti=payload.get("jti"),
+            sid=str(payload.get("sid")) if payload.get("sid") else None,
+        )
     except Exception as exc:  # noqa: BLE001
         logger.debug("Workspace session cookie rejected: %s", exc)
         return RedirectResponse(url=LOGIN_ROUTE, status_code=status.HTTP_303_SEE_OTHER)
+
+    if required_roles:
+        allowed_roles = expand_allowed_roles(required_roles)
+        if role != "SUPER_ADMIN" and role not in allowed_roles:
+            return HTMLResponse(
+                content=(
+                    "<!DOCTYPE html><html><head><title>403 Forbidden</title></head>"
+                    "<body><h1>403 Forbidden</h1>"
+                    "<p>Your role is not authorized to access this administrative workspace.</p>"
+                    '<p><a href="/dashboard">Return to Dashboard</a></p></body></html>'
+                ),
+                status_code=status.HTTP_403_FORBIDDEN,
+                headers={"Cache-Control": "no-store"},
+            )
 
     rendered_html, etag = _render_workspace_page(
         static_file_path,
@@ -1019,9 +1052,9 @@ def _serve_authenticated_page(
 
 
 @app.get("/dashboard")
-def read_dashboard(request: Request):
+async def read_dashboard(request: Request):
     """Server-side cookie authentication guard for compliance dashboard."""
-    return _serve_authenticated_page(request, "static/index.html", active_nav="investigations", header_class="topbar")
+    return await _serve_authenticated_page(request, "static/index.html", active_nav="investigations", header_class="topbar")
 
 @app.get(LOGIN_ROUTE)
 def read_login(request: Request):
@@ -1034,84 +1067,106 @@ def read_external_rfi_portal(request: Request, token: str):
 
 @app.get("/alerts/triage")
 @app.get("/triage")
-def read_triage(request: Request):
+async def read_triage(request: Request):
     """Server-side cookie authentication guard for Alert Triage Inbox."""
-    return _serve_authenticated_page(request, "static/triage.html", active_nav="triage", header_class="triage-nav")
+    return await _serve_authenticated_page(request, "static/triage.html", active_nav="triage", header_class="triage-nav")
 
 @app.get("/admin/rules")
 @app.get("/rules-admin")
-def read_rules_admin(request: Request):
-    """Server-side cookie authentication guard for Rule Builder & Tuner."""
-    return _serve_authenticated_page(request, "static/rules-admin.html", active_nav=None, header_class="rules-nav")
+async def read_rules_admin(request: Request):
+    """Server-side cookie authentication & RBAC guard for Rule Builder & Tuner."""
+    return await _serve_authenticated_page(
+        request, "static/rules-admin.html", active_nav=None, header_class="rules-nav", required_roles=["MLRO", "ADMIN"]
+    )
 
 @app.get("/admin/users")
 @app.get("/users-admin")
-def read_users_admin(request: Request):
-    """Server-side cookie authentication guard for User & Permissions Governance."""
-    return _serve_authenticated_page(request, "static/users-admin.html", active_nav=None, header_class="users-nav")
+async def read_users_admin(request: Request):
+    """Server-side cookie authentication & RBAC guard for User & Permissions Governance."""
+    return await _serve_authenticated_page(
+        request, "static/users-admin.html", active_nav=None, header_class="users-nav", required_roles=["ADMIN"]
+    )
 
 @app.get("/sar/draft/{id}")
 @app.get("/sar/drafts/{id}")
 @app.get("/sar/editor")
-def read_sar_editor(request: Request, id: str | None = None):
+async def read_sar_editor(request: Request, id: str | None = None):
     """Server-side cookie authentication guard for SAR Draft Editor."""
-    return _serve_authenticated_page(request, "static/sar-editor.html", active_nav=None, header_class="header-nav")
+    return await _serve_authenticated_page(request, "static/sar-editor.html", active_nav=None, header_class="header-nav")
 
 @app.get("/sar/queue")
 @app.get("/sar/filings")
-def read_sar_queue(request: Request):
-    """Server-side cookie authentication guard for MLRO SAR Filing Queue."""
-    return _serve_authenticated_page(request, "static/sar-queue.html", active_nav=None, header_class="header-nav")
+async def read_sar_queue(request: Request):
+    """Server-side cookie authentication & RBAC guard for MLRO SAR Filing Queue."""
+    return await _serve_authenticated_page(
+        request, "static/sar-queue.html", active_nav=None, header_class="header-nav", required_roles=["MLRO", "ADMIN"]
+    )
 
 @app.get("/customers/{id}")
 @app.get("/customers")
-def read_customer_360(request: Request, id: str | None = None):
+async def read_customer_360(request: Request, id: str | None = None):
     """Server-side cookie authentication guard for Customer 360 Dossier."""
-    return _serve_authenticated_page(request, "static/customer-360.html", active_nav=None, header_class="header-nav")
+    return await _serve_authenticated_page(request, "static/customer-360.html", active_nav=None, header_class="header-nav")
 
 @app.get("/network/{account_id}")
 @app.get("/network")
-def read_network_graph(request: Request, account_id: str | None = None):
+async def read_network_graph(request: Request, account_id: str | None = None):
     """Server-side cookie authentication guard for Network Graph Visualizer."""
-    return _serve_authenticated_page(request, "static/network.html", active_nav="network", header_class="header-nav")
+    return await _serve_authenticated_page(request, "static/network.html", active_nav="network", header_class="header-nav")
 
 @app.get("/dashboard/executive")
 @app.get("/executive")
-def read_executive_dashboard(request: Request):
+async def read_executive_dashboard(request: Request):
     """Server-side cookie authentication guard for Executive Compliance Dashboard."""
-    return _serve_authenticated_page(request, "static/executive-dashboard.html", active_nav="overview", header_class="header-nav")
+    return await _serve_authenticated_page(request, "static/executive-dashboard.html", active_nav="overview", header_class="header-nav")
 
 @app.get("/audit/logs")
 @app.get("/audit")
-def read_audit_vault(request: Request):
-    """Server-side cookie authentication guard for Audit Log Vault."""
-    return _serve_authenticated_page(request, "static/audit-vault.html", active_nav=None, header_class="header-nav")
+async def read_audit_vault(request: Request):
+    """Server-side cookie authentication & RBAC guard for Audit Log Vault."""
+    return await _serve_authenticated_page(
+        request,
+        "static/audit-vault.html",
+        active_nav=None,
+        header_class="header-nav",
+        required_roles=["AUDITOR", "GLOBAL_AUDITOR", "MLRO", "ADMIN"],
+    )
 
 @app.get("/admin/health")
 @app.get("/health-admin")
-def read_system_health(request: Request):
-    """Server-side cookie authentication guard for Admin System Health."""
-    return _serve_authenticated_page(request, "static/system-health.html", active_nav=None, header_class="header-nav")
+async def read_system_health(request: Request):
+    """Server-side cookie authentication & RBAC guard for Admin System Health."""
+    return await _serve_authenticated_page(
+        request, "static/system-health.html", active_nav=None, header_class="header-nav", required_roles=["ADMIN"]
+    )
 
 @app.get("/ml/governance")
 @app.get("/admin/ml-governance")
 @app.get("/audit/model-reports")
-def read_ml_governance(request: Request):
-    """Server-side cookie authentication guard for ML Governance & Model Validation."""
-    return _serve_authenticated_page(request, "static/ml-governance.html", active_nav=None, header_class="header-nav")
+async def read_ml_governance(request: Request):
+    """Server-side cookie authentication & RBAC guard for ML Governance & Model Validation."""
+    return await _serve_authenticated_page(
+        request,
+        "static/ml-governance.html",
+        active_nav=None,
+        header_class="header-nav",
+        required_roles=["AUDITOR", "GLOBAL_AUDITOR", "MLRO", "ADMIN"],
+    )
 
 @app.get("/settings/risk-appetite")
 @app.get("/risk-appetite")
-def read_risk_appetite(request: Request):
-    """Server-side cookie authentication guard for Institutional Risk Appetite Settings."""
-    return _serve_authenticated_page(request, "static/risk-appetite.html", active_nav=None, header_class="header-nav")
+async def read_risk_appetite(request: Request):
+    """Server-side cookie authentication & RBAC guard for Institutional Risk Appetite Settings."""
+    return await _serve_authenticated_page(
+        request, "static/risk-appetite.html", active_nav=None, header_class="header-nav", required_roles=["MLRO", "ADMIN"]
+    )
 
 
 @app.get("/compliance/ops")
 @app.get("/ops")
-def read_compliance_ops(request: Request):
+async def read_compliance_ops(request: Request):
     """Server-side cookie authentication guard for Compliance Operations Hub."""
-    return _serve_authenticated_page(request, "static/compliance-ops.html", active_nav=None, header_class="navbar")
+    return await _serve_authenticated_page(request, "static/compliance-ops.html", active_nav=None, header_class="navbar")
 
 
 

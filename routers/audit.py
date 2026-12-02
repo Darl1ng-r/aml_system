@@ -89,13 +89,14 @@ async def list_audit_logs(
     resource_type: str | None = Query(None, description="Target resource type (e.g. ALERT, CASE, RULE, ACCOUNT)"),
     date_from: str | None = Query(None, description="ISO timestamp start filter"),
     date_to: str | None = Query(None, description="ISO timestamp end filter"),
+    tenant_id_filter: str | None = Query(None, alias="tenant_id", description="Target tenant UUID (GLOBAL_AUDITOR / SUPER_ADMIN only)"),
     current_user: dict = Depends(RoleChecker(["AUDITOR", "GLOBAL_AUDITOR", "ADMIN", "MLRO"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
     """Queries paginated audit logs with dynamic filtering within tenant boundaries."""
     from database.pagination import extract_next_cursor
 
-    tenant_id = enforce_tenant_data_scope(current_user)
+    tenant_id = enforce_tenant_data_scope(current_user, target_tenant_id=tenant_id_filter)
     offset = (page - 1) * limit
     try:
         total_count, rows = await list_audit_logs_repo(

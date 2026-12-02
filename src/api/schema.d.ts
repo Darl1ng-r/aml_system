@@ -10,6 +10,14 @@ export interface ApiErrorEnvelope {
 }
 
 export interface Schemas {
+  APIKeyCreateRequest: {
+    expires_in_days?: number | null;
+    name: string;
+    scopes: string[];
+  };
+  APIKeyRotateRequest: {
+    expires_in_days?: number | null;
+  };
   AccountFreezeRequest: {
     freezing_order_ref?: string | null;
     reason: string;
@@ -88,6 +96,10 @@ export interface Schemas {
   CaseNoteRequest: {
     note: string;
   };
+  CaseReassignRequest: {
+    assignee_id: string;
+    reason: string;
+  };
   CaseUpdateRequest: {
     assigned_to?: string | null;
     narrative?: string | null;
@@ -148,6 +160,7 @@ export interface Schemas {
   };
   FinCENSubmissionRequest: {
     alert_id: string;
+    break_glass_reason?: string | null;
     draft_id?: string | null;
     sar_xml?: string | null;
   };
@@ -275,6 +288,7 @@ export interface Schemas {
   };
   SARDraftReview: {
     action: string;
+    break_glass_reason?: string | null;
     rejection_reason?: string | null;
   };
   SARDraftUpdate: {
@@ -415,6 +429,10 @@ export type ApiEndpoints = {
   "/api/v1/alerts/{id}/graph": "GET";
   "/api/v1/alerts/{id}/narrative": "GET";
   "/api/v1/alerts/{id}/workbench": "GET";
+  "/api/v1/api-keys": "GET" | "POST";
+  "/api/v1/api-keys/scopes": "GET";
+  "/api/v1/api-keys/{key_id}": "DELETE";
+  "/api/v1/api-keys/{key_id}/rotate": "POST";
   "/api/v1/audit/examiner-packet/{case_id}": "POST";
   "/api/v1/audit/logs": "GET";
   "/api/v1/audit/logs/export": "GET";
@@ -472,6 +490,7 @@ export type ApiEndpoints = {
   "/api/v1/cases/{id}": "GET" | "PATCH";
   "/api/v1/cases/{id}/close": "POST";
   "/api/v1/cases/{id}/notes": "POST";
+  "/api/v1/cases/{id}/reassign": "POST";
   "/api/v1/ctr/filings": "GET";
   "/api/v1/ctr/filings/{id}/submit": "POST";
   "/api/v1/customers": "GET";

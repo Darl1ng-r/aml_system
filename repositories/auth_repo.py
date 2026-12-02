@@ -287,8 +287,15 @@ async def update_user_role_atomic(
     new_role: str,
     caller_role: str,
     tenant_id: str,
+    actor_id: str | None = None,
     conn_factory: Any = None,
 ) -> dict[str, Any]:
+    if actor_id and str(u_uuid) == str(actor_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Segregation of Duties Violation: Administrators cannot modify their own role.",
+        )
+
     factory = _write_factory(conn_factory)
     async with factory(tenant_id=tenant_id, auth_lookup=(caller_role == "SUPER_ADMIN")) as conn:
         if caller_role == "SUPER_ADMIN":
@@ -302,8 +309,14 @@ async def update_user_role_atomic(
         if not row:
             raise HTTPException(status_code=404, detail="User not found")
 
-        if row["role"] == "SUPER_ADMIN" and caller_role != "SUPER_ADMIN":
+        existing_role = str(row["role"] or "")
+        if existing_role == "SUPER_ADMIN" and caller_role != "SUPER_ADMIN":
             raise HTTPException(status_code=403, detail="Only SUPER_ADMIN can modify a SUPER_ADMIN account.")
+        if existing_role in ("ADMIN", "TENANT_ADMIN", "GLOBAL_AUDITOR") and caller_role != "SUPER_ADMIN":
+            raise HTTPException(
+                status_code=403,
+                detail=f"Only SUPER_ADMIN can modify a peer {existing_role} account.",
+            )
 
         target_tenant = str(row.get("tenant_id") or tenant_id)
         if caller_role == "SUPER_ADMIN":

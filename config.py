@@ -97,6 +97,10 @@ class Settings(BaseSettings):
     login_turnstile_after_failures: int = 3
     spray_detection_threshold: int = 10
     spray_detection_window_seconds: int = 600
+    # Authorization & ABAC Step-Up / SoD controls
+    step_up_auth_max_age_minutes: int = 15
+    require_step_up_mfa: bool = False
+    allow_sar_break_glass: bool = False
     # Outbound transactional security email transport ("log" dev/test only, "smtp", or "http")
     email_transport: str = ""
     smtp_host: str = ""
@@ -359,9 +363,11 @@ class Settings(BaseSettings):
             raise ValueError("CRITICAL: COOKIE_SECURE=false is forbidden in hardened environments!")
         self.cookie_secure = True
 
-        # Tie email verification default to environment: True in hardened envs unless explicitly overridden
+        # Tie email verification and step-up MFA defaults to environment: True in hardened envs unless explicitly overridden
         if "require_email_verification" not in self.model_fields_set:
             self.require_email_verification = True
+        if "require_step_up_mfa" not in self.model_fields_set:
+            self.require_step_up_mfa = True
 
         # Fail-Closed: Production & staging must NEVER run in offline development mode or allow public signup
         self.allow_offline_dev = False
