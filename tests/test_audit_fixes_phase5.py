@@ -32,9 +32,11 @@ def test_user_provision_model_instantiation():
     assert user.tenant_id == "11111111-2222-3333-4444-555555555555"
 
     # Verify default role and optional tenant_id
-    default_user = UserProvision(
-        username="analyst_user",
-        password="ValidPassword2026!"
+    default_user = UserProvision.model_validate(
+        {
+            "username": "analyst_user",
+            "password": "ValidPassword2026!",
+        }
     )
     assert default_user.role == "ANALYST"
     assert default_user.tenant_id is None

@@ -1,5 +1,6 @@
 import logging
 from datetime import UTC, datetime
+from typing import LiteralString, cast
 
 from database.neo4j_db import get_async_neo4j_driver
 
@@ -232,7 +233,7 @@ async def detect_circular_flows_postgres(
             from database.postgres import get_async_db_conn
             async with get_async_db_conn(tenant_id=tenant_id) as db_conn:
                 return await _query_exec(db_conn)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"PostgreSQL circular flow detection failed: {e}")
             return []
 
@@ -282,7 +283,7 @@ async def _fetch_graph_neo4j(tenant_id: str | None, min_epoch: int | None, limit
             async for record in result:
                 _add_edge_to_graph(graph, record["sender"], record["receiver"])
         return graph, True
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.info(f"Neo4j transaction graph unavailable ({e}); executing native PostgreSQL fallback...")
         return graph, False
 
@@ -308,7 +309,7 @@ async def _fetch_graph_postgres(tenant_id: str | None, window_hours: int | None,
             )
             for row in rows:
                 _add_edge_to_graph(graph, row["sender"], row["receiver"])
-    except Exception as pg_err:
+    except Exception as pg_err:  # noqa: BLE001
         logger.warning(f"PostgreSQL graph topology query fallback warning: {pg_err}")
     return graph
 
@@ -370,7 +371,7 @@ async def _detect_cypher_degrees(driver, tenant_id: str | None, min_epoch: int |
                         "description": f"Fan-Out pattern detected: account distributes funds to {outd} unique targets with <= 1 sources."
                     })
         return fan_in_nodes, fan_out_nodes, True
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Server-side Cypher degree calculation failed ({e}), falling back to bounded in-memory.")
         return fan_in_nodes, fan_out_nodes, False
 
@@ -404,7 +405,7 @@ async def _detect_cypher_cycles(driver, tenant_id: str | None, min_epoch: int | 
                         "description": f"Circular flow cycle of size {len(unique_nodes)} detected: " + " -> ".join(unique_nodes) + f" -> {unique_nodes[0]}"
                     })
         return circular_flows, True
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Server-side Cypher cycle search failed ({e}), falling back to Tarjan SCC.")
         return circular_flows, False
 
@@ -435,7 +436,7 @@ async def _detect_gds_betweenness(driver, tenant_id: str | None = None) -> tuple
                     "betweenness_centrality": float(record["betweenness_centrality"])
                 })
         return intermediaries, True
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.info(f"Neo4j GDS not active or projection missing ({e}), using bounded algorithmic fallback.")
         return intermediaries, False
 
@@ -526,7 +527,7 @@ async def run_network_analysis(
     driver = None
     try:
         driver = await get_async_neo4j_driver()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Neo4j driver unavailable for server-side graph analysis: {e}")
 
     min_epoch = _calc_min_epoch(window_hours)
@@ -594,7 +595,7 @@ async def compute_transitive_counterparty_taint(
         """
         async with driver.session() as session:
             result = await session.run(
-                cypher_query,
+                cast(LiteralString, cypher_query),
                 acc_num=account_number,
                 tenant_id=tenant_id,
                 decay=safe_decay
@@ -602,7 +603,7 @@ async def compute_transitive_counterparty_taint(
             record = await result.single()
             if record and record["taint_score"] is not None:
                 return round(min(max(float(record["taint_score"]), 0.0), 1.0), 4)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.debug(f"Neo4j transitive taint bypassed ({e}); querying PostgreSQL 16 recursive CTE directly...")
         try:
             from database.postgres import get_async_db_read_conn
@@ -652,7 +653,7 @@ async def compute_transitive_counterparty_taint(
                 )
                 if row and row["taint_score"] is not None:
                     return round(min(max(float(row["taint_score"]), 0.0), 1.0), 4)
-        except Exception as pg_err:
+        except Exception as pg_err:  # noqa: BLE001
             logger.warning(f"PostgreSQL transitive taint fallback warning: {pg_err}")
 
     return 0.0

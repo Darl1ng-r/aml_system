@@ -25,7 +25,7 @@ from services.whitelisting import add_to_whitelist, clear_local_whitelist_cache,
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
 
 
-def make_token(role: str = "ANALYST", user_id: uuid.UUID = None, tenant_id: str = TENANT_ID) -> str:
+def make_token(role: str = "ANALYST", user_id: uuid.UUID | None = None, tenant_id: str = TENANT_ID) -> str:
     uid = user_id or uuid.uuid4()
     return create_access_token(
         data={"sub": f"user-{uid}", "role": role, "user_id": str(uid), "tenant_id": tenant_id},

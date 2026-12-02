@@ -19,6 +19,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from typing import Any
 
 from fastapi import HTTPException, Request, status
 
@@ -52,6 +53,7 @@ redis.call('PEXPIRE', key, window_ms)
 return {1, count + 1}
 """
 
+RATE_LIMIT_REJECTIONS: Any
 try:
     from observability.prometheus import _get_or_create_counter
 
@@ -60,7 +62,7 @@ try:
         "Total HTTP 429 rate limit rejections by normalized route template",
         ["route"],
     )
-except Exception:  # pragma: no cover
+except Exception:  # noqa: BLE001  # pragma: no cover
     RATE_LIMIT_REJECTIONS = None
 
 
@@ -68,8 +70,8 @@ def _record_rejection(route_path: str) -> None:
     if RATE_LIMIT_REJECTIONS is not None:
         try:
             RATE_LIMIT_REJECTIONS.labels(route=route_path).inc()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Rate limit rejection metric update skipped: %s", exc)
 
 
 def _check_local_rate_limit(key: str, limit: int, window: int) -> tuple[bool, int]:
@@ -162,8 +164,8 @@ def _extract_identity(request: Request) -> tuple[str | None, str | None, str | N
             user_id = str(payload.get("id") or payload.get("sub") or "") or None
             tenant_id = str(payload.get("tenant_id") or "") or None
             return user_id, tenant_id, None
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Rate limiter JWT identity extraction skipped: %s", exc)
     return None, None, None
 
 
@@ -324,8 +326,9 @@ class RateLimiter:
             if redis is not None:
                 if verified_key:
                     # Verified API keys are checked against IP aggregate cap BEFORE creating/charging per-key ZSET
+                    ip_aggregate_key = aggregate_key or key
                     await _check_redis_rate_limit(
-                        redis, aggregate_key, route_path, self.limit, self.window, aggregate_key=aggregate_key
+                        redis, ip_aggregate_key, route_path, self.limit, self.window, aggregate_key=ip_aggregate_key
                     )
                     headers = await _check_redis_rate_limit(
                         redis, key, route_path, self.limit, self.window, aggregate_key=key
@@ -339,7 +342,7 @@ class RateLimiter:
                 return
         except HTTPException:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             if enforce_fail_closed:
                 logger.error("Rate limiter fail-closed triggered due to Redis outage: %s", e)
                 raise HTTPException(

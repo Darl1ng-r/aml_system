@@ -34,6 +34,10 @@ _ORIGINAL_ASYNC_METHODS = {
 logger = logging.getLogger(__name__)
 
 # ── Prometheus Outbound Telemetry (graceful fallback if unavailable) ─────────
+OUTBOUND_REQUEST_DURATION: Any
+CIRCUIT_BREAKER_STATE_GAUGE: Any
+OUTBOUND_RETRY_COUNTER: Any
+OUTBOUND_RETRY_BUDGET_REJECTED: Any
 try:
     from observability.prometheus import _get_or_create_counter, _get_or_create_gauge, _get_or_create_histogram
 
@@ -408,10 +412,11 @@ async def _send_http_attempt(
     method_lower = method_upper.lower()
     if http_client is None and httpx.AsyncClient is not _ORIGINAL_ASYNC_CLIENT:
         async with httpx.AsyncClient(timeout=req_timeout, follow_redirects=follow_redirects) as patched_client:
-            verb = getattr(patched_client, method_lower, None)
+            verb: Any = getattr(patched_client, method_lower, None)
             if callable(verb):
                 call_kw = _filter_callable_kwargs(verb, {"headers": req_headers, **kwargs})
-                return await verb(url, **call_kw)
+                pending_resp: Any = verb(url, **call_kw)
+                return await pending_resp
             return await patched_client.request(
                 method_upper,
                 url,
@@ -564,5 +569,6 @@ async def request_with_resilience(
                 )
             raise
 
-    assert last_exc is not None
-    raise last_exc
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("HTTP request failed without capturing an exception")

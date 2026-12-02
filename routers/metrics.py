@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import uuid as _ws_uuid
+from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 
@@ -34,6 +35,7 @@ from services.rate_limiter import RateLimiter, _check_local_rate_limit
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Analytics & Real-Time Streaming"])
+_DEFAULT_REQUEST: Request = cast(Request, None)
 
 
 # ── WebSocket Manager ──────────────────────────────────────────────────────────
@@ -172,7 +174,7 @@ def _determine_risk_tier(active: int) -> str:
 
 @router.get("/api/v1/metrics/dashboard")
 async def get_dashboard_metrics(
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -192,7 +194,7 @@ async def get_dashboard_metrics(
 
 @router.get("/api/v1/metrics/executive")
 async def get_executive_metrics(
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["ANALYST", "AUDITOR", "MLRO", "ADMIN", "SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -306,7 +308,7 @@ async def websocket_live_stream(websocket: WebSocket, ticket: str | None = None,
     """WebSocket connection handler pushing real-time tenant-isolated events."""
     from services.trusted_proxy import get_trusted_client_ip
 
-    peer_ip = get_trusted_client_ip(websocket)
+    peer_ip = get_trusted_client_ip(cast(Request, websocket))
     ws_allowed, _ = _check_local_rate_limit(f"ws_connect:{peer_ip}", limit=30, window=60)
     if not ws_allowed:
         await websocket.close(code=1008, reason="Too many WebSocket connection attempts")

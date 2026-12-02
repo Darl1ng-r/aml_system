@@ -13,6 +13,7 @@ Ensures all 14 AML Sentinel workspace pages use ONE single shared topbar compone
 
 import re
 import uuid
+from pathlib import Path
 
 import httpx
 import pytest
@@ -66,14 +67,14 @@ def _normalize_header_for_parity(header_inner: str) -> str:
 
 def test_all_14_source_html_files_use_single_shared_topbar_slot():
     """Zero hardcoded <header> copies may exist in any of the 14 workspace HTML source files."""
-    partial = open("static/partials/topbar.html", encoding="utf-8").read()
+    partial = Path("static/partials/topbar.html").read_text(encoding="utf-8")
     assert "<header class=\"{{HEADER_CLASS}}\">" in partial
     assert 'id="sentinel-cmdk-trigger"' in partial
     assert 'id="sentinel-notif-bell"' in partial
     assert 'id="btn-sentinel-modules"' in partial
 
     for _, path, _, _ in WORKSPACE_ROUTES:
-        txt = open(path, encoding="utf-8").read()
+        txt = Path(path).read_text(encoding="utf-8")
         assert "<header" not in txt, f"Found duplicated hardcoded <header> in {path}!"
         assert "<!-- @SENTINEL_TOPBAR -->" in txt, f"Missing <!-- @SENTINEL_TOPBAR --> slot in {path}"
         assert "<!-- @SENTINEL_HEAD_ASSETS -->" in txt, f"Missing <!-- @SENTINEL_HEAD_ASSETS --> slot in {path}"
@@ -150,7 +151,7 @@ async def test_investigations_keeps_case_context_in_strip_not_topbar():
 
 
 def test_style_css_eliminates_flicker_animation_and_pins_view_transition_topbar():
-    css = open("static/style.css", encoding="utf-8").read()
+    css = Path("static/style.css").read_text(encoding="utf-8")
     assert "@view-transition" in css
     assert "view-transition-name: sentinel-topbar" in css
     assert "::view-transition-old(sentinel-topbar)" in css

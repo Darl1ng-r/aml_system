@@ -57,17 +57,19 @@ async def test_watchlist_sync_idempotency_order_independence():
         {"name": "Alpha Corp", "source_list": "OFAC SDN List", "entity_type": "Entity", "program": "SANCTION_A"},
     ]
 
-    with patch("services.watchlist_sync.get_async_elasticsearch_client", return_value=mock_es):
-        with patch.object(engine, "fetch_ofac_sdn_feed", side_effect=[ofac_run1, ofac_run2]):
-            await engine.sync_all_watchlists()
-            ids_run1 = {call.kwargs["document"]["name"]: call.kwargs["id"] for call in mock_es.index.call_args_list}
+    with (
+        patch("services.watchlist_sync.get_async_elasticsearch_client", return_value=mock_es),
+        patch.object(engine, "fetch_ofac_sdn_feed", side_effect=[ofac_run1, ofac_run2]),
+    ):
+        await engine.sync_all_watchlists()
+        ids_run1 = {call.kwargs["document"]["name"]: call.kwargs["id"] for call in mock_es.index.call_args_list}
 
-            mock_es.index.reset_mock()
+        mock_es.index.reset_mock()
 
-            await engine.sync_all_watchlists()
-            ids_run2 = {call.kwargs["document"]["name"]: call.kwargs["id"] for call in mock_es.index.call_args_list}
+        await engine.sync_all_watchlists()
+        ids_run2 = {call.kwargs["document"]["name"]: call.kwargs["id"] for call in mock_es.index.call_args_list}
 
-            # "Alpha Corp" and "Jane Doe" must have identical document IDs despite positional index shift
-            assert ids_run1["Alpha Corp"] == ids_run2["Alpha Corp"]
-            assert ids_run1["Jane Doe"] == ids_run2["Jane Doe"]
+        # "Alpha Corp" and "Jane Doe" must have identical document IDs despite positional index shift
+        assert ids_run1["Alpha Corp"] == ids_run2["Alpha Corp"]
+        assert ids_run1["Jane Doe"] == ids_run2["Jane Doe"]
 

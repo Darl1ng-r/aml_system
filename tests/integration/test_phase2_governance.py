@@ -103,6 +103,8 @@ async def test_sar_drafting_and_four_eyes_dual_control():
     draft_req = SARDraftCreate(
         alert_id=alert_id,
         narrative="Customer conducted multiple structured wire transfers under reporting threshold.",
+        xml_payload=None,
+        case_id=None,
         status="PENDING_MLRO_REVIEW",
     )
     draft_resp = await create_sar_draft(payload=draft_req, current_user=drafter_user)
@@ -110,7 +112,7 @@ async def test_sar_drafting_and_four_eyes_dual_control():
     draft_id = draft_resp["draft_id"]
 
     # 2. Drafter attempts to approve their own draft (Segregation of Duties violation)
-    review_req = SARDraftReview(action="APPROVE")
+    review_req = SARDraftReview(action="APPROVE", rejection_reason=None)
     with pytest.raises(HTTPException) as exc:
         await review_sar_draft(id=draft_id, payload=review_req, current_user=drafter_user)
     assert exc.value.status_code == 403

@@ -1,6 +1,7 @@
 import asyncio
 import os
 import sys
+from typing import LiteralString
 
 import asyncpg
 
@@ -178,7 +179,7 @@ def init_neo4j():
     print("Initializing Neo4j unique constraints...")
     driver = get_neo4j_driver()
     
-    constraints = [
+    constraints: list[LiteralString] = [
         "CREATE CONSTRAINT account_id_unique IF NOT EXISTS FOR (a:Account) REQUIRE a.id IS UNIQUE;",
         "CREATE CONSTRAINT person_tax_id_unique IF NOT EXISTS FOR (p:Person) REQUIRE p.tax_id IS UNIQUE;",
         "CREATE CONSTRAINT company_reg_unique IF NOT EXISTS FOR (c:Company) REQUIRE c.registration_number IS UNIQUE;"

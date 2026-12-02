@@ -351,7 +351,7 @@ async def test_v03_siem_forward_event_writes_outbox_and_dispatches_https():
 
     # Also verify OutboxRelayEngine routes SIEM_DISPATCH
     with patch("services.siem_forwarder.dispatch_siem_outbox_event", new_callable=AsyncMock, return_value=(True, None)) as mock_route:
-        eid, ok, err = await OutboxRelayEngine._publish_single_event(event)
+        _eid, ok, err = await OutboxRelayEngine._publish_single_event(event)
         assert ok is True and err is None
         mock_route.assert_awaited_once_with(event)
 
@@ -387,6 +387,7 @@ async def test_v04_neo4j_corporate_onboarding_and_alert_graph_scope_by_tenant_id
         company_name="Apex Holdings Ltd",
         registration_number="REG-998877",
         account_number="CORP-ACC-01",
+        swift_bic=None,
         ubos=[UboDetail(name="Jane Owner", tax_id="TAX-1234", ownership_percentage=60.0)],
     )
     await _persist_neo4j_corporate_graph(mock_driver, uuid.uuid4(), payload, tenant_id=TENANT_ID)

@@ -438,6 +438,8 @@ async def run_postgres_poll_fallback(neo4j_driver, shutdown_event: asyncio.Event
     from database.postgres import get_db_pool
 
     pool = await get_db_pool()
+    if pool is None:
+        raise RuntimeError("PostgreSQL connection pool is not initialised.")
     # Add neo4j_synced column if it doesn't exist
     try:
         async with pool.acquire(timeout=5.0) as conn:

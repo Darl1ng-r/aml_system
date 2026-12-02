@@ -86,7 +86,7 @@ async def enqueue_webhook_event_tx(
             tenant_id=str(tenant_id),
             headers={"dispatch_target": "CORE_BANKING_WEBHOOK"},
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(f"Failed to enqueue webhook outbox event ({event_type}): {exc}")
         return None
 
@@ -151,7 +151,7 @@ async def deliver_single_webhook(
             last_error = f"Upstream webhook returned HTTP {resp.status_code}"
     except CircuitOpenError:
         last_error = "Webhook endpoint circuit breaker open"
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Webhook %s delivery transport error: %s", webhook_id, exc)
         last_error = "Webhook delivery transport error"
 
@@ -186,7 +186,7 @@ async def _record_delivery(
                 http_status,
                 last_error,
             )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.debug(f"Could not persist webhook delivery audit row: {exc}")
 
 
@@ -231,7 +231,7 @@ async def dispatch_webhook_outbox_event(event: dict[str, Any]) -> tuple[bool, st
                     envelope_event_id,
                 )
                 already_delivered_ids = {str(r["webhook_id"]) for r in (delivered_rows or [])}
-    except Exception as db_err:
+    except Exception as db_err:  # noqa: BLE001
         return False, f"Failed to load tenant webhooks: {db_err}"
 
     if not hooks:
@@ -249,7 +249,8 @@ async def dispatch_webhook_outbox_event(event: dict[str, Any]) -> tuple[bool, st
             continue
         try:
             secret_plain = decrypt_pii(hook["signing_secret_enc"], tenant_id=str(tenant_id)) or ""
-        except Exception:
+        except Exception as dec_err:  # noqa: BLE001
+            logger.debug("Webhook signing secret decryption failed for %s: %s", hook_id_str, dec_err)
             secret_plain = ""
         ok, _, err = await deliver_single_webhook(
             webhook_id=hook_id_str,

@@ -184,7 +184,7 @@ async def list_async_jobs_repo(
             WHERE {where_sql}
             ORDER BY created_at DESC, id DESC
             LIMIT ${idx};
-            """,
+            """,  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
             *params,
             safe_limit + 1,
         )

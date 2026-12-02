@@ -45,7 +45,7 @@ def _parse_iso_wire_timestamp(raw_ts: str) -> str:
         if len(cleaned) == 10 and cleaned[4] == "-" and cleaned[7] == "-":
             dt = datetime.fromisoformat(f"{cleaned}T00:00:00+00:00")
         else:
-            dt = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+            dt = datetime.fromisoformat(cleaned)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=UTC)
         else:

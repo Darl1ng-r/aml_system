@@ -289,6 +289,7 @@ async def test_idempotency_service_flow():
         # 4. Third attempt: returns completed cached response
         is_cached, cached = await check_idempotency("key-123", tenant_id="tenant-1")
         assert is_cached is True
+        assert cached is not None
         assert cached["status_code"] == 201
         assert cached["body"] == {"tx_id": "abc"}
 

@@ -17,7 +17,7 @@ import logging
 import uuid
 from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from database.postgres import get_async_db_read_conn
@@ -57,7 +57,7 @@ def _dec(val: Any, default: str = "0") -> Decimal:
         return Decimal(default)
     try:
         return to_decimal(val)
-    except Exception:
+    except (InvalidOperation, ValueError, TypeError):
         return Decimal(default)
 
 
@@ -154,14 +154,16 @@ def evaluate_rule_on_tx_row(
 
     if rname == "CRYPTO_FIAT_VASP_STRUCTURING":
         threshold = _dec(cfg.get("travel_rule_threshold", "1000.00"), "1000.00")
-        meta = tx.get("metadata") if isinstance(tx.get("metadata"), dict) else {}
+        raw_meta = tx.get("metadata")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
         is_vasp = channel in ("CRYPTO", "VASP", "DIGITAL_ASSET") or is_vasp_transaction(meta, None, None)
         if is_vasp and amount >= threshold:
             return True, f"vasp_channel={channel or 'VASP'} amount={amount:.2f} >= {threshold:.2f}"
         return False, ""
 
     if rname == "TRADE_BASED_ML_OVER_UNDER_INVOICING":
-        meta = tx.get("metadata") if isinstance(tx.get("metadata"), dict) else {}
+        raw_meta = tx.get("metadata")
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
         if not meta:
             return False, "UNSUPPORTED_IN_BACKTEST: requires trade invoice metadata"
         hits = check_tbml_pure(wrapped_cfg, amount, meta)
@@ -576,7 +578,7 @@ async def evaluate_shadow_rules(
                     cnt_24h = int(agg_row["prior_24h_count"] or 0) + (1 if Decimal(0) < amt_dec < Decimal(10000) else 0)
                     sum_7d = _dec(agg_row["prior_7d_sum"], "0") + (amt_dec if Decimal(2500) <= amt_dec < Decimal(10000) else Decimal(0))
                     cnt_7d = int(agg_row["prior_7d_count"] or 0) + (1 if Decimal(2500) <= amt_dec < Decimal(10000) else 0)
-            except Exception as agg_err:
+            except Exception as agg_err:  # noqa: BLE001
                 logger.debug("Shadow structuring aggregate query bypassed: %s", agg_err)
 
         hit_rule_names: list[str] = []
@@ -622,7 +624,7 @@ async def evaluate_shadow_rules(
                 hit_rule_versions,
                 hit_reasons,
             )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Shadow-mode rule evaluation bypassed: %s", exc)
 
     return matched_shadow_rules

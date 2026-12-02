@@ -170,8 +170,8 @@ def _parse_sar_explainability(row: dict) -> tuple[float, list[str]]:
             expl = json.loads(raw_expl)
         elif isinstance(raw_expl, dict):
             expl = raw_expl
-    except Exception:
-        pass
+    except (ValueError, TypeError) as exc:
+        logger.debug("Invalid SAR explainability JSON payload: %s", exc)
 
     dynamic_info = expl.get("dynamic_risk", {})
     zscore = float(dynamic_info.get("amount_zscore", 2.5))
@@ -194,8 +194,8 @@ async def _calculate_baseline_delta(
             cust_base = await get_customer_baseline(str(sender_id), tenant_id=tenant_id)
             if cust_base and "avg_amount" in cust_base and float(cust_base["avg_amount"]) > 0.0:
                 avg_baseline = float(cust_base["avg_amount"])
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Customer baseline lookup skipped for SAR narrative: %s", exc)
 
     if avg_baseline is not None and avg_baseline > 0.0:
         return round(abs(amount - avg_baseline) / avg_baseline * 100.0, 1)
@@ -217,9 +217,17 @@ async def generate_sar_narrative(
 
     amount = float(row.get("amount", 0.0))
     tx_time = row.get("tx_timestamp")
-    formatted_ts = tx_time.strftime("%Y-%m-%d %H:%M:%S UTC") if hasattr(tx_time, "strftime") else str(tx_time)
+    formatted_ts = (
+        tx_time.strftime("%Y-%m-%d %H:%M:%S UTC")
+        if tx_time is not None and hasattr(tx_time, "strftime")
+        else str(tx_time)
+    )
     created_date = row.get("sender_created")
-    onboard_str = created_date.strftime("%Y-%m-%d") if hasattr(created_date, "strftime") else "2025-01-01"
+    onboard_str = (
+        created_date.strftime("%Y-%m-%d")
+        if created_date is not None and hasattr(created_date, "strftime")
+        else "2025-01-01"
+    )
 
     subject = {
         "name": row.get("sender_name", "Subject Entity"),
@@ -439,7 +447,7 @@ async def generate_grounded_sar_copilot(
                     "summary": str(nt.get("note") or "")[:160],
                 })
                 note_lines.append(f"- Investigator Note {tag} ({nt.get('author_username')}): {str(nt.get('note') or '')[:180]}")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug(f"SAR copilot case context fetch skipped: {exc}")
 
     citation_appendix = (

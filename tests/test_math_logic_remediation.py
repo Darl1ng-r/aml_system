@@ -208,8 +208,8 @@ def test_scoring_hamilton_bps_apportionment_exact_across_5000_random_profiles():
         expl = res["explainability"]
         rec = expl["reconciled_contributions"]
         # Exact basis-point equality (not just loose tolerance!)
-        rec_bps = sum(int(round(v * 10_000)) for v in rec.values())
-        final_bps = int(round(res["dynamic_risk_score"] * 10_000))
+        rec_bps = sum(round(v * 10_000) for v in rec.values())
+        final_bps = round(res["dynamic_risk_score"] * 10_000)
         assert rec_bps == final_bps
         assert expl["efficiency_axiom_verified"] is True
 

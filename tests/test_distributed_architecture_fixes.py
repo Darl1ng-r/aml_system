@@ -24,7 +24,7 @@ from services.rate_limiter import RateLimiter
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
 
 
-def make_token(role: str = "ANALYST", user_id: str = None, tenant_id: str = TENANT_ID) -> str:
+def make_token(role: str = "ANALYST", user_id: str | None = None, tenant_id: str = TENANT_ID) -> str:
     uid = user_id or str(uuid.uuid4())
     return create_access_token({
         "id": uid,

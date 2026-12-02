@@ -101,7 +101,7 @@ async def check_idempotency(
                         return True, data
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Idempotency L1 Redis error (%s); delegating to L2 PostgreSQL.", e)
         record_idempotency_event("postgres", "l2_fallback")
 
@@ -138,8 +138,8 @@ async def check_idempotency(
         if redis_client:
             try:
                 await redis_client.set(redis_key, json.dumps(db_record), ex=ttl_seconds)
-            except Exception:
-                pass
+            except Exception as e:  # noqa: BLE001
+                logger.debug("Failed to re-warm L1 idempotency cache for %s: %s", redis_key, e)
         return True, db_record
 
     return False, None
@@ -185,7 +185,7 @@ async def save_idempotency_result(
             payload["request_hash"] = request_hash
 
         await r.set(redis_key, json.dumps(payload), ex=ttl_seconds)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Failed to cache L1 idempotency result for key %s: %s", key, e)
 
 
@@ -206,22 +206,24 @@ return 0
 
 async def _clear_redis_only(redis_key: str, redis_client: Any = None) -> None:
     try:
-        r = redis_client or await get_async_redis_client()
+        r: Any = redis_client or await get_async_redis_client()
         if not r:
             return
-        if hasattr(r, "eval"):
+        eval_fn: Any = getattr(r, "eval", None)
+        if callable(eval_fn):
             try:
-                await r.eval(_LUA_DELETE_IF_IN_FLIGHT, 1, redis_key)
+                eval_result: Any = eval_fn(_LUA_DELETE_IF_IN_FLIGHT, 1, redis_key)
+                await eval_result
                 return
-            except Exception:
-                pass
+            except Exception as e:  # noqa: BLE001
+                logger.debug("Redis Lua idempotency cleanup failed for %s (%s); using fallback.", redis_key, e)
         val = await r.get(redis_key)
         if val:
             data = json.loads(val)
             if data.get("status") == "IN_FLIGHT":
                 await r.delete(redis_key)
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Redis idempotency cleanup skipped for %s: %s", redis_key, e)
 
 
 async def clear_idempotency_key(
@@ -335,7 +337,7 @@ async def run_idempotent_operation(
     if isinstance(result, JSONResponse):
         try:
             parsed_body = json.loads(result.body.decode("utf-8"))
-        except Exception:
+        except (ValueError, TypeError, AttributeError, UnicodeDecodeError):
             parsed_body = {}
         final_status = result.status_code
         await save_idempotency_result(

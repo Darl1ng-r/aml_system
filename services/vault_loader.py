@@ -51,6 +51,7 @@ VAULT_SECRET_PATHS = (
 )
 _SECRET_PATHS = list(VAULT_SECRET_PATHS)
 
+VAULT_RENEWAL_FAILURES: Any
 try:
     from observability.prometheus import _get_or_create_counter
 
@@ -59,7 +60,7 @@ try:
         "Total failed HashiCorp Vault secret renewal cycles",
         [],
     )
-except Exception:  # pragma: no cover
+except Exception:  # noqa: BLE001  # pragma: no cover
     VAULT_RENEWAL_FAILURES = None
 
 
@@ -185,8 +186,8 @@ class VaultSecretsLoader:
             try:
                 from services.secrets_manager import invalidate_rsa_key_cache
                 invalidate_rsa_key_cache()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("VaultSecretsLoader: RSA key cache invalidation skipped: %s", exc)
 
     @classmethod
     async def _renewal_loop(cls) -> None:
@@ -207,8 +208,8 @@ class VaultSecretsLoader:
                 if VAULT_RENEWAL_FAILURES is not None:
                     try:
                         VAULT_RENEWAL_FAILURES.inc()
-                    except Exception:
-                        pass
+                    except Exception as metric_exc:  # noqa: BLE001
+                        logger.debug("VaultSecretsLoader: renewal failure metric skipped: %s", metric_exc)
                 logger.exception("VaultSecretsLoader: renewal failed. Cached values remain active until next cycle.")
 
     @classmethod

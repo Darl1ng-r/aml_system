@@ -20,6 +20,7 @@ Supports shared-memory multi-process mode via PROMETHEUS_MULTIPROC_DIR.
 """
 
 import os
+from typing import cast
 
 from prometheus_client import (
     REGISTRY,
@@ -47,11 +48,15 @@ else:
     registry = REGISTRY
 
 
-def _get_or_create_counter(name: str, documentation: str, labelnames: list[str] | None = None):
+def _get_or_create_counter(
+    name: str,
+    documentation: str,
+    labelnames: list[str] | None = None,
+) -> Counter:
     try:
         return Counter(name, documentation, labelnames or [])
     except ValueError:
-        return REGISTRY._names_to_collectors.get(name)
+        return cast(Counter, REGISTRY._names_to_collectors[name])
 
 
 def _get_or_create_histogram(
@@ -59,18 +64,22 @@ def _get_or_create_histogram(
     documentation: str,
     labelnames: list[str] | None = None,
     buckets=DURATION_BUCKETS,
-):
+) -> Histogram:
     try:
         return Histogram(name, documentation, labelnames or [], buckets=buckets)
     except ValueError:
-        return REGISTRY._names_to_collectors.get(name)
+        return cast(Histogram, REGISTRY._names_to_collectors[name])
 
 
-def _get_or_create_gauge(name: str, documentation: str, labelnames: list[str] | None = None):
+def _get_or_create_gauge(
+    name: str,
+    documentation: str,
+    labelnames: list[str] | None = None,
+) -> Gauge:
     try:
         return Gauge(name, documentation, labelnames or [])
     except ValueError:
-        return REGISTRY._names_to_collectors.get(name)
+        return cast(Gauge, REGISTRY._names_to_collectors[name])
 
 
 http_requests_total = _get_or_create_counter(

@@ -321,7 +321,9 @@ class TestLayer1HostileUnitBattery:
         # Must be valid well-formed XML parseable by ElementTree
         root = ET.fromstring(xml_out)
         # Must preserve exact Decimal precision (IEEE-754 float rounds 9999999999999999.99 to 10000000000000000.00!)
-        amt_text = root.find(".//amount_local").text
+        amt_el = root.find(".//amount_local")
+        assert amt_el is not None
+        amt_text = amt_el.text
         assert amt_text == "9999999999999999.99", f"goAML lost monetary precision via float(): {amt_text!r}"
         # Must pass regulatory goAML validator
         is_valid, val_errors = validate_regulatory_xml(xml_out, fiu_format="GOAML")
@@ -775,7 +777,7 @@ async def test_L2_04_concurrent_pg_resource_lock_and_cross_tenant_isolation():
             assert len(rejected) == 9
 
             # 2. Cross-tenant collision probe: Tenant B tries to acquire same UUID while Tenant A holds it
-            ok_b, info_b = await acquire_resource_lock(
+            ok_b, _info_b = await acquire_resource_lock(
                 resource_type="ALERT",
                 resource_id=res_id,
                 user_id=str(user_id_b),

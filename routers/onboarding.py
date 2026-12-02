@@ -9,7 +9,7 @@ All PostgreSQL SQL lives in `repositories/customer_privacy_repo.py`.
 import logging
 import uuid
 from datetime import date as _date
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field, field_validator
@@ -32,6 +32,7 @@ from services.rate_limiter import RateLimiter
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/onboard", tags=["Onboarding"])
+_DEFAULT_RESPONSE: Response = cast(Response, None)
 
 IDENTIFIER_REGEX = r"^[A-Za-z0-9_-]+$"
 
@@ -78,7 +79,7 @@ class CorporateOnboard(BaseModel):
 @router.post("/individual", status_code=status.HTTP_201_CREATED)
 async def onboard_individual(
     payload: IndividualOnboard,
-    response: Response = None,
+    response: Response = _DEFAULT_RESPONSE,
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
@@ -237,7 +238,7 @@ async def _persist_neo4j_corporate_graph(
 @router.post("/corporate", status_code=status.HTTP_201_CREATED)
 async def onboard_corporate(
     payload: CorporateOnboard,
-    response: Response = None,
+    response: Response = _DEFAULT_RESPONSE,
     neo4j_driver=Depends(get_async_neo4j_driver),
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
@@ -298,13 +299,13 @@ async def get_account_by_id(
         if not row:
             raise HTTPException(status_code=404, detail="Account not found")
 
-        dob_raw = row.get("date_of_birth") if hasattr(row, "get") else None
+        dob_raw: Any = row.get("date_of_birth") if hasattr(row, "get") else None
         return {
             "account_id": str(row["id"]),
             "account_number": row["account_number"],
             "swift_bic": row["swift_bic"],
             "owner_name": row["owner_name"],
-            "date_of_birth": dob_raw.isoformat() if hasattr(dob_raw, "isoformat") else dob_raw,
+            "date_of_birth": dob_raw.isoformat() if dob_raw is not None and hasattr(dob_raw, "isoformat") else dob_raw,
             "risk_score": float(row["risk_score"]) if row["risk_score"] else 0.0,
             "risk_tier": row["risk_category"] or "STANDARD",
             "created_at": row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),

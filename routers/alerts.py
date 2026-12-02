@@ -14,7 +14,7 @@ import logging
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -63,6 +63,7 @@ logger = logging.getLogger(__name__)
 INVALID_ALERT_ID = "Invalid alert ID format"
 
 router = APIRouter(prefix="/api/v1/alerts", tags=["Alerts"])
+_DEFAULT_REQUEST: Request = cast(Request, None)
 
 
 class AlertAction(BaseModel):
@@ -463,7 +464,7 @@ async def resolve_alert(
     id: str,
     payload: AlertAction,
     background_tasks: BackgroundTasks,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -601,7 +602,7 @@ class AlertEscalate(BaseModel):
 async def escalate_alert(
     id: str,
     payload: AlertEscalate | None = None,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -710,7 +711,7 @@ def _validate_claim_eligibility(alert_row, user_uuid, current_user_id, alert_id:
 @router.post("/{id}/claim")
 async def claim_alert(
     id: str,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
@@ -947,7 +948,7 @@ def _build_alert_details_response(row, profile, history, prior_alerts, linked_en
 @router.get("/{id}/workbench")
 async def get_alert_workbench(
     id: str,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ADMIN", "ANALYST", "AUDITOR", "MLRO"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
@@ -1112,7 +1113,7 @@ async def _dispatch_bulk_resolution_events(
 @router.post("/bulk-action")
 async def bulk_resolve_alerts(
     payload: BulkAlertAction,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ADMIN", "ANALYST", "MLRO"])),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):

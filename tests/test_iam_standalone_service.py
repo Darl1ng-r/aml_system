@@ -19,7 +19,7 @@ from services.iam.client import DownstreamAuthValidator, UserClaims
 
 def test_iam_service_routes_registered():
     """Verifies that IAM app exposes authentication and cryptographic discovery endpoints."""
-    routes = [route.path for route in iam_app.routes]
+    routes = [getattr(route, "path", "") for route in iam_app.routes]
     assert "/.well-known/jwks.json" in routes
     assert "/health/liveness" in routes
     assert "/health/readiness" in routes

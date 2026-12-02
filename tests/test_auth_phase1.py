@@ -18,7 +18,7 @@ def test_password_hashing_and_verification():
     """Verify password hashing with Argon2id and verify_password correctness with both Argon2id and legacy PBKDF2."""
     pw = "P@ssw0rdEnterprise2026!"
     hashed = hash_password(pw)
-    assert hashed.startswith("$argon2id$") or hashed.startswith("pbkdf2_sha256$")
+    assert hashed.startswith(("$argon2id$", "pbkdf2_sha256$"))
     assert verify_password(pw, hashed) is True
     assert verify_password("WrongPassword!", hashed) is False
 

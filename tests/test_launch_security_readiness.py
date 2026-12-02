@@ -16,6 +16,7 @@ import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -80,27 +81,27 @@ async def test_sec1_rfc9116_well_known_security_txt():
         assert "Canonical:" in body and "/.well-known/security.txt" in body
         exp_match = re.search(r"^Expires:\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$", body, flags=re.MULTILINE)
         assert exp_match is not None, f"Invalid RFC 9116 Expires line in security.txt:\n{body}"
-        exp_dt = datetime.fromisoformat(exp_match.group(1).replace("Z", "+00:00"))
+        exp_dt = datetime.fromisoformat(exp_match.group(1))
         delta_days = (exp_dt - datetime.now(UTC)).days
         assert 1 <= delta_days <= 365
 
 
 def test_sec1_production_settings_enforce_cookie_secure_and_outbox_worker_password():
-    base_prod_kwargs = dict(
-        environment="production",
-        postgres_password="strong_pg_password_2026_x9",
-        aml_app_password="strong_app_password_2026_y8",
-        aml_outbox_worker_password="strong_outbox_password_2026_z7",
-        redis_password="strong_redis_password_2026_w6",
-        neo4j_password="strong_neo4j_password_2026_v5",
-        elastic_password="strong_elastic_password_2026_u4",
-        turnstile_secret_key="strong_turnstile_secret_2026_t3",
-        internal_gateway_secret="strong_gateway_secret_2026_s2",
-        metrics_secret="strong_metrics_secret_2026_r1",
-        allowed_origins="https://aml.acme.bank",
-        public_base_url="https://aml.acme.bank",
-        enable_tls=True,
-    )
+    base_prod_kwargs: dict[str, Any] = {
+        "environment": "production",
+        "postgres_password": "strong_pg_password_2026_x9",
+        "aml_app_password": "strong_app_password_2026_y8",
+        "aml_outbox_worker_password": "strong_outbox_password_2026_z7",
+        "redis_password": "strong_redis_password_2026_w6",
+        "neo4j_password": "strong_neo4j_password_2026_v5",
+        "elastic_password": "strong_elastic_password_2026_u4",
+        "turnstile_secret_key": "strong_turnstile_secret_2026_t3",
+        "internal_gateway_secret": "strong_gateway_secret_2026_s2",
+        "metrics_secret": "strong_metrics_secret_2026_r1",
+        "allowed_origins": "https://aml.acme.bank",
+        "public_base_url": "https://aml.acme.bank",
+        "enable_tls": True,
+    }
     ok = Settings(**base_prod_kwargs)
     assert ok.cookie_secure is True
     assert ok.allow_public_signup is False

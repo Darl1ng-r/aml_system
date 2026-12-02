@@ -144,17 +144,18 @@ def test_generate_goaml_xml_schema_validity():
     root = ET.fromstring(xml_str)
     assert root.tag == "report"
     assert root.attrib.get("schemaVersion") == "5.0.0"
-    assert root.find("report_code").text == "STR"
-    assert root.find("rentity_id").text == "AML-SENTINEL-FIU"
-    assert "ROUND_TRIP_DETECTION" in root.find("reason").text
+    assert root.findtext("report_code") == "STR"
+    assert root.findtext("rentity_id") == "AML-SENTINEL-FIU"
+    reason_text = root.findtext("reason")
+    assert reason_text is not None and "ROUND_TRIP_DETECTION" in reason_text
 
     txn = root.find("transaction")
     assert txn is not None
-    assert txn.find("amount_local").text == "45000.00"
+    assert txn.findtext("amount_local") == "45000.00"
 
     from_client = txn.find("t_from_my_client")
     assert from_client is not None
-    assert from_client.find("from_account/account_name").text == "Apex Trade GmbH"
+    assert from_client.findtext("from_account/account_name") == "Apex Trade GmbH"
 
 
 # ── 3. SAR Draft Editor & MLRO Filing Queue Endpoints ─────────────────────────

@@ -136,7 +136,7 @@ def test_high2_zero_base_http_middleware_in_app_stack():
 
     for cls in (TrustedProxyMiddleware, SecurityHeadersMiddleware, CSRFProtectionMiddleware):
         assert not issubclass(cls, BaseHTTPMiddleware), f"{cls.__name__} must not subclass BaseHTTPMiddleware"
-        assert callable(getattr(cls, "__call__", None))
+        assert "__call__" in cls.__dict__ and callable(cls.__dict__["__call__"])
 
     for mw in app.user_middleware:
         cls = mw.cls

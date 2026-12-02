@@ -100,7 +100,7 @@ def _ensure_utc(dt: datetime | str | None, fallback: datetime) -> datetime:
         return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
     if isinstance(dt, str) and dt.strip():
         try:
-            parsed = datetime.fromisoformat(dt.strip().replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(dt.strip())
             return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
         except ValueError:
             pass
@@ -315,7 +315,7 @@ class TransactionIngestionService:
         baseline: dict[str, Any] = {}
         try:
             baseline = await deps.baseline_loader(str(sender_id), tenant_id=tenant_str) or {}
-        except Exception as e_base:
+        except Exception as e_base:  # noqa: BLE001
             logger.debug("Baseline lookup prior to rules bypassed: %s", e_base)
         kyc_risk_tier = str(baseline.get("kyc_risk_tier", "STANDARD"))
 
@@ -472,8 +472,8 @@ class TransactionIngestionService:
                     account_number=str(acct.get("sender_account") or ""),
                     tenant_id=tenant_str,
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Transitive counterparty taint lookup skipped: %s", exc)
 
             dynamic_res = deps.dynamic_scorer(
                 rules_triggered=triggered_rules,
@@ -509,8 +509,8 @@ class TransactionIngestionService:
             record_transaction_scored(threat_level=classification.threat_level)
             for rname in triggered_rules:
                 record_rule_triggered(rname)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Ingestion Prometheus metric update skipped: %s", exc)
 
         return {
             "dynamic_score": dynamic_score,

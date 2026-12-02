@@ -84,13 +84,13 @@ async def iam_lifespan(app: FastAPI):
     for closer in (close_http_client, close_db_pool, close_redis_client):
         try:
             await closer()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("IAM shutdown closer %s failed: %s", getattr(closer, "__name__", closer), exc)
     try:
         from services.vault_loader import VaultSecretsLoader
         await VaultSecretsLoader.shutdown()
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("IAM VaultSecretsLoader shutdown skipped: %s", exc)
 
 
 _is_hardened = getattr(settings, "is_hardened", settings.is_production)
@@ -197,7 +197,7 @@ async def readiness():
             async with pool.acquire(timeout=2.0) as conn:
                 res = await conn.fetchval("SELECT 1;")
                 checks["postgres"] = (res == 1)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("IAM readiness PostgreSQL probe failed: %s", e)
 
     try:
@@ -205,7 +205,7 @@ async def readiness():
         if redis_client:
             pong = await asyncio.wait_for(redis_client.ping(), timeout=1.5)
             checks["redis"] = (pong is True)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("IAM readiness Redis probe failed: %s", e)
 
     is_hardened = getattr(settings, "is_hardened", settings.is_production)

@@ -23,11 +23,15 @@ Test matrix:
   T12 _renewal_loop() calls _fetch_all after sleeping
 """
 
+from typing import Any
+
 import httpx
 import pytest
 
+respx: Any = None
 try:
-    import respx
+    import respx as _respx
+    respx = _respx
     RESPX_AVAILABLE = True
 except ImportError:
     RESPX_AVAILABLE = False

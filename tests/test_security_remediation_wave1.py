@@ -322,6 +322,7 @@ async def test_s11_read_replica_rls_fails_closed():
 def test_s12_encryption_raises_on_tampered_ciphertext():
     """S-12: Tampered AES-256-GCM ciphertext must raise DecryptionError, never return raw ciphertext."""
     encrypted = encrypt_pii("123-45-6789")
+    assert encrypted is not None
     assert encrypted.startswith("enc:v1:")
     assert decrypt_pii(encrypted) == "123-45-6789"
 

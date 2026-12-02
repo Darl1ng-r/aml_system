@@ -804,7 +804,7 @@ async def test_cache_aside_stampede_per_negative_failopen_and_outbox_invalidatio
     target_key = build_cache_key("stampede_test", TENANT_ID, "hot_key")
     assert target_key in store
     with patch("services.cache_aside.get_async_cache_redis_client", new=AsyncMock(return_value=mem_redis)):
-        eid, ok, err = await OutboxRelayEngine._publish_single_event(
+        _eid, ok, err = await OutboxRelayEngine._publish_single_event(
             {
                 "id": str(uuid.uuid4()),
                 "aggregate_type": "CACHE_INVALIDATION",

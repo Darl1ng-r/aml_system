@@ -13,7 +13,7 @@ import os
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
@@ -45,6 +45,8 @@ def _write_config_sync(path: str, data: dict) -> None:
 
 
 router = APIRouter(prefix="/api/v1/rules", tags=["Rules Configuration & Builder"])
+_DEFAULT_REQUEST: Request = cast(Request, None)
+_DEFAULT_RESPONSE: Response = cast(Response, None)
 
 CONFIG_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "rules_config.json"))
 
@@ -151,7 +153,7 @@ class LegacyRulesConfigPayload(BaseModel):
 
 @router.get("", response_model=list[dict[str, Any]])
 async def list_rules(
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
@@ -250,8 +252,8 @@ async def _broadcast_rule_invalidation(rule_name: str) -> None:
 async def patch_rule(
     rule_name: str,
     payload: RulePatchPayload,
-    request: Request = None,
-    response: Response = None,
+    request: Request = _DEFAULT_REQUEST,
+    response: Response = _DEFAULT_RESPONSE,
     current_user: dict = Depends(RoleChecker(["ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
@@ -458,7 +460,7 @@ async def get_legacy_rules_config(
 @router.put("/config")
 async def update_legacy_rules_config(
     payload_model: LegacyRulesConfigPayload,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):

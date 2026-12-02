@@ -66,6 +66,8 @@ _ALLOWED_FEED_HOST_SUFFIXES = (
     ".ec.europa.eu",
 )
 
+WATCHLIST_SYNC_FAILURES: Any
+WATCHLIST_LAST_SUCCESS_TS: Any
 try:
     from observability.prometheus import _get_or_create_counter, _get_or_create_gauge
 
@@ -79,7 +81,7 @@ try:
         "Unix timestamp of the last successful live watchlist feed download",
         ["feed"],
     )
-except Exception:  # pragma: no cover
+except Exception:  # noqa: BLE001  # pragma: no cover
     WATCHLIST_SYNC_FAILURES = None
     WATCHLIST_LAST_SUCCESS_TS = None
 
@@ -135,7 +137,7 @@ async def _fetch_feed_content(url: str, client=None) -> bytes | None:
     for _hop in range(5):
         if not _is_allowed_feed_host(current_url):
             raise ValueError(f"Watchlist redirect/host not on official government allowlist: {current_url}")
-        if is_mock_client:
+        if is_mock_client and client is not None:
             res = await client.get(
                 current_url,
                 timeout=feed_timeout,
@@ -306,8 +308,8 @@ class WatchlistSyncEngine:
         if WATCHLIST_SYNC_FAILURES is not None:
             try:
                 WATCHLIST_SYNC_FAILURES.labels(feed=feed_name).inc()
-            except Exception:
-                pass
+            except Exception as metric_exc:  # noqa: BLE001
+                logger.debug("Watchlist sync failure metric update skipped: %s", metric_exc)
         if getattr(settings, "is_hardened", settings.is_production):
             logger.error(
                 "CRITICAL (P1-13): Live %s watchlist feed failed in hardened environment (%s); "
@@ -323,8 +325,8 @@ class WatchlistSyncEngine:
         if WATCHLIST_LAST_SUCCESS_TS is not None:
             try:
                 WATCHLIST_LAST_SUCCESS_TS.labels(feed=feed_name).set(datetime.now(UTC).timestamp())
-            except Exception:
-                pass
+            except Exception as metric_exc:  # noqa: BLE001
+                logger.debug("Watchlist last success metric update skipped: %s", metric_exc)
 
     async def fetch_ofac_sdn_feed(self, client=None) -> list[dict[str, Any]]:
         """Downloads and parses the official U.S. Treasury OFAC SDN XML feed."""
@@ -339,7 +341,7 @@ class WatchlistSyncEngine:
             self._handle_feed_failure("ofac_sdn", "empty or non-200 response")
         except RuntimeError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             self._handle_feed_failure("ofac_sdn", e)
 
         return [
@@ -362,7 +364,7 @@ class WatchlistSyncEngine:
             self._handle_feed_failure("un_sanctions", "empty or non-200 response")
         except RuntimeError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             self._handle_feed_failure("un_sanctions", e)
 
         return [
@@ -384,7 +386,7 @@ class WatchlistSyncEngine:
             self._handle_feed_failure("eu_sanctions", "empty or non-200 response")
         except RuntimeError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             self._handle_feed_failure("eu_sanctions", e)
 
         return [
@@ -443,16 +445,17 @@ class WatchlistSyncEngine:
             exists = await es.indices.exists(index=idx_name)
             if not exists:
                 try:
-                    await es.indices.create(index=idx_name, body=index_settings)
+                    await es.indices.create(index=idx_name, mappings=index_settings["mappings"])
                     logger.info(f"Created Elasticsearch index '{idx_name}'.")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning(f"Index creation warning for '{idx_name}': {e}")
 
         # Check document count across indices
         try:
             s_count = (await es.count(index=SANCTIONS_INDEX)).get("count", 0)
             p_count = (await es.count(index=PEP_INDEX)).get("count", 0)
-        except Exception:
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Watchlist index count check skipped: %s", e)
             s_count = 0
             p_count = 0
 
@@ -487,7 +490,7 @@ class WatchlistSyncEngine:
         try:
             await es.indices.refresh(index=SANCTIONS_INDEX)
             await es.indices.refresh(index=PEP_INDEX)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"Elasticsearch refresh warning: {e}")
 
         await _invalidate_screening_cache()
@@ -548,14 +551,14 @@ async def _execute_bulk_indexing(es, actions: list) -> None:
     try:
         from elasticsearch.helpers import async_bulk
         await async_bulk(es, actions, chunk_size=500)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Elasticsearch bulk indexing fallback: {e}")
         for action in actions:
             try:
                 res = es.index(index=action["_index"], id=action["_id"], document=action["_source"], op_type="index")
                 if inspect.isawaitable(res):
                     await res
-            except Exception as ex:
+            except Exception as ex:  # noqa: BLE001
                 logger.warning(f"Elasticsearch single index fallback warning: {ex}")
 
 
@@ -573,7 +576,7 @@ async def _invalidate_screening_cache() -> None:
             if cursor == 0 or cursor == "0" or cursor == b"0":
                 break
         logger.info(f"[Watchlist Sync Engine] Invalidated {deleted_keys} screening cache entries in Redis.")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Redis cache invalidation after watchlist sync bypassed: {e}")
 
 
@@ -658,7 +661,7 @@ async def trigger_ongoing_cdd_rescreening(tenant_id: str | None = None) -> dict:
                 async with get_async_db_conn(tenant_id=None) as meta_conn:
                     t_rows = await meta_conn.fetch("SELECT id FROM tenants ORDER BY created_at ASC LIMIT 500;")
                     target_tenants = [str(r["id"]) for r in (t_rows or []) if r.get("id") or r["id"]]
-            except Exception as t_err:
+            except Exception as t_err:  # noqa: BLE001
                 logger.debug("Tenant enumeration fallback for ongoing CDD rescreening: %s", t_err)
 
         if not target_tenants:
@@ -674,7 +677,7 @@ async def trigger_ongoing_cdd_rescreening(tenant_id: str | None = None) -> dict:
                         if hit:
                             hits_detected += 1
                             escalated_accounts.append(hit)
-                    except Exception as se:
+                    except Exception as se:  # noqa: BLE001
                         logger.debug(f"Error screening account {acc['id']}: {se}")
         else:
             for tid in target_tenants:
@@ -690,7 +693,7 @@ async def trigger_ongoing_cdd_rescreening(tenant_id: str | None = None) -> dict:
                             if hit:
                                 hits_detected += 1
                                 escalated_accounts.append(hit)
-                        except Exception as se:
+                        except Exception as se:  # noqa: BLE001
                             logger.debug(f"Error screening account {acc['id']}: {se}")
     except Exception:
         logger.exception("Ongoing CDD re-screening failed")
@@ -728,7 +731,7 @@ async def schedule_periodic_watchlist_sync(interval_seconds: int = 86400, shutdo
                 await asyncio.sleep(interval_seconds)
         except TimeoutError:
             continue
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"Watchlist sync scheduler sleep interrupted: {e}")
             break
 

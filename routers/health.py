@@ -60,7 +60,7 @@ async def is_authenticated_health_request(
     if authorization and authorization.startswith("Bearer "):
         token = authorization[7:].strip()
         try:
-            from services.auth import _is_jti_revoked, _verify_token_version
+            from services.auth import _verify_token_version
             from services.secrets_manager import decode_jwt_with_rotation
 
             payload = decode_jwt_with_rotation(token, algorithm=settings.jwt_algorithm)
@@ -69,12 +69,19 @@ async def is_authenticated_health_request(
             role = str(payload.get("role", "")).upper()
             if role != "SUPER_ADMIN":
                 return False
-            jti = payload.get("jti")
-            if jti and await _is_jti_revoked(str(jti)):
-                return False
             uid = payload.get("id") or payload.get("sub")
             tv = payload.get("token_version")
-            return not (uid and tv is not None and not await _verify_token_version(str(uid), int(tv)))
+            jti = payload.get("jti")
+            tenant_id = payload.get("tenant_id")
+            if not uid or tv is None:
+                return False
+            await _verify_token_version(
+                str(uid),
+                int(tv),
+                tenant_id=str(tenant_id) if tenant_id else None,
+                jti=str(jti) if jti else None,
+            )
+            return True
         except Exception as exc:  # noqa: BLE001
             logger.debug("Health request Bearer token verification failed: %s", exc)
 

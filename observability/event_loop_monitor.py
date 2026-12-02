@@ -34,11 +34,13 @@ class EventLoopLagMonitor:
 
     async def _run(self) -> None:
         loop = asyncio.get_running_loop()
-        assert self._stop_event is not None
-        while not self._stop_event.is_set():
+        stop_event = self._stop_event
+        if stop_event is None:
+            return
+        while not stop_event.is_set():
             expected = loop.time() + self.interval_seconds
             try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=self.interval_seconds)
+                await asyncio.wait_for(stop_event.wait(), timeout=self.interval_seconds)
                 break
             except TimeoutError:
                 pass

@@ -18,7 +18,7 @@ DB_URL = f"postgresql://postgres:postgrespassword@{settings.postgres_host}:{sett
 async def get_test_conn():
     try:
         return await asyncpg.connect(DB_URL, timeout=3)
-    except Exception:
+    except (asyncpg.PostgresError, OSError, TimeoutError):
         return None
 
 

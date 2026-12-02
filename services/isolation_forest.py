@@ -12,7 +12,14 @@ logger = logging.getLogger(__name__)
 
 
 class Node:
-    def __init__(self, left=None, right=None, split_feature=None, split_value=None, size=0):
+    def __init__(
+        self,
+        left: "Node | None" = None,
+        right: "Node | None" = None,
+        split_feature: int | None = None,
+        split_value: float | None = None,
+        size: int = 0,
+    ):
         self.left = left
         self.right = right
         self.split_feature = split_feature
@@ -36,7 +43,7 @@ def c_factor(n: int) -> float:
 class IsolationTree:
     def __init__(self, max_depth: int):
         self.max_depth = max_depth
-        self.root = None
+        self.root: Node | None = None
 
     def fit(self, X: np.ndarray, current_depth: int = 0, rng: np.random.Generator | None = None) -> Node:
         n_samples, n_features = X.shape
@@ -87,9 +94,11 @@ class IsolationTree:
             size=n_samples,
         )
 
-    def path_length(self, x: np.ndarray, node: Node, current_depth: int) -> float:
+    def path_length(self, x: np.ndarray, node: Node | None, current_depth: int) -> float:
         """Traverse the tree to find path length of instance x."""
-        if node.left is None and node.right is None:
+        if node is None:
+            return float(current_depth)
+        if node.left is None or node.right is None or node.split_feature is None or node.split_value is None:
             return current_depth + c_factor(node.size)
 
         feature = node.split_feature
@@ -119,7 +128,7 @@ class IsolationForestScratch:
 
         subsample_size = min(self.max_samples, n_samples)
         self.actual_subsample_size = subsample_size
-        max_depth = int(math.ceil(math.log2(max(subsample_size, 2))))
+        max_depth = math.ceil(math.log2(max(subsample_size, 2)))
 
         rng = np.random.default_rng(self.seed)
         self.trees = []
@@ -255,7 +264,8 @@ async def _fit_model_in_executor(X_train: np.ndarray) -> IsolationForestScratch:
     try:
         with ProcessPoolExecutor(max_workers=1) as pool:
             return await loop.run_in_executor(pool, _fit_isolation_forest_job, 50, 256, X_train)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("ProcessPoolExecutor Isolation Forest fit failed (%s); falling back to analytics executor.", exc)
         return await run_analytics_compute(_fit_isolation_forest_job, 50, 256, X_train, timeout=15.0)
 
 
@@ -291,7 +301,7 @@ async def retrain_system_iforest(tenant_id: str | None = None):
             try:
                 async with get_async_db_read_conn(tenant_id=tenant_id) as conn:
                     rows = await conn.fetch(query)
-            except Exception as db_exc:
+            except Exception as db_exc:  # noqa: BLE001
                 logger.debug("Isolation Forest DB sample fetch skipped (%s); using synthetic seed.", db_exc)
 
             if len(rows) < 10:

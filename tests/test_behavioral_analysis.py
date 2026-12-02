@@ -1,3 +1,4 @@
+import asyncpg
 import numpy as np
 import pytest
 
@@ -68,7 +69,7 @@ async def test_integration_behavioral_baseline():
             if not row:
                 pytest.skip("No accounts in PostgreSQL database.")
             account_id = str(row["id"])
-    except Exception as e:
+    except (asyncpg.PostgresError, OSError, TimeoutError, RuntimeError) as e:
         pytest.skip(f"PostgreSQL database connection unavailable: {e}")
 
     from services.behavioral import calculate_customer_baseline

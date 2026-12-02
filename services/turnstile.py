@@ -44,9 +44,10 @@ async def verify_turnstile_token(token: str | None, remote_ip: str | None = None
 
     # In local development or testing mode, allow bypass if token is mock or omitted
     if not token:
-        if (not is_hardened) and (settings.environment in {"development", "test"} or settings.allow_offline_dev):
-            return True
-        return False
+        return bool(
+            (not is_hardened)
+            and (settings.environment in {"development", "test"} or settings.allow_offline_dev)
+        )
 
     if token in {"dummy_turnstile_token", "test_token", "cf-test-passed"} and not is_hardened:
         return True
@@ -76,8 +77,6 @@ async def verify_turnstile_token(token: str | None, remote_ip: str | None = None
             return success
         logger.warning("Turnstile siteverify endpoint returned HTTP %s", resp.status_code)
         return False
-    except (CircuitOpenError, Exception) as exc:
+    except (CircuitOpenError, Exception) as exc:  # noqa: BLE001
         logger.warning("Turnstile siteverify unreachable: %s", exc)
-        if not is_hardened:
-            return True
-        return False
+        return not is_hardened

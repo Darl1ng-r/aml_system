@@ -11,7 +11,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
@@ -30,6 +30,7 @@ from services.rate_limiter import RateLimiter
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/settings/risk-appetite", tags=["Risk Appetite Settings"])
+_DEFAULT_REQUEST: Request = cast(Request, None)
 
 _DEFAULT_APPETITE = {
     "jurisdiction_risk_multiplier": 1.5,
@@ -90,7 +91,7 @@ class RiskAppetiteConfig(BaseModel):
 @router.get("")
 @router.get("/")
 async def get_risk_appetite_settings(
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN", "AUDITOR", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
@@ -129,7 +130,7 @@ async def get_risk_appetite_settings(
 @router.put("/")
 async def update_risk_appetite_settings(
     payload: RiskAppetiteConfig,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):

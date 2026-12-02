@@ -48,7 +48,7 @@ async def run_partition_maintenance(
             "drop_expired_outbox_partitions() cannot be blinded by NOBYPASSRLS."
         )
     dsn = outbox_dsn or get_postgres_dsn()
-    conn = await asyncpg.connect(dsn=dsn, ssl=get_ssl_context(), timeout=15.0)
+    conn = await asyncpg.connect(dsn=dsn, ssl=get_ssl_context(), timeout=15)
     try:
         outbox_created = await conn.fetchval(
             "SELECT ensure_outbox_weekly_partitions(2, $1);",

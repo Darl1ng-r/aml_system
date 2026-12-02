@@ -1,17 +1,18 @@
 import sys
 import types
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 # Setup mock alembic and sqlalchemy modules if not installed in environment
 if "alembic" not in sys.modules:
-    alembic_mod = types.ModuleType("alembic")
+    alembic_mod: Any = types.ModuleType("alembic")
     op_mod = MagicMock()
     alembic_mod.op = op_mod
     sys.modules["alembic"] = alembic_mod
     sys.modules["alembic.op"] = op_mod
 
 if "sqlalchemy" not in sys.modules:
-    sa_mod = types.ModuleType("sqlalchemy")
+    sa_mod: Any = types.ModuleType("sqlalchemy")
     sa_mod.inspect = MagicMock()
     sa_mod.Column = MagicMock()
     sa_mod.String = MagicMock()
@@ -20,10 +21,10 @@ if "sqlalchemy" not in sys.modules:
     sa_mod.ForeignKey = MagicMock()
     sa_mod.text = MagicMock()
 
-    pg_mod = types.ModuleType("sqlalchemy.dialects.postgresql")
+    pg_mod: Any = types.ModuleType("sqlalchemy.dialects.postgresql")
     pg_mod.UUID = MagicMock()
 
-    dialects_mod = types.ModuleType("sqlalchemy.dialects")
+    dialects_mod: Any = types.ModuleType("sqlalchemy.dialects")
     dialects_mod.postgresql = pg_mod
 
     sa_mod.dialects = dialects_mod
@@ -59,7 +60,7 @@ def test_migration_005_upgrade_creates_base_table_without_tenant_id():
         mod_005.upgrade()
 
         mock_create_table.assert_called_once()
-        args, kwargs = mock_create_table.call_args
+        args, _kwargs = mock_create_table.call_args
         table_name = args[0]
 
         assert table_name == "pep_entities"

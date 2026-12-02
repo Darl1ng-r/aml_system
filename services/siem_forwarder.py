@@ -155,7 +155,7 @@ class SiemForwarderService:
                         severity=severity,
                         formatted_envelope=formatted,
                     )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 logger.error("Failed to durably enqueue SIEM event %s for tenant %s: %s", event_type, resolved_tenant, exc)
                 return False
 
@@ -202,7 +202,7 @@ class SiemForwarderService:
                     else f"SIEM endpoint returned HTTP {res.status_code}."
                 ),
             }
-        except (CircuitOpenError, Exception) as e:
+        except (CircuitOpenError, Exception) as e:  # noqa: BLE001
             logger.warning("[SIEM] Probe connection failed for %s: %s", url, e)
             if getattr(settings, "is_hardened", settings.is_production):
                 return {
@@ -255,7 +255,7 @@ class SiemForwarderService:
                         "last_dispatched_at": row["last_dispatched_at"].isoformat() if row["last_dispatched_at"] else None,
                         "persisted": True,
                     }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug(f"Tenant SIEM config lookup returned unconfigured default: {exc}")
         return self._unconfigured_tenant_status()
 
@@ -284,7 +284,7 @@ class SiemForwarderService:
                         "format": row["format"] or "SPLUNK_HEC",
                         "persisted": True,
                     }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning(f"Failed to load tenant SIEM credentials: {exc}")
         return {
             "enabled": False,
@@ -392,7 +392,7 @@ async def dispatch_siem_outbox_event(event: dict[str, Any]) -> tuple[bool, str |
                 """,
                 str(tenant_id),
             )
-    except Exception as db_err:
+    except Exception as db_err:  # noqa: BLE001
         return False, f"Failed to load tenant SIEM config: {db_err}"
 
     if not cfg or not cfg["enabled"] or not cfg["destination_url"]:
@@ -407,7 +407,7 @@ async def dispatch_siem_outbox_event(event: dict[str, Any]) -> tuple[bool, str |
     if cfg.get("auth_token_enc"):
         try:
             token_plain = decrypt_pii(cfg["auth_token_enc"], tenant_id=str(tenant_id)) or ""
-        except Exception as dec_err:
+        except Exception as dec_err:  # noqa: BLE001
             return False, f"Failed to decrypt SIEM auth token: {dec_err}"
 
     fmt = str(cfg.get("format") or "SPLUNK_HEC").upper()
@@ -450,7 +450,7 @@ async def dispatch_siem_outbox_event(event: dict[str, Any]) -> tuple[bool, str |
             return False, f"SIEM endpoint returned HTTP {resp.status_code}"
     except CircuitOpenError:
         return False, "SIEM circuit breaker open"
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("SIEM transport error for tenant %s: %s", tenant_id, exc)
         return False, "SIEM transport error"
 
@@ -466,7 +466,7 @@ async def dispatch_siem_outbox_event(event: dict[str, Any]) -> tuple[bool, str |
                 """,
                 str(tenant_id),
             )
-    except Exception as metric_err:
+    except Exception as metric_err:  # noqa: BLE001
         logger.warning("SIEM event delivered, but failed to increment total_forwarded: %s", metric_err)
 
     return True, None

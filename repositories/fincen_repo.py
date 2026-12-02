@@ -213,7 +213,7 @@ async def preflight_and_lock_alert_for_filing_atomic(
             try:
                 tx_factory = getattr(conn, "transaction", None)
                 if callable(tx_factory) and not inspect.iscoroutinefunction(tx_factory):
-                    sp = tx_factory()
+                    sp: Any = tx_factory()
                     if hasattr(sp, "__aenter__"):
                         async with sp:
                             await conn.execute(
@@ -341,7 +341,7 @@ async def persist_fincen_receipt_atomic(
 
                 tx_factory = getattr(conn, "transaction", None)
                 if callable(tx_factory) and not inspect.iscoroutinefunction(tx_factory):
-                    sp = tx_factory()
+                    sp: Any = tx_factory()
                     if hasattr(sp, "__aenter__"):
                         async with sp:
                             await _mark_draft_status()

@@ -44,7 +44,6 @@ def clear_local_whitelist_cache(broadcast: bool = False):
     Clears in-memory L1 cache. If broadcast is True, publishes an invalidation
     message across Redis to clear L1 caches on all peer worker pods.
     """
-    global _LOCAL_WHITELIST_STORE
     _LOCAL_WHITELIST_STORE.clear()
     if broadcast:
         try:
@@ -53,7 +52,7 @@ def clear_local_whitelist_cache(broadcast: bool = False):
                 task = asyncio.ensure_future(_broadcast_whitelist_invalidation({"action": "CLEAR"}))
                 _background_tasks.add(task)
                 task.add_done_callback(_background_tasks.discard)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.debug(f"Failed to broadcast whitelist cache clear: {e}")
 
 
@@ -67,7 +66,7 @@ async def _broadcast_whitelist_invalidation(payload: dict) -> None:
         redis = await get_async_redis_client()
         if redis:
             await redis.publish(WHITELIST_PUBSUB_CHANNEL, json.dumps(payload))
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to publish whitelist invalidation to Redis: {e}")
 
 
@@ -140,7 +139,7 @@ async def _populate_redis_whitelist(
         else:
             r_key_entity = _build_redis_key(tenant_id, rule_upper, norm_name)
             await redis.setex(r_key_entity, ttl, json.dumps(entry))
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to populate Redis whitelist cache: {e}")
 
 
@@ -291,7 +290,7 @@ async def _check_l2_whitelist(
                         continue
                     _LOCAL_WHITELIST_STORE[l1_key] = entry
                     return True
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.debug(f"Redis L2 whitelist lookup bypassed: {e}")
 
     return False
@@ -363,8 +362,8 @@ async def _hydrate_redis_l2(
             await redis.setex(_build_redis_key(tenant_id, rule_upper, str(row_cust_id), is_customer=True), ttl, json.dumps(db_entry))
         elif entity_name:
             await redis.setex(_build_redis_key(tenant_id, rule_upper, entity_name), ttl, json.dumps(db_entry))
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Redis L2 whitelist hydration skipped: %s", e)
 
 
 async def _check_l3_db_whitelist(
@@ -404,7 +403,7 @@ async def _check_l3_db_whitelist(
 
         await _hydrate_redis_l2(tenant_id, rule_upper, entity_name, customer_id, expires_at_val, now, db_entry)
         return True
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.debug(f"Whitelist database lookup bypassed: {e}")
         return False
 
@@ -449,7 +448,7 @@ def _handle_whitelist_pubsub_message(msg: dict | None) -> None:
             k = data.get("cache_key")
             if k and k in _LOCAL_WHITELIST_STORE:
                 del _LOCAL_WHITELIST_STORE[k]
-    except Exception as parse_err:
+    except (ValueError, TypeError, KeyError, AttributeError) as parse_err:
         logger.debug(f"Failed to parse whitelist pubsub message: {parse_err}")
 
 
@@ -502,7 +501,7 @@ async def start_redis_whitelist_listener(shutdown_event: asyncio.Event | None = 
             await _consume_whitelist_pubsub_messages(pubsub, shutdown_event)
         except asyncio.CancelledError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.debug("Redis whitelist listener encountered transient error: %s", e)
             await asyncio.sleep(full_jitter_backoff(1.0, attempt, cap=30.0))
             attempt += 1
@@ -513,10 +512,10 @@ async def start_redis_whitelist_listener(shutdown_event: asyncio.Event | None = 
                         await pubsub.aclose()
                     else:
                         await pubsub.close()
-                except Exception:
-                    pass
+                except Exception as e:  # noqa: BLE001
+                    logger.debug("Redis whitelist pubsub close skipped: %s", e)
             if redis is not None and client_is_dedicated:
                 try:
                     await redis.aclose()
-                except Exception:
-                    pass
+                except Exception as e:  # noqa: BLE001
+                    logger.debug("Redis whitelist client close skipped: %s", e)

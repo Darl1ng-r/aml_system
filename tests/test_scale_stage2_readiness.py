@@ -348,6 +348,7 @@ async def test_stage2_async_jobs_live_pg_outbox_idempotency_rls_and_worker_execu
     try:
         # 1. Verify Migration 039 enforced FORCE ROW LEVEL SECURITY on async_jobs
         pool = await pg_mod.get_db_pool()
+        assert pool is not None
         async with pool.acquire(timeout=5.0) as conn:
             rls_row = await conn.fetchrow(
                 """

@@ -282,6 +282,6 @@ async def screen_live_adverse_media(
         base_ttl=OSINT_CACHE_TTL_SECONDS,
         cache_none=False,
     )
-    if cached_or_live is None and "result" in fallback_holder:
-        return fallback_holder["result"]
+    if cached_or_live is None:
+        return fallback_holder.get("result") or _score_articles([], True)
     return cached_or_live

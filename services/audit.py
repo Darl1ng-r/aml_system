@@ -87,9 +87,9 @@ async def record_audit_event_tx(
     async def _run_in_savepoint(fn):
         """Executes a SQL call inside a nested SAVEPOINT when supported so caught errors never abort the outer tx (T-01)."""
         import inspect
-        tx_factory = getattr(conn, "transaction", None)
+        tx_factory: Any = getattr(conn, "transaction", None)
         if callable(tx_factory) and not inspect.iscoroutinefunction(tx_factory):
-            sp = tx_factory()
+            sp: Any = tx_factory()
             if hasattr(sp, "__aenter__"):
                 async with sp:
                     return await fn()

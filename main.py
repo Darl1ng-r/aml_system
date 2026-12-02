@@ -330,8 +330,9 @@ async def shutdown_db_clients():
     try:
         from opentelemetry import trace
         provider = trace.get_tracer_provider()
-        if hasattr(provider, "shutdown"):
-            provider.shutdown()
+        shutdown_fn = getattr(provider, "shutdown", None)
+        if callable(shutdown_fn):
+            shutdown_fn()
     except Exception as e:  # noqa: BLE001
         logger.debug("OpenTelemetry tracer shutdown warning: %s", e)
 
@@ -667,7 +668,7 @@ class VersionedStaticFiles(StaticFiles):
         entry = assets.get(normalized)
         if entry and entry.get("dist"):
             candidate = entry["dist"]
-            if os.path.exists(os.path.join(self.directory, candidate)):
+            if self.directory is not None and os.path.exists(os.path.join(str(self.directory), candidate)):
                 resolved_path = candidate
 
         response = await super().get_response(resolved_path, scope)

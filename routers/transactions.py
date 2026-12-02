@@ -16,7 +16,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
@@ -56,6 +56,8 @@ from services.transaction_ingestion import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/transactions", tags=["Transactions"])
+_DEFAULT_REQUEST: Request = cast(Request, None)
+_DEFAULT_RESPONSE: Response = cast(Response, None)
 
 
 _TX_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -196,8 +198,8 @@ def _dispatch_post_commit_tasks(
 async def ingest_transaction(
     payload: TransactionRequest,
     background_tasks: BackgroundTasks,
-    request: Request = None,
-    response: Response = None,
+    request: Request = _DEFAULT_REQUEST,
+    response: Response = _DEFAULT_RESPONSE,
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=100, window=60)),
 ):
@@ -358,8 +360,8 @@ async def ingest_transaction(
 async def ingest_transaction_async(
     payload: TransactionRequest,
     background_tasks: BackgroundTasks,
-    request: Request = None,
-    response: Response = None,
+    request: Request = _DEFAULT_REQUEST,
+    response: Response = _DEFAULT_RESPONSE,
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=1000, window=60)),
 ):

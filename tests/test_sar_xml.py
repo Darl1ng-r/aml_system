@@ -33,27 +33,27 @@ def test_generate_sar_xml_valid_structure():
 
     header = root.find("Header")
     assert header is not None
-    assert header.find("ReportID").text == str(alert_id)
+    assert header.findtext("ReportID") == str(alert_id)
     assert header.find("FilingDate") is not None
 
     summary = root.find("ActivitySummary")
     assert summary is not None
-    assert summary.find("Reason").text == "STRUCTURING_VELOCITY_24H"
-    assert summary.find("ThreatLevel").text == "CRITICAL"
-    assert summary.find("RiskScore").text == "0.95"
-    assert summary.find("Description").text == justification
+    assert summary.findtext("Reason") == "STRUCTURING_VELOCITY_24H"
+    assert summary.findtext("ThreatLevel") == "CRITICAL"
+    assert summary.findtext("RiskScore") == "0.95"
+    assert summary.findtext("Description") == justification
 
     transaction = root.find("Transaction")
     assert transaction is not None
-    assert transaction.find("Amount").text == "9900.0"
-    assert transaction.find("Currency").text == "USD"
+    assert transaction.findtext("Amount") == "9900.0"
+    assert transaction.findtext("Currency") == "USD"
 
     sender = transaction.find("Sender")
     assert sender is not None
-    assert sender.find("AccountNumber").text == "DE89370400440532013000"
-    assert sender.find("OwnerName").text == "Alice Schmidt"
+    assert sender.findtext("AccountNumber") == "DE89370400440532013000"
+    assert sender.findtext("OwnerName") == "Alice Schmidt"
 
     receiver = transaction.find("Receiver")
     assert receiver is not None
-    assert receiver.find("AccountNumber").text == "US91280039201938210392"
-    assert receiver.find("OwnerName").text == "Bob Jones"
+    assert receiver.findtext("AccountNumber") == "US91280039201938210392"
+    assert receiver.findtext("OwnerName") == "Bob Jones"

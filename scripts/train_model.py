@@ -226,8 +226,8 @@ def main():
     # ── 3. Class imbalance handling ───────────────────────────
     # In AML datasets, fraudulent transactions are ~1-5% of total.
     # XGBoost's scale_pos_weight compensates for this imbalance.
-    n_neg = (y_train == 0).sum()
-    n_pos = (y_train == 1).sum()
+    n_neg = int(np.sum(np.asarray(y_train) == 0))
+    n_pos = int(np.sum(np.asarray(y_train) == 1))
     scale_pos_weight = n_neg / max(n_pos, 1)
     logger.info(f"Class balance — Legitimate: {n_neg:,}, Laundering: {n_pos:,}, scale_pos_weight: {scale_pos_weight:.2f}")
 

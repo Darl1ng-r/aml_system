@@ -15,6 +15,7 @@ import os
 import secrets
 import uuid
 from datetime import UTC, datetime
+from typing import cast
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -465,7 +466,7 @@ async def _process_supabase_signup_success(
     data = supabase_data
     access_token = data.get("access_token")
     user_info = data.get("user") if "user" in data else data
-    supabase_user_id = user_info.get("id")
+    supabase_user_id = user_info.get("id") if isinstance(user_info, dict) else None
 
     if supabase_user_id:
         await upsert_supabase_signup_user_repo(
@@ -1135,9 +1136,12 @@ async def issue_ws_ticket(
     return {"ticket": ticket, "expires_in_seconds": 30}
 
 
+_DEFAULT_REQUEST: Request = cast(Request, None)
+
+
 @router.get("/me", summary="Get current authenticated user identity")
 async def get_me(
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(get_current_user),
     _rate_limit=Depends(RateLimiter(limit=120, window=60)),
 ):
@@ -1183,8 +1187,10 @@ async def revoke_sessions(
     from services.auth import revoke_user_sessions
 
     user_id = current_user.get("id")
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing authenticated user ID.")
     tenant_id = current_user.get("tenant_id")
-    new_ver = await revoke_user_sessions(user_id, tenant_id=str(tenant_id) if tenant_id else None)
+    new_ver = await revoke_user_sessions(str(user_id), tenant_id=str(tenant_id) if tenant_id else None)
     return {
         "detail": "All active sessions revoked successfully. Please log in again.",
         "token_version": new_ver,
@@ -1367,6 +1373,8 @@ async def mfa_enable(
         raise HTTPException(status_code=400, detail="Invalid 6-digit verification code. Please check your authenticator app.")
 
     encrypted_secret = encrypt_pii(secret, tenant_id=tenant_id or None)
+    if not encrypted_secret:
+        raise HTTPException(status_code=500, detail="Failed to encrypt MFA secret.")
     await enable_user_mfa_repo(
         user_id=user_id,
         tenant_id=tenant_id or None,

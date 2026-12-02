@@ -16,7 +16,7 @@ import json
 import logging
 import math
 import os
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 import numpy as np
 
@@ -197,8 +197,8 @@ class AMLAnomalyModel:
                     f"✅ XGBoost AML model loaded from {_MODEL_PATH}. "
                     f"Recommended threshold: {self._recommended_threshold}"
                 )
-            except Exception as e:
-                logger.exception(f"Failed to load XGBoost model: {e}. Falling back to legacy formula.")
+            except Exception:
+                logger.exception("Failed to load XGBoost model. Falling back to legacy formula.")
                 self._mode = "fallback"
 
         # ── Always initialize fallback logistic regression coefficients ───────
@@ -221,7 +221,7 @@ class AMLAnomalyModel:
                 self._feature_means = params.get("feature_means", self._feature_means)
                 if self._mode == "fallback":
                     logger.info("Legacy logistic regression parameters loaded from model_params.json.")
-            except Exception as e:
+            except (OSError, ValueError, TypeError, KeyError) as e:
                 logger.warning(f"Could not load model_params.json: {e}. Using hardcoded defaults.")
         elif self._mode == "fallback":
             logger.warning("No trained model found. Using hardcoded fallback heuristics. Run scripts/train_model.py to train.")
@@ -282,7 +282,7 @@ class AMLAnomalyModel:
                 amt_dec = Decimal(f"{safe_amount:.2f}")
                 if amt_dec % Decimal("1000.00") == Decimal(0):
                     is_round = 1.0
-            except Exception:
+            except (InvalidOperation, ValueError, TypeError):
                 is_round = 0.0
 
         return np.array([[
@@ -360,19 +360,22 @@ class AMLAnomalyModel:
         amount_received: float | None = None, amount_ratio: float | None = None
     ) -> dict:
         try:
+            pipeline = self._pipeline
+            if pipeline is None:
+                return self._predict_fallback(amount, sender_risk, receiver_risk, velocity_count)
             X = self._build_feature_vector(
                 amount, sender_risk, receiver_risk, velocity_count,
                 hour, currency_paid, currency_recv, pay_format,
                 amount_received=amount_received, amount_ratio=amount_ratio
             )
             # Pipeline applies StandardScaler then XGBoost
-            risk_score = float(self._pipeline.predict_proba(X)[0][1])
+            risk_score = float(pipeline.predict_proba(X)[0][1])
 
             # Performance optimization: only execute CPU-intensive SHAP tree traversal
             # for anomalous/borderline transactions or when explicitly requested
             should_compute_shap = explain or (risk_score >= self._recommended_threshold * 0.85)
             if should_compute_shap and self._explainer:
-                scaler = self._pipeline.named_steps["scaler"]
+                scaler = pipeline.named_steps["scaler"]
                 x_scaled = scaler.transform(X)
                 shap_vals = self._explainer.shap_values(x_scaled)[0]
                 attributions = {
@@ -389,8 +392,8 @@ class AMLAnomalyModel:
                 "recommended_threshold": self._recommended_threshold,
                 "attributions": attributions,
             }
-        except Exception as e:
-            logger.exception(f"XGBoost inference failed: {e}. Falling back to legacy formula.")
+        except Exception:
+            logger.exception("XGBoost inference failed. Falling back to legacy formula.")
             return self._predict_fallback(amount, sender_risk, receiver_risk, velocity_count)
 
     def _predict_fallback(self, amount, sender_risk, receiver_risk, velocity_count) -> dict:

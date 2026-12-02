@@ -86,13 +86,16 @@ async def list_customers_repo(
                 WHERE {where_clause}
                 ORDER BY created_at DESC, id DESC
                 LIMIT ${p_idx};
-            """
+            """  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
             rows = await conn.fetch(query, *params, limit + 1)
             return -1, list(rows or [])
 
         safe_offset = validate_legacy_offset(offset)
         where_clause = " AND ".join(conditions)
-        total = await conn.fetchval(f"SELECT COUNT(*) FROM accounts WHERE {where_clause};", *params)
+        total = await conn.fetchval(
+            f"SELECT COUNT(*) FROM accounts WHERE {where_clause};",  # nosec B608  # static clauses + bound $N params
+            *params,
+        )
         query = f"""
             SELECT id, account_number, swift_bic, owner_name, status,
                    risk_score, risk_category, created_at, frozen_reason
@@ -100,7 +103,7 @@ async def list_customers_repo(
             WHERE {where_clause}
             ORDER BY risk_score DESC, created_at DESC, id DESC
             LIMIT ${p_idx} OFFSET ${p_idx + 1};
-        """
+        """  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
         rows = await conn.fetch(query, *params, limit, safe_offset)
     return int(total or 0), list(rows or [])
 

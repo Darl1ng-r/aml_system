@@ -29,6 +29,7 @@ from typing import Any
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey, RSAPublicKey
 
 from services.secrets_manager import get_or_create_rsa_keypair
 
@@ -57,26 +58,29 @@ def parse_auditor_room_token(raw_token: str) -> tuple[str | None, str]:
     return tenant_id, token_hash
 
 
-def sign_manifest_rs256(manifest_bytes: bytes, private_pem: bytes | None = None) -> str:
+def sign_manifest_rs256(manifest_bytes: bytes, private_pem: bytes | str | None = None) -> str:
     """Signs canonical `manifest.json` bytes with RS256 (PKCS#1 v1.5 + SHA-256) and returns base64 signature."""
-    if private_pem is None:
-        private_pem, _ = get_or_create_rsa_keypair()
-    priv_key = serialization.load_pem_private_key(
-        private_pem.encode("utf-8") if isinstance(private_pem, str) else private_pem,
-        password=None,
-    )
+    pem_source: bytes | str = private_pem if private_pem is not None else get_or_create_rsa_keypair()[0]
+    pem_bytes = pem_source.encode("utf-8") if isinstance(pem_source, str) else pem_source
+    priv_key = serialization.load_pem_private_key(pem_bytes, password=None)
+    if not isinstance(priv_key, RSAPrivateKey):
+        raise TypeError("Examiner packet signing requires an RSA private key")
     sig = priv_key.sign(manifest_bytes, padding.PKCS1v15(), hashes.SHA256())
     return base64.b64encode(sig).decode("ascii")
 
 
-def verify_examiner_packet_signature(manifest_bytes: bytes, signature_b64: str, public_pem: bytes | None = None) -> bool:
+def verify_examiner_packet_signature(
+    manifest_bytes: bytes,
+    signature_b64: str,
+    public_pem: bytes | str | None = None,
+) -> bool:
     """Cryptographically verifies `signature.sig` against `manifest.json` bytes using the RSA public key."""
     try:
-        if public_pem is None:
-            _, public_pem = get_or_create_rsa_keypair()
-        pub_key = serialization.load_pem_public_key(
-            public_pem.encode("utf-8") if isinstance(public_pem, str) else public_pem
-        )
+        pem_source: bytes | str = public_pem if public_pem is not None else get_or_create_rsa_keypair()[1]
+        pem_bytes = pem_source.encode("utf-8") if isinstance(pem_source, str) else pem_source
+        pub_key = serialization.load_pem_public_key(pem_bytes)
+        if not isinstance(pub_key, RSAPublicKey):
+            return False
         sig_bytes = base64.b64decode(signature_b64.strip())
         pub_key.verify(sig_bytes, manifest_bytes, padding.PKCS1v15(), hashes.SHA256())
         return True

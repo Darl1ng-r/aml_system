@@ -94,6 +94,11 @@ async def create_webhook(
 
     signing_secret = generate_webhook_secret()
     encrypted_secret = encrypt_pii(signing_secret, tenant_id=str(tenant_id))
+    if not encrypted_secret:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to encrypt webhook signing secret.",
+        )
     safe_name = sanitize_text(payload.name)
 
     hook_id = await create_webhook_repo(

@@ -697,11 +697,11 @@ async def test_qa_05_keyset_pagination_disjoint_complete_with_timestamp_ties_acr
         async def _walk_cursor_endpoint(client, base_url: str, id_extractor, is_dict_body: bool = False):
             seen: list[str] = []
             # Start from an explicit future keyset cursor so every page uses pure keyset SQL
-            pivot_id_val: object = uuid.UUID("ffffffff-ffff-ffff-ffff-ffffffffffff")
+            pivot_id_val: str | uuid.UUID = uuid.UUID("ffffffff-ffff-ffff-ffff-ffffffffffff")
             if "str/batch" in base_url:
                 pivot_id_val = "zzzzzzzz"
             elif "/audit/logs" in base_url:
-                pivot_id_val = 9_223_372_036_854_775_807
+                pivot_id_val = str(9_223_372_036_854_775_807)
             future_cursor = encode_keyset_cursor(
                 datetime(2099, 1, 1, tzinfo=UTC),
                 pivot_id_val,

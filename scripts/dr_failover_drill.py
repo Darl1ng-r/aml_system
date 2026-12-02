@@ -38,7 +38,7 @@ logger = logging.getLogger("aml.dr_drill")
 
 async def run_dr_failover_drill(*, dsn: str | None = None) -> dict[str, Any]:
     target_dsn = dsn or get_postgres_dsn()
-    conn = await asyncpg.connect(dsn=target_dsn, ssl=get_ssl_context(), timeout=15.0)
+    conn = await asyncpg.connect(dsn=target_dsn, ssl=get_ssl_context(), timeout=15)
     try:
         wal_level = await conn.fetchval("SHOW wal_level;")
         in_recovery = bool(await conn.fetchval("SELECT pg_is_in_recovery();"))

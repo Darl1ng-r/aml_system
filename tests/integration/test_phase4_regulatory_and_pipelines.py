@@ -4,6 +4,7 @@ Integration test for Phase 4: Travel Rule, Feature Store, PII Encryption, Report
 """
 
 import uuid
+from typing import Any, cast
 
 import pytest
 
@@ -66,6 +67,7 @@ def test_field_level_pii_encryption_aes_gcm():
     sensitive_tin = "987-65-4321"
     ciphertext = encrypt_pii(sensitive_tin)
 
+    assert ciphertext is not None
     assert ciphertext != sensitive_tin
     assert len(ciphertext) > 20
 
@@ -149,16 +151,16 @@ async def test_compliance_reporting_and_privacy():
     mlro = {"id": str(uuid.uuid4()), "username": "mlro_david", "role": "MLRO", "tenant_id": TENANT_ID}
 
     # 1. Reports API
-    sar_sum = await get_sar_summary(current_user=auditor)
+    sar_sum = cast(dict[str, Any], await get_sar_summary(current_user=auditor))
     assert "total_sar_drafts" in sar_sum
 
-    ctr_sum = await get_ctr_summary(current_user=auditor)
+    ctr_sum = cast(dict[str, Any], await get_ctr_summary(current_user=auditor))
     assert "total_ctrs" in ctr_sum
 
-    rates = await get_conversion_rates(current_user=auditor)
+    rates = cast(dict[str, Any], await get_conversion_rates(current_user=auditor))
     assert "alert_to_case_conversion_pct" in rates
 
-    kyc_stat = await get_kyc_status(current_user=auditor)
+    kyc_stat = cast(dict[str, Any], await get_kyc_status(current_user=auditor))
     assert "total_scheduled_kyc" in kyc_stat
 
     # 2. Privacy Legal Hold & DSAR

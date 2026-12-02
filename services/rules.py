@@ -16,7 +16,7 @@ import os
 import time
 import uuid
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from config import settings
@@ -61,7 +61,7 @@ def _dec(val: Any, default: str = "0") -> Decimal:
         return Decimal(default)
     try:
         return to_decimal(val)
-    except Exception:
+    except (InvalidOperation, ValueError, TypeError):
         return Decimal(default)
 
 
@@ -96,11 +96,11 @@ async def get_rules_config_async(tenant_id: str | None = None) -> dict:
                     entry = dict(merged_rules.get(rname, {}))
                     if isinstance(rcfg, dict):
                         entry.update(rcfg)
-                    rmode = (r["mode"] if "mode" in r else "ACTIVE") or "ACTIVE"
+                    rmode = r.get("mode", "ACTIVE") or "ACTIVE"
                     entry["enabled"] = bool(r["enabled"]) and rmode.upper() == "ACTIVE"
                     entry["mode"] = rmode.upper()
                     merged_rules[rname] = entry
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.debug("DB rule_configs lookup skipped/fallback to defaults: %s", e)
 
     merged = {"rules": merged_rules}
@@ -117,8 +117,8 @@ def get_rules_config() -> dict:
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
                 _config_cache = json.load(f)
             logger.info("Rules configuration loaded successfully.")
-        except Exception as e:
-            logger.exception("Failed to read rules config from %s: %s. Falling back to defaults.", CONFIG_PATH, e)
+        except Exception:
+            logger.exception("Failed to read rules config from %s. Falling back to defaults.", CONFIG_PATH)
             _config_cache = {
                 "rules": {
                     "LARGE_TRANSACTION": {"enabled": True, "threshold": 10000.0},
@@ -142,8 +142,8 @@ def _parse_redis_tx_records(records) -> list[Decimal]:
         try:
             raw_str = tx_val.decode("utf-8") if isinstance(tx_val, (bytes, bytearray)) else str(tx_val)
             amts.append(to_decimal(raw_str.split(":")[0]))
-        except Exception:
-            pass
+        except (InvalidOperation, ValueError, TypeError, AttributeError, UnicodeDecodeError) as exc:
+            logger.debug("Skipping malformed Redis velocity record: %s", exc)
     return amts
 
 
@@ -156,11 +156,12 @@ async def _lookup_account_entity_from_db(sender_id: str, tenant_id: str | None) 
                     sender_id,
                 )
                 if acc_row:
+                    acc_map = acc_row if hasattr(acc_row, "get") else dict(acc_row)
                     for fld in ("customer_id", "tax_id", "owner_name"):
-                        fval = acc_row.get(fld) if hasattr(acc_row, "get") else (acc_row[fld] if fld in acc_row else None)
+                        fval = acc_map.get(fld)
                         if fval:
                             return str(fval)
-    except Exception as e_ent:
+    except Exception as e_ent:  # noqa: BLE001
         logger.debug("Entity resolution fallback: %s", e_ent)
     return None
 
@@ -268,7 +269,7 @@ async def _fetch_redis_structuring_window(
             tuple(_parse_redis_tx_records(entity_recent)),
             degraded,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Structuring Redis sliding window degraded: %s", exc)
         record_rule_degraded("STRUCTURING_SMURFING")
         degraded.append("STRUCTURING_SMURFING")
@@ -299,7 +300,7 @@ async def _fetch_sanctions_and_geo_flags(
             if target and await is_entity_whitelisted(tenant_id, target, "GEOGRAPHIC_RISK", customer_id=entity_id):
                 geo_whitelisted = True
                 logger.info("Alert suppressed via active whitelist disposition for entity '%s' (GEOGRAPHIC_RISK)", target)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug("Geo whitelist check skipped: %s", exc)
 
     sanctions_hit = False
@@ -308,16 +309,20 @@ async def _fetch_sanctions_and_geo_flags(
     if sender_name or receiver_name:
         try:
             es = await get_async_elasticsearch_client()
-            if sender_name and await _screen_party_name(
-                sender_name, sanctions_threshold, es, tenant_id, entity_id, "sender"
+            if (
+                sender_name
+                and await _screen_party_name(
+                    sender_name, sanctions_threshold, es, tenant_id, entity_id, "sender"
+                )
+            ) or (
+                receiver_name
+                and receiver_name != sender_name
+                and await _screen_party_name(
+                    receiver_name, sanctions_threshold, es, tenant_id, None, "receiver"
+                )
             ):
                 sanctions_hit = True
-            elif receiver_name and receiver_name != sender_name:
-                if await _screen_party_name(
-                    receiver_name, sanctions_threshold, es, tenant_id, None, "receiver"
-                ):
-                    sanctions_hit = True
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.error("Sanctions screening failed within rules engine: %s", exc)
             record_rule_degraded("GEOGRAPHIC_SANCTIONS")
             sanctions_degraded = True
@@ -344,7 +349,7 @@ async def _load_mock_db_snapshot(
             val = await conn.fetchval("SELECT 1;") if hasattr(conn, "fetchval") else None
 
             def _pick(key: str, alt: str | None = None, default: Any = None) -> Any:
-                if not isinstance(row, dict) and not hasattr(row, "get"):
+                if row is None or (not isinstance(row, dict) and not hasattr(row, "get")):
                     return default
                 if key in row and row[key] is not None:
                     return row[key]
@@ -381,7 +386,7 @@ async def _load_mock_db_snapshot(
                 conduit_inflow_24h_usd=_dec(_pick("conduit_inflow_24h_usd", "total_inflow", default=0)),
                 conduit_outflow_24h_usd=_dec(_pick("conduit_outflow_24h_usd", "total_outflow", default=0)),
             )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.debug("Mock DB snapshot fallback error: %s", exc)
         return AccountRuleSnapshot()
 
@@ -471,7 +476,8 @@ class RulesEngine:
             if isinstance(found, int):
                 return str(account_ref)
             return uuid.UUID(str(found))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Account UUID resolution failed for %s: %s", account_ref, exc)
             return None
 
     @staticmethod
@@ -664,7 +670,7 @@ async def start_redis_rules_listener(shutdown_event=None):
                 await asyncio.sleep(0.5)
         except asyncio.CancelledError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.debug("Redis rules invalidation listener error: %s", e)
             await asyncio.sleep(full_jitter_backoff(1.0, attempt, cap=30.0))
             attempt += 1
@@ -675,10 +681,10 @@ async def start_redis_rules_listener(shutdown_event=None):
                         await pubsub.aclose()
                     else:
                         await pubsub.close()
-                except Exception:
-                    pass
+                except Exception as e:  # noqa: BLE001
+                    logger.debug("Redis rules pubsub close skipped: %s", e)
             if redis is not None:
                 try:
                     await redis.aclose()
-                except Exception:
-                    pass
+                except Exception as e:  # noqa: BLE001
+                    logger.debug("Redis rules client close skipped: %s", e)

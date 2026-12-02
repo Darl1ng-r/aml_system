@@ -11,7 +11,7 @@ import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
@@ -130,14 +130,24 @@ class SARPreviewRequest(BaseModel):
         return sanitize_text(v) if isinstance(v, str) else v
 
 
+_DEFAULT_REQUEST: Request = cast(Request, None)
+_DEFAULT_RESPONSE: Response = cast(Response, None)
+
+
 async def _execute_fincen_gateway_submission(
     payload: FinCENSubmissionRequest,
     alert_uuid: uuid.UUID,
     tenant_id: Any,
     idemp_key: str,
 ) -> dict:
+    sar_xml = payload.sar_xml
+    if not sar_xml:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="SAR XML payload is required for FinCEN filing.",
+        )
     try:
-        return await fincen_client.submit_sar(payload.sar_xml, payload.alert_id)
+        return await fincen_client.submit_sar(sar_xml, payload.alert_id)
     except ValueError as ve:
         await mark_alert_filing_failed_repo(
             alert_uuid=alert_uuid, tenant_id=tenant_id, conn_factory=get_async_db_conn
@@ -229,7 +239,7 @@ async def _persist_fincen_receipt(
 async def submit_sar_to_fincen(
     request: Request,
     payload: FinCENSubmissionRequest,
-    response: Response = None,
+    response: Response = _DEFAULT_RESPONSE,
     current_user: dict = Depends(PermissionChecker("sar:submit")),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):
@@ -356,7 +366,7 @@ async def get_fincen_status(
 @router.post("/sar/drafts", status_code=status.HTTP_201_CREATED)
 async def create_sar_draft(
     payload: SARDraftCreate,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -524,7 +534,7 @@ async def list_sar_drafts(
 async def review_sar_draft(
     id: str,
     payload: SARDraftReview,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -600,7 +610,7 @@ def _format_sar_draft_response(draft: Any) -> dict:
 @router.get("/sar/drafts/{id}")
 async def get_sar_draft(
     id: str,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["ANALYST", "L1_ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
@@ -629,8 +639,8 @@ async def get_sar_draft(
 async def update_sar_draft(
     id: str,
     payload: SARDraftUpdate,
-    request: Request = None,
-    response: Response = None,
+    request: Request = _DEFAULT_REQUEST,
+    response: Response = _DEFAULT_RESPONSE,
     current_user: dict = Depends(RoleChecker(["L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):

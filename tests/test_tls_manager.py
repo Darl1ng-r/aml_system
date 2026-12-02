@@ -35,15 +35,15 @@ def test_validate_mtls_configuration_mounted_dir_missing_certs():
     """When secret directory exists (e.g. /var/run/secrets/tls), missing files raise RuntimeError."""
     def exists_side_effect(path):
         # Mount dir exists, but individual cert files do not
-        if path == "/var/run/secrets/tls":
-            return True
-        return False
+        return path == "/var/run/secrets/tls"
 
-    with patch.object(settings, "enable_tls", False), \
-         patch.object(settings, "strict_mtls", False), \
-         patch("os.path.exists", side_effect=exists_side_effect):
-        with pytest.raises(RuntimeError, match="mTLS validation failure"):
-            validate_mtls_configuration()
+    with (
+        patch.object(settings, "enable_tls", False),
+        patch.object(settings, "strict_mtls", False),
+        patch("os.path.exists", side_effect=exists_side_effect),
+        pytest.raises(RuntimeError, match="mTLS validation failure"),
+    ):
+        validate_mtls_configuration()
 
 
 def test_validate_mtls_configuration_success():
@@ -64,10 +64,12 @@ def test_get_ssl_context_disabled():
 
 def test_get_ssl_context_enabled_missing_certs_raises():
     """When TLS is required/active but cert loading fails, raise RuntimeError refusing plaintext fallback."""
-    with patch.object(settings, "enable_tls", True), \
-         patch("os.path.exists", return_value=False):
-        with pytest.raises(RuntimeError, match="Strict mTLS initialization failed"):
-            get_ssl_context()
+    with (
+        patch.object(settings, "enable_tls", True),
+        patch("os.path.exists", return_value=False),
+        pytest.raises(RuntimeError, match="Strict mTLS initialization failed"),
+    ):
+        get_ssl_context()
 
 
 @patch("ssl.create_default_context")

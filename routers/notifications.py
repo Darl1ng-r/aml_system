@@ -7,7 +7,7 @@ All PostgreSQL SQL lives in `repositories/ops_repo.py`.
 
 import logging
 import uuid
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
@@ -26,6 +26,7 @@ from services.rate_limiter import RateLimiter
 logger = logging.getLogger("aml.notifications")
 
 router = APIRouter(prefix="/api/v1/notifications", tags=["Notifications & SLA Escalations"])
+_DEFAULT_REQUEST: Request = cast(Request, None)
 
 
 def _parse_user_uuid(current_user: dict) -> uuid.UUID | None:
@@ -40,7 +41,7 @@ def _parse_user_uuid(current_user: dict) -> uuid.UUID | None:
 
 @router.get("")
 async def list_notifications(
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     unread_only: bool = Query(default=False),
     limit: int = Query(default=30, ge=1, le=100),
     current_user: dict = Depends(

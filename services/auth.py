@@ -356,12 +356,11 @@ async def _verify_token_version(
                 u_uuid,
             )
             # Support test mocks that configure fetchval instead of fetchrow (ignore unconfigured AsyncMock/MagicMock)
-            is_real_row = (
+            if (
                 row is not None
                 and type(row).__name__ not in ("AsyncMock", "MagicMock")
                 and (isinstance(row, dict) or hasattr(row, "keys"))
-            )
-            if is_real_row:
+            ):
                 if row.get("is_active") is False:
                     raise credentials_exception
                 db_ver = row.get("token_version")
@@ -502,7 +501,7 @@ async def _verify_supabase_user(resolved_token: str, credentials_exception: HTTP
 
 
 async def get_current_user(
-    request: Request = None,
+    request: Request = None,  # pyright: ignore[reportArgumentType]
     bearer_token: str | None = Depends(oauth2_scheme),
     token: str | None = None
 ) -> dict:

@@ -275,6 +275,7 @@ async def test_dual_layer_idempotency_survives_redis_outage_via_postgres():
         # 4. Retry replays exact response even with Redis still down!
         cached_hit, hit_data = await check_idempotency(key, tenant_id=tenant_id, request_hash=req_hash)
         assert cached_hit is True
+        assert hit_data is not None
         assert hit_data["status_code"] == 201
         assert hit_data["body"]["transaction_id"] == "tx-durable-1"
 

@@ -13,10 +13,13 @@ Includes backup single-use recovery code generation and verification.
 import base64
 import hashlib
 import hmac
+import logging
 import secrets
 import struct
 import time
 import urllib.parse
+
+logger = logging.getLogger(__name__)
 
 
 def generate_totp_secret(length: int = 20) -> str:
@@ -96,7 +99,8 @@ def _recovery_hmac_key() -> bytes:
     try:
         from services.encryption import _get_encryption_key
         return _get_encryption_key(tenant_id="mfa-recovery-codes")
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Falling back to default MFA recovery HMAC key: %s", exc)
         return hashlib.sha256(b"aml-sentinel-mfa-recovery-fallback").digest()
 
 

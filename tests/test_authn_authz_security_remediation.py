@@ -31,6 +31,7 @@ import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -457,7 +458,7 @@ async def test_authn03_mfa_verify_revokes_ticket_after_5_wrong_guesses():
     """POST /mfa/verify MUST invalidate mfa_ticket after 5 wrong guesses."""
     ticket = f"mfa_{uuid.uuid4().hex}"
     uid = str(uuid.uuid4())
-    redis_store = {
+    redis_store: dict[str, Any] = {
         f"mfa:ticket:{ticket}": json.dumps(
             {"user_id": uid, "role": "ANALYST", "username": "mfa.victim", "email": "v@a.com", "tenant_id": TENANT_A}
         )
@@ -1100,6 +1101,7 @@ async def test_hard01_ip_only_rate_limiter_defeats_jwt_bucket_evasion():
         with pytest.raises(HTTPException) as exc:
             await limiter(req_base)
         assert exc.value.status_code == 429
+        assert exc.value.headers is not None
         assert exc.value.headers.get("Retry-After") == "60"
 
 
@@ -1200,10 +1202,12 @@ async def test_hard05_vault_dev_token_blocked_in_production_and_500_sanitized():
     """VAULT_DEV_TOKEN MUST raise RuntimeError in production, and HTTP 500s must not leak raw errors."""
     from services.vault_loader import VaultSecretsLoader
 
-    with patch.dict(os.environ, {"VAULT_ADDR": "https://vault.prod", "VAULT_DEV_TOKEN": "root-dev-tok", "ENVIRONMENT": "prod"}), \
-         patch.object(settings, "environment", "prod"):
-        with pytest.raises(RuntimeError, match="VAULT_DEV_TOKEN is strictly prohibited in production"):
-            await VaultSecretsLoader.bootstrap()
+    with (
+        patch.dict(os.environ, {"VAULT_ADDR": "https://vault.prod", "VAULT_DEV_TOKEN": "root-dev-tok", "ENVIRONMENT": "prod"}),
+        patch.object(settings, "environment", "prod"),
+        pytest.raises(RuntimeError, match="VAULT_DEV_TOKEN is strictly prohibited in production"),
+    ):
+        await VaultSecretsLoader.bootstrap()
 
     # Verify raw DB error text is sanitized on HTTP 500
     tok = _tok("ANALYST", TENANT_A)

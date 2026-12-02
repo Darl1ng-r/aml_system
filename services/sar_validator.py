@@ -59,9 +59,8 @@ def _validate_fincen_single_report(report_root: ET.Element) -> list[str]:
 
     # If explicit narrative tags are present, they must contain non-empty narrative text
     present_narrative_elems = [elem for elem in report_root.iter() if _strip_ns(elem.tag) in _NARRATIVE_TAGS]
-    if present_narrative_elems:
-        if not any(elem.text and elem.text.strip() for elem in present_narrative_elems):
-            errors.append("FinCEN SAR <Narrative> / <Description> element cannot be empty.")
+    if present_narrative_elems and not any(elem.text and elem.text.strip() for elem in present_narrative_elems):
+        errors.append("FinCEN SAR <Narrative> / <Description> element cannot be empty.")
 
     # Validate ISO-4217 currency codes & finite non-negative monetary values
     for elem in report_root.iter():
@@ -141,8 +140,10 @@ def _validate_fincen_structure(root: ET.Element) -> list[str]:
         return _validate_fincen_batch(root)
     if root_name not in ("SuspiciousActivityReport", "EFilingBatchXML"):
         return [
-            f"Invalid FinCEN root element '<{root_name}>'; expected <SuspiciousActivityReport>, "
-            "<EFilingBatchXML>, or <BatchSuspiciousActivityReport>."
+            (
+                f"Invalid FinCEN root element '<{root_name}>'; expected <SuspiciousActivityReport>, "
+                "<EFilingBatchXML>, or <BatchSuspiciousActivityReport>."
+            )
         ]
     return _validate_fincen_single_report(root)
 
@@ -207,7 +208,7 @@ def _try_optional_xsd_validation(xml_str: str, fiu_format: str) -> list[str]:
             return [str(err) for err in schema.iter_errors(xml_str)][:10]
     except ImportError:
         pass
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return [f"XSD validation error: {exc}"]
     return []
 

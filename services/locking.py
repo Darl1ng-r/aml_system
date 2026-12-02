@@ -103,14 +103,15 @@ async def _try_acquire_redis_lease(
                             refreshed = await redis.get(key)
                             conflict = json.loads(refreshed) if refreshed else existing_data
                             return True, (False, _sanitize_public_lock_info(conflict))
-                    except Exception:
+                    except Exception as eval_err:  # noqa: BLE001
+                        logger.debug("Redis Lua lock renewal failed (%s); falling back to SET.", eval_err)
                         await redis.set(key, payload_json, ex=ttl_seconds)
                 else:
                     await redis.set(key, payload_json, ex=ttl_seconds)
                 await _persist_lock_to_db(res_type, resource_id, user_id, username, tenant_id, expires_at, lock_token)
                 return True, (True, lock_payload)
             return True, (False, _sanitize_public_lock_info(existing_data))
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Redis lock check failed, falling back to PostgreSQL: {e}")
     return False, None
 
@@ -254,8 +255,8 @@ async def acquire_resource_lock(
         )
         if not ok and conflict_data is not None:
             return False, conflict_data
-    except Exception as dbe:
-        logger.exception(f"Failed to persist lock to database: {dbe}")
+    except Exception:
+        logger.exception("Failed to persist lock to database")
         if not redis:
             raise
 
@@ -293,7 +294,7 @@ async def _persist_lock_to_db(
                 resource_type, uuid.UUID(str(resource_id)), uuid.UUID(str(user_id)), username,
                 uuid.UUID(str(tenant_id)), expires_at, uuid.UUID(lock_token)
             )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Could not persist lock to DB: {e}")
 
 
@@ -321,7 +322,7 @@ async def _refresh_redis_lease(
                 await _update_db_expiry(res_type, resource_id, new_expires_at, tenant_id=tenant_id)
                 return True, (True, data)
             return True, (False, {"detail": "Lock held by different user", "current_holder": data.get("locked_by_name")})
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Redis refresh failed: {e}")
     return False, None
 
@@ -372,8 +373,8 @@ async def _refresh_db_lease(
                     "expires_at": row["expires_at"].isoformat(),
                     "ttl_seconds": ttl_seconds
                 })
-    except Exception as e:
-        logger.exception(f"DB refresh failed: {e}")
+    except Exception:
+        logger.exception("DB refresh failed")
     return False, None
 
 
@@ -437,8 +438,8 @@ async def _update_db_expiry(
                     """,
                     new_expires_at, resource_type, uuid.UUID(str(resource_id))
                 )
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Failed to update DB lock expiry for %s/%s: %s", resource_type, resource_id, e)
 
 
 async def release_resource_lock(
@@ -459,10 +460,12 @@ async def release_resource_lock(
 
     if redis:
         try:
+            eval_fn: Any = getattr(redis, "eval", None)
             if force:
                 await redis.delete(key)
-            elif hasattr(redis, "eval"):
-                res = await redis.eval(_LUA_COMPARE_AND_DEL, 1, key, str(user_id))
+            elif callable(eval_fn):
+                eval_coro: Any = eval_fn(_LUA_COMPARE_AND_DEL, 1, key, str(user_id))
+                res = await eval_coro
                 if res == -1:
                     raw = await redis.get(key)
                     holder = json.loads(raw).get("locked_by_name") if raw else "another user"
@@ -475,7 +478,7 @@ async def release_resource_lock(
                         await redis.delete(key)
                     else:
                         return False, f"Cannot release lock owned by {data.get('locked_by_name')}"
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"Redis release error: {e}")
 
     # Mark released in DB (explicitly tenant-scoped)
@@ -529,8 +532,8 @@ async def release_resource_lock(
                         """,
                         res_type, uuid.UUID(str(resource_id)), uuid.UUID(str(user_id))
                     )
-    except Exception as e:
-        logger.exception(f"DB release lock error: {e}")
+    except Exception:
+        logger.exception("DB release lock error")
 
     return True, "Lock released successfully"
 
@@ -557,7 +560,7 @@ async def get_resource_lock_status(
                 data["seconds_remaining"] = ttl
                 data["is_locked"] = True
                 return data
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"Redis status check error: {e}")
 
     # Check database
@@ -598,7 +601,7 @@ async def get_resource_lock_status(
                     "expires_at": row["expires_at"].isoformat(),
                     "seconds_remaining": remaining
                 }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"DB status check error: {e}")
 
     return {"is_locked": False, "resource_type": res_type, "resource_id": str(resource_id)}

@@ -9,6 +9,7 @@ webhook outbox enqueues live in `repositories/account_repo.py`.
 
 import logging
 import uuid
+from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
@@ -43,6 +44,7 @@ ACCOUNT_NOT_FOUND = "Account not found."
 
 router = APIRouter(prefix="/api/v1/accounts", tags=["Account Governance & EDD"])
 edd_router = APIRouter(prefix="/api/v1/edd", tags=["Enhanced Due Diligence"])
+_DEFAULT_REQUEST: Request = cast(Request, None)
 
 
 class CIPVerifyRequest(BaseModel):
@@ -96,7 +98,7 @@ class EDDDecisionRequest(BaseModel):
 async def verify_account_cip(
     id: str,
     payload: CIPVerifyRequest,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -134,7 +136,7 @@ async def verify_account_cip(
 async def freeze_account(
     id: str,
     payload: AccountFreezeRequest,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(PermissionChecker("accounts:freeze")),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
@@ -170,7 +172,7 @@ async def freeze_account(
 @router.post("/{id}/unfreeze")
 async def unfreeze_account(
     id: str,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):

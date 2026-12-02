@@ -49,6 +49,7 @@ def test_opentelemetry_span_creation_and_attributes():
     assert finished_span.status.status_code == StatusCode.OK
 
     attrs = finished_span.attributes
+    assert attrs is not None
     assert attrs["tenant.id"] == tenant_id
     assert attrs["transaction.id"] == tx_id
     assert attrs["aml.risk.score"] == 0.92
@@ -58,10 +59,12 @@ def test_opentelemetry_span_creation_and_attributes():
     assert len(finished_span.events) == 1
     event = finished_span.events[0]
     assert event.name == "rule_evaluation_complete"
+    assert event.attributes is not None
     assert event.attributes["rules_evaluated"] == 12
 
     # Verify valid RFC 0000 trace and span identifiers
     ctx = finished_span.get_span_context()
+    assert ctx is not None
     assert ctx.trace_id > 0
     assert ctx.span_id > 0
 

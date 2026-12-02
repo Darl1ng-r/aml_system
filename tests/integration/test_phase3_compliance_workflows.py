@@ -40,6 +40,7 @@ async def test_case_management_lifecycle():
     case_req = CaseCreateRequest(
         title="Rapid Movement of Funds Investigation",
         priority="HIGH",
+        subject_account_id=None,
         alert_ids=[alert_id],
         narrative="Multiple rapid transactions detected shortly after account opening."
     )
@@ -82,6 +83,7 @@ async def test_account_cip_and_freeze_enforcement():
     cip_req = CIPVerifyRequest(
         document_type="PASSPORT",
         document_number="P98765432",
+        verification_method="DOC_SCAN",
         verification_notes="Passport authenticated successfully via secure scanner."
     )
     cip_res = await verify_account_cip(id=account_id, payload=cip_req, current_user=analyst)

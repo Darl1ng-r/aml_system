@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
@@ -366,9 +367,8 @@ async def presign_evidence_upload(
             detail="Evidence storage service is temporarily unavailable.",
         )
 
-    if getattr(backend, "backend_name", "") != "s3" or not callable(
-        getattr(backend, "generate_presigned_put_url", None)
-    ):
+    presign_fn = getattr(backend, "generate_presigned_put_url", None)
+    if getattr(backend, "backend_name", "") != "s3" or not callable(presign_fn):
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
             detail="Direct pre-signed uploads require S3-compatible object storage (EVIDENCE_STORAGE_BACKEND=s3).",
@@ -377,7 +377,7 @@ async def presign_evidence_upload(
     evidence_id = uuid.uuid4()
     object_key = f"{evidence_id}_{safe_filename}"
     try:
-        signed = backend.generate_presigned_put_url(
+        signed: Any = presign_fn(
             str(tenant_id),
             object_key,
             safe_content_type,

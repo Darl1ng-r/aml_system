@@ -420,7 +420,7 @@ async def trigger_sla_sweep_repo(
 
 async def ping_postgres_pool_repo(*, timeout: float = 2.0) -> dict[str, Any]:
     """Pings the active PostgreSQL pool with explicit acquire + query timeout."""
-    pool = _pg.db_pool
+    pool: Any = _pg.db_pool
     if pool is None:
         raise RuntimeError("Connection pool not initialised")
     t0 = time.monotonic()
@@ -494,6 +494,9 @@ async def fetch_pep_watchlist_status_repo(
     return pg_pep_count, pg_last_sync
 
 
+_ALLOWED_PEP_COLUMNS = frozenset({"id", "tenant_id", "name", "tier", "position", "country", "source_database"})
+
+
 async def query_pep_entities_pg_repo(
     *,
     name: str,
@@ -501,6 +504,10 @@ async def query_pep_entities_pg_repo(
     columns: str,
     read_conn_factory: Any = None,
 ) -> list[Any]:
+    selected_cols = [c.strip() for c in columns.split(",") if c.strip()]
+    if not selected_cols or any(c not in _ALLOWED_PEP_COLUMNS for c in selected_cols):
+        raise ValueError(f"Unsupported pep_entities column selection: {columns!r}")
+    safe_columns = ", ".join(selected_cols)
     factory = _read_factory(read_conn_factory)
     search_pattern = f"%{name.strip()}%"
     clean_name = name.strip()
@@ -511,13 +518,13 @@ async def query_pep_entities_pg_repo(
                 return list(
                     await conn.fetch(
                         f"""
-                        SELECT {columns}
+                        SELECT {safe_columns}
                         FROM pep_entities
                         WHERE (tenant_id = $1 OR tenant_id IS NULL)
                           AND is_active = true
                           AND (name ILIKE $2 OR $3 ILIKE '%' || name || '%')
                         LIMIT 100;
-                        """,
+                        """,  # nosec B608  # allowlisted column identifiers + bound asyncpg $N params
                         t_uuid,
                         search_pattern,
                         clean_name,
@@ -529,13 +536,13 @@ async def query_pep_entities_pg_repo(
         return list(
             await conn.fetch(
                 f"""
-                SELECT {columns}
+                SELECT {safe_columns}
                 FROM pep_entities
                 WHERE tenant_id IS NULL
                   AND is_active = true
                   AND (name ILIKE $1 OR $2 ILIKE '%' || name || '%')
                 LIMIT 100;
-                """,
+                """,  # nosec B608  # allowlisted column identifiers + bound asyncpg $N params
                 search_pattern,
                 clean_name,
             )

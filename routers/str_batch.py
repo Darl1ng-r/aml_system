@@ -8,6 +8,7 @@ generation and regulatory gateway transmission mutations.
 
 import logging
 import re
+from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, Response
@@ -29,13 +30,15 @@ from services.str_batch_engine import str_batch_engine
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/str/batch", tags=["STR Regulatory Batching"])
+_DEFAULT_REQUEST: Request = cast(Request, None)
+_DEFAULT_RESPONSE: Response = cast(Response, None)
 
 
 @router.post("/batches", status_code=status.HTTP_201_CREATED)
 @router.post("/generate", status_code=status.HTTP_201_CREATED)
 async def generate_str_batch(
-    request: Request = None,
-    response: Response = None,
+    request: Request = _DEFAULT_REQUEST,
+    response: Response = _DEFAULT_RESPONSE,
     current_user: dict = Depends(PermissionChecker("sar:submit")),
     _rate_limit=Depends(RateLimiter(limit=5, window=60)),
 ):
@@ -178,7 +181,7 @@ async def download_str_batch(
 @router.post("/{batch_id}/transmit")
 async def transmit_str_batch(
     batch_id: str,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(PermissionChecker("sar:submit")),
     _rate_limit=Depends(RateLimiter(limit=5, window=60)),
 ):

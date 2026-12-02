@@ -98,7 +98,7 @@ async def _run_in_savepoint(conn: Any, fn):
     """Runs a best-effort query inside a PostgreSQL SAVEPOINT when supported so caught errors never abort the outer tx."""
     tx_factory = getattr(conn, "transaction", None)
     if callable(tx_factory) and not inspect.iscoroutinefunction(tx_factory):
-        sp = tx_factory()
+        sp: Any = tx_factory()
         if hasattr(sp, "__aenter__"):
             async with sp:
                 return await fn()
@@ -162,7 +162,7 @@ async def fetch_account_context(
         LEFT JOIN sender_info s ON TRUE
         LEFT JOIN receiver_info r ON TRUE
         LEFT JOIN velocity_info v ON TRUE;
-    """
+    """  # nosec B608  # static sender/receiver clause literals with bound asyncpg $N params
 
     if conn is not None:
         return await conn.fetchrow(sql, str(sender_ref), str(receiver_ref), ref_time)
@@ -945,7 +945,8 @@ async def list_transactions_page_repo(
     from database.pagination import decode_keyset_cursor, validate_legacy_offset
 
     if cursor:
-        cursor_timestamp, cursor_id = decode_keyset_cursor(cursor)
+        cursor_timestamp, raw_cursor_id = decode_keyset_cursor(cursor)
+        cursor_id = raw_cursor_id if isinstance(raw_cursor_id, uuid.UUID) else uuid.UUID(str(raw_cursor_id))
 
     conn_factory = read_conn_factory or get_async_db_read_conn
     async with conn_factory(tenant_id=tenant_id) as conn:

@@ -9,7 +9,7 @@ All PostgreSQL SQL lives in `repositories/rfi_repo.py`.
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
@@ -46,6 +46,7 @@ from services.rfi import (
 logger = logging.getLogger("aml.rfi")
 
 router = APIRouter(prefix="/api/v1/rfi", tags=["External RFI Portal"])
+_DEFAULT_REQUEST: Request = cast(Request, None)
 
 
 class RFICreateRequest(BaseModel):
@@ -185,7 +186,7 @@ async def list_case_rfis(
 @router.post("/{rfi_id}/cancel")
 async def cancel_rfi(
     rfi_id: str,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ) -> dict[str, Any]:

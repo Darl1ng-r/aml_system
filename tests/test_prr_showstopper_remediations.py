@@ -25,7 +25,7 @@ from services.encryption import _get_encryption_key, decrypt_pii, encrypt_pii
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
 
 
-def make_token(role: str = "ANALYST", user_id: uuid.UUID = None, tenant_id: str = TENANT_ID) -> str:
+def make_token(role: str = "ANALYST", user_id: uuid.UUID | None = None, tenant_id: str = TENANT_ID) -> str:
     uid = user_id or uuid.uuid4()
     return create_access_token(
         data={"sub": f"user-{uid}", "role": role, "user_id": str(uid), "tenant_id": tenant_id},
@@ -95,11 +95,13 @@ async def test_queue_health_reports_degraded_when_database_fails():
 
 def test_pii_encryption_key_fails_closed_in_production_without_dedicated_key():
     """Verify that in production mode, missing PII_ENCRYPTION_KEY raises RuntimeError."""
-    with patch.dict(os.environ, {"ENVIRONMENT": "production", "PII_ENCRYPTION_KEY": ""}, clear=False), \
-         patch("services.vault_loader.SecretStore.get", return_value=None), \
-         patch("os.path.exists", return_value=False):
-        with pytest.raises(RuntimeError, match="FATAL.*PII_ENCRYPTION_KEY is required in production environment"):
-            _get_encryption_key()
+    with (
+        patch.dict(os.environ, {"ENVIRONMENT": "production", "PII_ENCRYPTION_KEY": ""}, clear=False),
+        patch("services.vault_loader.SecretStore.get", return_value=None),
+        patch("os.path.exists", return_value=False),
+        pytest.raises(RuntimeError, match="FATAL.*PII_ENCRYPTION_KEY is required in production environment"),
+    ):
+        _get_encryption_key()
 
 
 def test_pii_encryption_hkdf_derivation_and_roundtrip():
@@ -108,6 +110,7 @@ def test_pii_encryption_hkdf_derivation_and_roundtrip():
     with patch.dict(os.environ, {"PII_ENCRYPTION_KEY": test_key}):
         tin = "123-45-6789"
         encrypted = encrypt_pii(tin)
+        assert encrypted is not None
         assert encrypted != tin
         assert len(encrypted) > 20
 

@@ -50,6 +50,7 @@ async def test_rate_limiter_sliding_window_exceeded_raises_429():
             await limiter(request)
 
         assert exc_info.value.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        assert exc_info.value.headers is not None
         assert exc_info.value.headers["Retry-After"] == "60"
 
 

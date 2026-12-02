@@ -8,7 +8,7 @@ All PostgreSQL SQL lives in `repositories/case_repo.py`.
 
 import logging
 import uuid
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 INVALID_CASE_ID = "Invalid case ID format."
 
 router = APIRouter(prefix="/api/v1/cases", tags=["Case Management"])
+_DEFAULT_REQUEST: Request = cast(Request, None)
+_DEFAULT_RESPONSE: Response = cast(Response, None)
 
 
 class CaseCreateRequest(BaseModel):
@@ -119,8 +121,8 @@ async def correlate_alerts_into_cases(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_case(
     payload: CaseCreateRequest,
-    request: Request = None,
-    response: Response = None,
+    request: Request = _DEFAULT_REQUEST,
+    response: Response = _DEFAULT_RESPONSE,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -220,7 +222,7 @@ async def list_cases(
 @router.get("/{id}")
 async def get_case_detail(
     id: str,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
@@ -297,8 +299,8 @@ def _build_case_updates(payload: CaseUpdateRequest) -> tuple[list[str], list[Any
 async def update_case(
     id: str,
     payload: CaseUpdateRequest,
-    request: Request = None,
-    response: Response = None,
+    request: Request = _DEFAULT_REQUEST,
+    response: Response = _DEFAULT_RESPONSE,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -325,7 +327,7 @@ async def update_case(
 async def close_case(
     id: str,
     payload: CaseCloseRequest,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["L2_INVESTIGATOR", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):

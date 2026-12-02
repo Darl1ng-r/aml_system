@@ -7,6 +7,7 @@ All PostgreSQL SQL lives in `repositories/analytics_repo.py`.
 """
 
 import logging
+from typing import LiteralString
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel as _BaseModel
@@ -62,13 +63,13 @@ def _parse_neo4j_records(records: list[dict]) -> dict:
     for rec in records:
         start_raw = rec.get("start")
         s_parsed = _parse_neo4j_node(start_raw)
-        if s_parsed:
+        if s_parsed and start_raw is not None:
             nodes[s_parsed["id"]] = s_parsed
             element_id_to_node_id[str(start_raw.element_id)] = s_parsed["id"]
 
         conn_raw = rec.get("connected")
         c_parsed = _parse_neo4j_node(conn_raw)
-        if c_parsed:
+        if c_parsed and conn_raw is not None:
             nodes[c_parsed["id"]] = c_parsed
             element_id_to_node_id[str(conn_raw.element_id)] = c_parsed["id"]
 
@@ -100,15 +101,36 @@ async def _expand_neo4j(entity_id: str, tenant_id: str | None, hops: int = 2) ->
 
     driver = await get_async_neo4j_driver()
     safe_hops = max(1, min(int(hops), 3))
-    query = f"""
-    MATCH p = (start {{id: $entity_id}})-[r:TRANSFERS_TO|BELONGS_TO|OWNS_UBO*1..{safe_hops}]-(connected)
-    WHERE ($tenant_id IS NULL OR (
-        ALL(n IN nodes(p) WHERE n.tenant_id = $tenant_id)
-        AND ALL(rel IN relationships(p) WHERE rel.tenant_id IS NULL OR rel.tenant_id = $tenant_id)
-    ))
-    RETURN start, r, connected
-    LIMIT 75;
-    """
+    queries: dict[int, LiteralString] = {
+        1: """
+        MATCH p = (start {id: $entity_id})-[r:TRANSFERS_TO|BELONGS_TO|OWNS_UBO*1..1]-(connected)
+        WHERE ($tenant_id IS NULL OR (
+            ALL(n IN nodes(p) WHERE n.tenant_id = $tenant_id)
+            AND ALL(rel IN relationships(p) WHERE rel.tenant_id IS NULL OR rel.tenant_id = $tenant_id)
+        ))
+        RETURN start, r, connected
+        LIMIT 75;
+        """,
+        2: """
+        MATCH p = (start {id: $entity_id})-[r:TRANSFERS_TO|BELONGS_TO|OWNS_UBO*1..2]-(connected)
+        WHERE ($tenant_id IS NULL OR (
+            ALL(n IN nodes(p) WHERE n.tenant_id = $tenant_id)
+            AND ALL(rel IN relationships(p) WHERE rel.tenant_id IS NULL OR rel.tenant_id = $tenant_id)
+        ))
+        RETURN start, r, connected
+        LIMIT 75;
+        """,
+        3: """
+        MATCH p = (start {id: $entity_id})-[r:TRANSFERS_TO|BELONGS_TO|OWNS_UBO*1..3]-(connected)
+        WHERE ($tenant_id IS NULL OR (
+            ALL(n IN nodes(p) WHERE n.tenant_id = $tenant_id)
+            AND ALL(rel IN relationships(p) WHERE rel.tenant_id IS NULL OR rel.tenant_id = $tenant_id)
+        ))
+        RETURN start, r, connected
+        LIMIT 75;
+        """,
+    }
+    query = queries[safe_hops]
     async with driver.session() as session:
         result = await session.run(query, entity_id=entity_id, tenant_id=str(tenant_id) if tenant_id else None)
         records = await result.data()

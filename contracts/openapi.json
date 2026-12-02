@@ -15574,8 +15574,15 @@
             "name": "id",
             "required": false,
             "schema": {
-              "title": "Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Id"
             }
           }
         ],
@@ -15612,8 +15619,15 @@
             "name": "id",
             "required": true,
             "schema": {
-              "title": "Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Id"
             }
           }
         ],
@@ -15935,8 +15949,15 @@
             "name": "account_id",
             "required": false,
             "schema": {
-              "title": "Account Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Id"
             }
           }
         ],
@@ -15973,8 +15994,15 @@
             "name": "account_id",
             "required": true,
             "schema": {
-              "title": "Account Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Id"
             }
           }
         ],
@@ -16111,8 +16139,15 @@
             "name": "id",
             "required": true,
             "schema": {
-              "title": "Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Id"
             }
           }
         ],
@@ -16149,8 +16184,15 @@
             "name": "id",
             "required": true,
             "schema": {
-              "title": "Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Id"
             }
           }
         ],
@@ -16187,8 +16229,15 @@
             "name": "id",
             "required": false,
             "schema": {
-              "title": "Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Id"
             }
           }
         ],

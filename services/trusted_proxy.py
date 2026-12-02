@@ -28,9 +28,9 @@ DEFAULT_TRUSTED_NETWORKS = [
 ] if DEFAULT_PROXY_CIDR_CONFIG else [
     ipaddress.ip_network("127.0.0.0/8"),
     ipaddress.ip_network("::1/128"),
-    ipaddress.ip_network(".".join(["10", "0", "0", "0"]) + "/8"),
-    ipaddress.ip_network(".".join(["172", "16", "0", "0"]) + "/12"),
-    ipaddress.ip_network(".".join(["192", "168", "0", "0"]) + "/16"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
 ]
 
 
@@ -48,8 +48,8 @@ def get_effective_trusted_networks(trusted_networks=None):
         from config import settings
         if getattr(settings, "is_hardened", settings.is_production):
             return LOOPBACK_TRUSTED_NETWORKS
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Trusted proxy settings check skipped: %s", exc)
     return DEFAULT_TRUSTED_NETWORKS
 
 

@@ -147,7 +147,7 @@ async def create_sso_provider(
         if str(role).upper().strip() not in ALLOWED_SSO_ROLES:
             raise HTTPException(status_code=400, detail=f"Invalid mapped role '{role}' for group '{grp}'.")
 
-    enc_secret = encrypt_pii(payload.client_secret, tenant_id=str(tenant_id)) if payload.client_secret else ""
+    enc_secret = (encrypt_pii(payload.client_secret, tenant_id=str(tenant_id)) or "") if payload.client_secret else ""
     safe_name = sanitize_text(payload.provider_name)
 
     pid = await create_sso_provider_repo(

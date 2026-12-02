@@ -292,7 +292,7 @@ def test_ml_model_amount_ratio_handling():
     assert round(float(vec_fx[0, 1]), 4) == 0.3000
 
     # 3. Explicit amount_ratio passed in predict()
-    score, attributions = model.predict({
+    score, _attributions = model.predict({
         "amount": 2500.0,
         "amount_received": 5000.0,
         "sender_risk": 0.3,

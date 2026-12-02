@@ -121,7 +121,7 @@ async def list_alerts_page_repo(
                 WHERE {where_sql}
                 ORDER BY a.created_at DESC, a.id DESC
                 LIMIT ${param_idx};
-            """
+            """  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
             rows = await conn.fetch(query, *params, limit + 1)
             return -1, list(rows or [])
 
@@ -132,7 +132,7 @@ async def list_alerts_page_repo(
             LEFT JOIN accounts s ON t.sender_account_id = s.id
             LEFT JOIN accounts r ON t.receiver_account_id = r.id
             WHERE {where_sql};
-        """
+        """  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
         total_count = await conn.fetchval(count_query, *params)
         offset = validate_legacy_offset((page - 1) * limit)
         query = f"""
@@ -153,7 +153,7 @@ async def list_alerts_page_repo(
             WHERE {where_sql}
             ORDER BY (a.transaction_id IS NULL) ASC, a.created_at DESC, a.id DESC
             LIMIT ${param_idx} OFFSET ${param_idx + 1};
-        """
+        """  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
         rows = await conn.fetch(query, *params, limit, offset)
     return int(total_count or 0), list(rows or [])
 
@@ -676,7 +676,7 @@ async def fetch_alert_workbench_bundle_repo(
             async def _run_optional_query(coro_fn):
                 tx_factory = getattr(conn, "transaction", None)
                 if callable(tx_factory) and not inspect.iscoroutinefunction(tx_factory):
-                    sp = tx_factory()
+                    sp: Any = tx_factory()
                     if hasattr(sp, "__aenter__"):
                         async with sp:
                             return await coro_fn()

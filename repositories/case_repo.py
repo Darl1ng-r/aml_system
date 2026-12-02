@@ -177,7 +177,7 @@ async def list_cases_repo(
                 WHERE {where_sql}
                 ORDER BY c.created_at DESC, c.id DESC
                 LIMIT ${p_idx};
-                """,
+                """,  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
                 *params,
                 limit + 1,
             )
@@ -192,7 +192,7 @@ async def list_cases_repo(
                 WHERE {where_sql}
                 ORDER BY c.created_at DESC, c.id DESC
                 LIMIT ${p_idx} OFFSET ${p_idx + 1};
-                """,
+                """,  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
                 *params,
                 limit,
                 safe_offset,
@@ -369,7 +369,10 @@ async def update_case_atomic(
             updates.append("updated_at = NOW()")
             params.append(case_uuid)
             params.append(tenant_uuid)
-            query = f"UPDATE cases SET {', '.join(updates)} WHERE id = ${p_idx} AND tenant_id = ${p_idx + 1} RETURNING updated_at;"
+            query = (
+                f"UPDATE cases SET {', '.join(updates)} "  # nosec B608  # allowlisted column assignments + bound $N params
+                f"WHERE id = ${p_idx} AND tenant_id = ${p_idx + 1} RETURNING updated_at;"
+            )
             ret_ts = await conn.fetchval(query, *params)
             if ret_ts is not None:
                 updated_at_val = ret_ts

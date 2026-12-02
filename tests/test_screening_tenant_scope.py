@@ -43,7 +43,7 @@ async def test_perform_pep_search_scopes_by_tenant_id():
 
         # Verify fetch query passed t_uuid as parameter $1
         mock_conn.fetch.assert_called_once()
-        args, kwargs = mock_conn.fetch.call_args
+        args, _kwargs = mock_conn.fetch.call_args
         assert t_uuid in args
 
 

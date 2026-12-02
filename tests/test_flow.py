@@ -10,7 +10,7 @@ def is_server_running(host="localhost", port=8000) -> bool:
         s = socket.create_connection((host, port), timeout=1)
         s.close()
         return True
-    except Exception:
+    except OSError:
         return False
 
 

@@ -8,6 +8,7 @@ All PostgreSQL SQL lives in `repositories/analytics_repo.py`.
 """
 
 import logging
+from typing import cast
 
 from fastapi import APIRouter, Depends, Request
 
@@ -27,6 +28,7 @@ from services.rate_limiter import RateLimiter
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/reports", tags=["Compliance Reporting & Auditing"])
+_DEFAULT_REQUEST: Request = cast(Request, None)
 _REPORT_CACHE_TTL_SECONDS = 30
 
 
@@ -45,7 +47,7 @@ async def _cached_report(tenant_id: str, report_key: str, loader):
 
 @router.get("/sar-summary")
 async def get_sar_summary(
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["AUDITOR", "MLRO", "ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -74,7 +76,7 @@ async def get_sar_summary(
 
 @router.get("/ctr-summary")
 async def get_ctr_summary(
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["AUDITOR", "MLRO", "ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -104,7 +106,7 @@ async def get_ctr_summary(
 
 @router.get("/conversion-rates")
 async def get_conversion_rates(
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["AUDITOR", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -135,7 +137,7 @@ async def get_conversion_rates(
 
 @router.get("/kyc-status")
 async def get_kyc_status(
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["AUDITOR", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):

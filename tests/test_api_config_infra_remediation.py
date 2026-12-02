@@ -8,6 +8,7 @@ import inspect
 import os
 import re
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -43,7 +44,7 @@ def test_p0_01_prometheus_creates_multiproc_dir_safely(tmp_path):
 # ── P0-02: Redis TLS kwargs compatible with pinned redis==5.0.1 ───────────────
 
 def test_p0_02_redis_tls_kwargs_avoid_unsupported_ssl_context(tmp_path):
-    import redis
+    from redis.connection import SSLConnection
 
     from database.redis_db import _build_redis_tls_kwargs
 
@@ -65,7 +66,7 @@ def test_p0_02_redis_tls_kwargs_avoid_unsupported_ssl_context(tmp_path):
     assert kwargs["ssl_certfile"] == str(fake_cert)
     assert kwargs["ssl_keyfile"] == str(fake_key)
     # Verify every key is accepted by installed redis.Redis / SSLConnection
-    conn_params = inspect.signature(redis.connection.SSLConnection.__init__).parameters
+    conn_params = inspect.signature(SSLConnection.__init__).parameters
     for k in kwargs:
         if k == "ssl":
             continue
@@ -87,9 +88,9 @@ async def test_p0_05_turnstile_rejects_missing_or_test_secret_in_hardened():
     with (
         patch.object(settings, "environment", "staging"),
         patch.object(settings, "turnstile_secret_key", TURNSTILE_TEST_SECRET),
+        pytest.raises(RuntimeError, match="TURNSTILE_SECRET_KEY"),
     ):
-        with pytest.raises(RuntimeError, match="TURNSTILE_SECRET_KEY"):
-            await verify_turnstile_token("some_token")
+        await verify_turnstile_token("some_token")
 
 
 # ── P0-06 & P0-07: No Hardcoded DB Password in Mig 011 & Sanitized Templates ──
@@ -141,20 +142,21 @@ def test_p1_01_staging_enforces_hardened_validators_and_blocks_placeholders():
             vault_dev_token="root",
         )
 
-    valid_staging = Settings(
-        _env_file=None,
-        environment="staging",
-        postgres_password="StrongPassword!Staging#2026",
-        aml_app_password="StrongAppPassword!Staging#2026",
-        neo4j_password="StrongNeo4jPassword!Staging#2026",
-        elastic_password="StrongElasticPassword!Staging#2026",
-        redis_password="StrongRedisPassword!Staging#2026",
-        internal_gateway_secret="StrongGatewaySecret!Staging#2026",
-        metrics_secret="StrongMetricsSecret!Staging#2026",
-        allowed_origins="https://staging.example.com",
-        allow_offline_dev=True,
-        allow_public_signup=True,
-    )
+    staging_kwargs: dict[str, Any] = {
+        "_env_file": None,
+        "environment": "staging",
+        "postgres_password": "StrongPassword!Staging#2026",
+        "aml_app_password": "StrongAppPassword!Staging#2026",
+        "neo4j_password": "StrongNeo4jPassword!Staging#2026",
+        "elastic_password": "StrongElasticPassword!Staging#2026",
+        "redis_password": "StrongRedisPassword!Staging#2026",
+        "internal_gateway_secret": "StrongGatewaySecret!Staging#2026",
+        "metrics_secret": "StrongMetricsSecret!Staging#2026",
+        "allowed_origins": "https://staging.example.com",
+        "allow_offline_dev": True,
+        "allow_public_signup": True,
+    }
+    valid_staging = Settings(**staging_kwargs)
     assert valid_staging.is_hardened is True
     assert valid_staging.allow_offline_dev is False
     assert valid_staging.allow_public_signup is False
@@ -193,6 +195,7 @@ async def test_p0_09_rate_limiter_uses_route_template_not_raw_path():
         with pytest.raises(HTTPException) as exc_info:
             await limiter(_make_req("tok-ccc"))
         assert exc_info.value.status_code == 429
+        assert exc_info.value.headers is not None
         assert "X-RateLimit-Limit" in exc_info.value.headers
 
 
@@ -264,17 +267,17 @@ async def test_p0_10_fincen_blocks_live_in_dev_and_sandbox_in_prod():
         patch.object(settings, "environment", "development"),
         patch.object(settings, "fincen_transport", "rest"),
         patch("services.sar_validator.validate_regulatory_xml", return_value=(True, [])),
+        pytest.raises(RuntimeError, match="forbidden outside production"),
     ):
-        with pytest.raises(RuntimeError, match="forbidden outside production"):
-            await client.submit_sar(valid_xml, alert_id="a1")
+        await client.submit_sar(valid_xml, alert_id="a1")
 
     with (
         patch.object(settings, "environment", "production"),
         patch.object(settings, "fincen_transport", "sandbox"),
         patch("services.sar_validator.validate_regulatory_xml", return_value=(True, [])),
+        pytest.raises(RuntimeError, match="must NOT file SARs to FinCEN sandbox"),
     ):
-        with pytest.raises(RuntimeError, match="must NOT file SARs to FinCEN sandbox"):
-            await client.submit_sar(valid_xml, alert_id="a1")
+        await client.submit_sar(valid_xml, alert_id="a1")
 
 
 # ── P1-02, P1-03, P1-04, P1-15: Body Limit, RFI Pre-Check, 422 Input Strip & Cache-Control
@@ -393,9 +396,9 @@ async def test_p1_13_watchlist_sync_refuses_toy_fallback_in_hardened():
     with (
         patch.object(settings, "environment", "production"),
         patch("services.watchlist_sync._fetch_feed_content", AsyncMock(return_value=None)),
+        pytest.raises(RuntimeError, match="sanctions feed sync failed"),
     ):
-        with pytest.raises(RuntimeError, match="sanctions feed sync failed"):
-            await engine.fetch_ofac_sdn_feed()
+        await engine.fetch_ofac_sdn_feed()
 
 
 # ── P2-01, P2-04: Circuit Breaker & Full Jitter Backoff ───────────────────────

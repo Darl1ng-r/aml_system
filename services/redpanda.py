@@ -32,15 +32,16 @@ def _inject_trace_headers(correlation_id: str | None = None) -> list[tuple[str, 
         carrier: dict[str, str] = {}
         inject(carrier)
         headers.extend((k, v.encode("utf-8")) for k, v in carrier.items())
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("OTel Kafka trace header injection skipped: %s", exc)
 
     cid = correlation_id
     if not cid:
         try:
             from observability.middleware import correlation_id_var
             cid = correlation_id_var.get()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Kafka correlation ID lookup skipped: %s", exc)
             cid = None
     if cid:
         headers.append(("x-correlation-id", str(cid).encode("utf-8")))
@@ -202,7 +203,7 @@ async def close_producer():
         try:
             await _producer.stop()
             logger.info("Kafka producer stopped cleanly.")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"Error stopping Kafka producer: {e}")
         finally:
             _producer = None
@@ -218,5 +219,5 @@ def flush_producer():
             task.add_done_callback(_background_tasks.discard)
         else:
             loop.run_until_complete(close_producer())
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Kafka producer sync flush skipped: %s", exc)

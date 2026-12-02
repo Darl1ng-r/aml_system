@@ -3,6 +3,7 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
+from typing import Any
 
 import asyncpg
 
@@ -16,13 +17,13 @@ from services.tls_manager import get_ssl_context
 
 logger = logging.getLogger(__name__)
 
-db_pool = None
-db_replica_pool = None
-db_outbox_pool = None
-db_replica_pools: list = []
+db_pool: asyncpg.Pool | None = None
+db_replica_pool: asyncpg.Pool | None = None
+db_outbox_pool: asyncpg.Pool | None = None
+db_replica_pools: list[asyncpg.Pool] = []
 _replica_rr_index: int = 0
 _pool_init_lock: asyncio.Lock | None = None
-_pool_init_lock_loop = None
+_pool_init_lock_loop: asyncio.AbstractEventLoop | None = None
 
 
 def _get_pool_lock() -> asyncio.Lock:
@@ -43,7 +44,7 @@ async def init_db_pool():
     global db_pool, db_replica_pool, db_replica_pools, _replica_rr_index
     async with _get_pool_lock():
         pgbouncer_enabled = os.getenv("PGBOUNCER_ENABLED", "false").lower() == "true"
-        pool_kwargs = {}
+        pool_kwargs: dict[str, Any] = {}
         if pgbouncer_enabled:
             # Transaction-mode PgBouncer requires disabling per-connection prepared statement caches
             pool_kwargs["statement_cache_size"] = 0
@@ -130,7 +131,7 @@ async def get_outbox_db_pool():
     async with _get_pool_lock():
         if _pool_needs_init(db_outbox_pool):
             pgbouncer_enabled = os.getenv("PGBOUNCER_ENABLED", "false").lower() == "true"
-            pool_kwargs = {"statement_cache_size": 0} if pgbouncer_enabled else {}
+            pool_kwargs: dict[str, Any] = {"statement_cache_size": 0} if pgbouncer_enabled else {}
             db_outbox_pool = await asyncpg.create_pool(
                 dsn=outbox_dsn,
                 ssl=get_ssl_context(),
@@ -213,10 +214,13 @@ def _emit_pool_metrics(pool_name: str, pool_obj, acquire_elapsed: float) -> None
 async def get_async_db_conn(tenant_id: str | None = None, auth_lookup: bool = False):
     if _pool_needs_init(db_pool):
         await init_db_pool()
+    pool = db_pool
+    if pool is None:
+        raise RuntimeError("Primary asyncpg connection pool is not initialized")
     acq_timeout = max(1.0, float(getattr(settings, "postgres_acquire_timeout_seconds", 5.0)))
     t0 = time.monotonic()
-    async with db_pool.acquire(timeout=acq_timeout) as conn:
-        _emit_pool_metrics("primary", db_pool, time.monotonic() - t0)
+    async with pool.acquire(timeout=acq_timeout) as conn:
+        _emit_pool_metrics("primary", pool, time.monotonic() - t0)
         async with conn.transaction():
             await _apply_rls_tenant_context(conn, tenant_id, auth_lookup=auth_lookup)
             yield conn
@@ -253,6 +257,9 @@ async def get_async_db_read_conn(
     """
     if _pool_needs_init(db_replica_pool) or _pool_needs_init(db_pool):
         await init_db_pool()
+    primary_pool = db_pool
+    if primary_pool is None:
+        raise RuntimeError("Primary asyncpg connection pool is not initialized")
 
     from database.read_after_write import force_primary_read_var, read_routing_reason_var
     from observability.prometheus import record_db_read_routing
@@ -278,12 +285,12 @@ async def get_async_db_read_conn(
         use_primary = True
         routing_reason = "primary_shared_pool"
 
-    target_pool = db_pool
+    target_pool = primary_pool
     conn = None
     if use_primary:
         t0 = time.monotonic()
-        conn = await db_pool.acquire(timeout=acq_timeout)
-        _emit_pool_metrics("primary", db_pool, time.monotonic() - t0)
+        conn = await primary_pool.acquire(timeout=acq_timeout)
+        _emit_pool_metrics("primary", primary_pool, time.monotonic() - t0)
         record_db_read_routing("primary", routing_reason)
     else:
         last_err: Exception | None = None
@@ -301,10 +308,10 @@ async def get_async_db_read_conn(
 
         if conn is None:
             logger.warning("All read replicas failed (%s); falling back to primary pool.", last_err)
-            target_pool = db_pool
+            target_pool = primary_pool
             t0 = time.monotonic()
-            conn = await db_pool.acquire(timeout=acq_timeout)
-            _emit_pool_metrics("primary", db_pool, time.monotonic() - t0)
+            conn = await primary_pool.acquire(timeout=acq_timeout)
+            _emit_pool_metrics("primary", primary_pool, time.monotonic() - t0)
             record_db_read_routing("primary", "primary_fallback")
 
     try:

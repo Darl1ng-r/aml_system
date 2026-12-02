@@ -114,12 +114,15 @@ async def list_audit_logs_repo(
                 WHERE {where_clause}
                 ORDER BY created_at DESC, id DESC
                 LIMIT ${p_idx};
-            """
+            """  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
             rows = await conn.fetch(data_query, *params, limit + 1)
             return -1, list(rows or [])
 
         safe_offset = validate_legacy_offset(offset)
-        total_count = await conn.fetchval(f"SELECT COUNT(*) FROM audit_log WHERE {where_clause};", *params)
+        total_count = await conn.fetchval(
+            f"SELECT COUNT(*) FROM audit_log WHERE {where_clause};",  # nosec B608  # static clauses + bound $N params
+            *params,
+        )
         data_query = f"""
             SELECT id, created_at, actor_id, actor_username, actor_role,
                    actor_ip, actor_user_agent, session_id,
@@ -129,7 +132,7 @@ async def list_audit_logs_repo(
             WHERE {where_clause}
             ORDER BY created_at DESC, id DESC
             LIMIT ${p_idx} OFFSET ${p_idx + 1};
-        """
+        """  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
         rows = await conn.fetch(data_query, *params, limit, safe_offset)
     return int(total_count or 0), list(rows or [])
 
@@ -208,7 +211,7 @@ async def fetch_audit_export_rows_repo(
             WHERE {where_clause}
             ORDER BY created_at DESC
             LIMIT 5000;
-            """,
+            """,  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
             *params,
         )
     return list(rows or [])

@@ -38,7 +38,7 @@ def _read_secret_file(file_path: str) -> str | None:
         try:
             with open(file_path, "r", encoding="utf-8") as f:
                 return f.read().strip()
-        except Exception as e:
+        except OSError as e:
             logger.warning(f"Failed to read secret file {file_path}: {e}")
     return None
 
@@ -47,6 +47,7 @@ import base64
 import hashlib
 from urllib.parse import quote_plus
 
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -124,7 +125,7 @@ def get_or_create_rsa_keypair() -> tuple[str, str]:
             _cached_rsa_public_pem = pub_pem
             _cached_rsa_source_digest = digest
             return _cached_rsa_private_pem, _cached_rsa_public_pem
-        except Exception as e:
+        except (ValueError, TypeError, UnsupportedAlgorithm) as e:
             logger.warning(f"Failed to parse configured RSA private key: {e}")
 
     # Check environment: ephemeral in-memory keys are strictly forbidden in production & staging
@@ -179,6 +180,9 @@ def _get_previous_rsa_public_pems() -> list[str]:
 def _rsa_pub_pem_to_jwk(pub_pem: str) -> dict | None:
     try:
         pub_key = serialization.load_pem_public_key(pub_pem.encode())
+        if not isinstance(pub_key, rsa.RSAPublicKey):
+            logger.warning("Skipping non-RSA public PEM in JWKS.")
+            return None
         numbers = pub_key.public_numbers()
         kid = "aml-rsa-" + hashlib.sha256(pub_pem.encode()).hexdigest()[:12]
         return {
@@ -189,7 +193,7 @@ def _rsa_pub_pem_to_jwk(pub_pem: str) -> dict | None:
             "n": _int_to_base64url(numbers.n),
             "e": _int_to_base64url(numbers.e),
         }
-    except Exception as exc:
+    except (ValueError, TypeError, UnsupportedAlgorithm) as exc:
         logger.warning("Skipping invalid RSA public PEM in JWKS: %s", exc)
         return None
 
@@ -319,11 +323,10 @@ def decode_jwt_with_rotation(
         req_alg = algorithm.upper()
         if req_alg not in allowed_algs:
             raise jwt.InvalidAlgorithmError(f"Unsupported requested algorithm: '{req_alg}'")
-        if token_alg != req_alg:
-            if not (allow_hs256_fallback and req_alg == "RS256" and token_alg == "HS256"):
-                raise jwt.InvalidAlgorithmError(
-                    f"JWT algorithm mismatch: token uses '{token_alg}', expected '{req_alg}'."
-                )
+        if token_alg != req_alg and not (allow_hs256_fallback and req_alg == "RS256" and token_alg == "HS256"):
+            raise jwt.InvalidAlgorithmError(
+                f"JWT algorithm mismatch: token uses '{token_alg}', expected '{req_alg}'."
+            )
 
     verification_keys = get_jwt_verification_keys()
     last_exception = None

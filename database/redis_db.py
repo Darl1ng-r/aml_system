@@ -30,16 +30,16 @@ from services.tls_manager import get_ssl_context, get_tls_cert_paths
 
 logger = logging.getLogger(__name__)
 
-_redis_client = None
-_async_redis_client = None
-_async_redis_loop = None
+_redis_client: redis.Redis | None = None
+_async_redis_client: async_redis.Redis | None = None
+_async_redis_loop: asyncio.AbstractEventLoop | None = None
 _async_redis_lock: asyncio.Lock | None = None
-_async_redis_lock_loop = None
+_async_redis_lock_loop: asyncio.AbstractEventLoop | None = None
 
-_async_cache_redis_client = None
-_async_cache_redis_loop = None
+_async_cache_redis_client: async_redis.Redis | None = None
+_async_cache_redis_loop: asyncio.AbstractEventLoop | None = None
 _async_cache_redis_lock: asyncio.Lock | None = None
-_async_cache_redis_lock_loop = None
+_async_cache_redis_lock_loop: asyncio.AbstractEventLoop | None = None
 
 
 def _get_cache_init_lock(current_loop) -> asyncio.Lock:
@@ -113,7 +113,9 @@ async def get_async_redis_client():
     global _async_redis_client, _async_redis_loop
     current_loop = asyncio.get_running_loop()
     if _async_redis_client is not None and (
-        _async_redis_loop is not current_loop or _async_redis_loop.is_closed()
+        _async_redis_loop is None
+        or _async_redis_loop is not current_loop
+        or _async_redis_loop.is_closed()
     ):
         _async_redis_client = None
         _async_redis_loop = None
@@ -186,7 +188,9 @@ async def get_async_cache_redis_client():
     global _async_cache_redis_client, _async_cache_redis_loop
     current_loop = asyncio.get_running_loop()
     if _async_cache_redis_client is not None and (
-        _async_cache_redis_loop is not current_loop or _async_cache_redis_loop.is_closed()
+        _async_cache_redis_loop is None
+        or _async_cache_redis_loop is not current_loop
+        or _async_cache_redis_loop.is_closed()
     ):
         _async_cache_redis_client = None
         _async_cache_redis_loop = None

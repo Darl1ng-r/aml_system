@@ -472,7 +472,7 @@ class TestConfirmedAuditBugCounterexamples:
         assert _is_entry_valid(entry, datetime.now(UTC)) is True
 
     def test_bug10_cache_aside_decode_envelope_crashes_on_malformed_exp(self):
-        valid, is_neg, val, exp, delta = _decode_envelope('{"v": 1, "exp": "corrupt", "delta": 0.1}')
+        valid, _is_neg, _val, _exp, _delta = _decode_envelope('{"v": 1, "exp": "corrupt", "delta": 0.1}')
         assert valid is False
 
     def test_bug14_tbml_under_invoicing_evades_detection(self):

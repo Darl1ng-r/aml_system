@@ -123,7 +123,7 @@ async def authenticate_local_user_repo(
                     local_user["id"],
                 )
                 logger.info("Transparently upgraded password hash to Argon2id for user %s", username)
-            except Exception as rehash_err:
+            except Exception as rehash_err:  # noqa: BLE001
                 logger.warning("Failed to in-place upgrade password hash: %s", rehash_err)
 
         local_user_id = str(local_user["id"])
@@ -133,12 +133,8 @@ async def authenticate_local_user_repo(
             if local_user["tenant_id"]
             else "00000000-0000-0000-0000-000000000001"
         )
-        is_mfa_enabled = bool(local_user["mfa_enabled"]) if "mfa_enabled" in local_user.keys() else False
-        token_version = (
-            local_user["token_version"]
-            if "token_version" in local_user.keys() and local_user["token_version"]
-            else 1
-        )
+        is_mfa_enabled = bool(local_user.get("mfa_enabled"))
+        token_version = local_user.get("token_version") or 1
     return {
         "user_id": local_user_id,
         "role": local_role,

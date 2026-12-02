@@ -295,9 +295,11 @@ async def test_stage1_sso_state_fails_closed_in_hardened_mode_when_redis_down(mo
     # Even if an entry existed in local memory, hardened consume_sso_state MUST NOT return it
     _local_sso_states[state_token] = (9e18, {"provider_id": "p1", "tenant_id": TENANT_A})
     try:
-        with patch("services.sso.get_async_redis_client", AsyncMock(return_value=None)):
-            with pytest.raises(SSOStateStoreUnavailableError):
-                await consume_sso_state(state_token)
+        with (
+            patch("services.sso.get_async_redis_client", AsyncMock(return_value=None)),
+            pytest.raises(SSOStateStoreUnavailableError),
+        ):
+            await consume_sso_state(state_token)
     finally:
         _local_sso_states.pop(state_token, None)
 

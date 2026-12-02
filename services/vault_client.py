@@ -13,13 +13,11 @@ import asyncio
 import logging
 from typing import Any
 
-try:
-    import httpx
-    _HTTPX_AVAILABLE = True
-except ImportError:  # pragma: no cover
-    _HTTPX_AVAILABLE = False
+import httpx
 
 from services.http_client import full_jitter_backoff
+
+_HTTPX_AVAILABLE = True
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +60,7 @@ class VaultClient:
                 ssl_ctx = get_ssl_context()
                 if ssl_ctx is not None:
                     verify = ssl_ctx
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 logger.warning("VaultClient: could not load custom TLS context (%s); using system trust store.", exc)
 
             self._client = httpx.AsyncClient(
@@ -77,8 +75,8 @@ class VaultClient:
         if self._client is not None and not self._client.is_closed:
             try:
                 await self._client.aclose()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("VaultClient aclose skipped: %s", exc)
         self._client = None
 
     async def _request_with_retry(self, method: str, url: str, *, retries: int = 2, **kwargs: Any) -> httpx.Response:
@@ -97,8 +95,9 @@ class VaultClient:
                     await asyncio.sleep(full_jitter_backoff(0.3, attempt, cap=3.0))
                     continue
                 raise
-        assert last_exc is not None
-        raise last_exc
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("VaultClient request failed without capturing an exception.")
 
     # ── Authentication ────────────────────────────────────────────────────
 

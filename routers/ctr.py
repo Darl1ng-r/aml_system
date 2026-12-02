@@ -10,6 +10,7 @@ Enforces:
 
 import logging
 import uuid
+from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
@@ -23,6 +24,7 @@ from services.rate_limiter import RateLimiter
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/ctr", tags=["Currency Transaction Reports (CTR)"])
+_DEFAULT_REQUEST: Request = cast(Request, None)
 
 
 @router.get("/filings")
@@ -78,7 +80,7 @@ async def list_ctr_filings(
 @router.post("/filings/{id}/submit")
 async def submit_ctr_filing(
     id: str,
-    request: Request = None,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):

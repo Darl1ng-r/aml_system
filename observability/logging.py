@@ -50,7 +50,7 @@ def mask_sensitive_text(text: str) -> str:
     return text
 
 
-def sentry_before_send_scrubber(event: dict[str, Any], hint: Any = None) -> dict[str, Any]:
+def sentry_before_send_scrubber(event: Any, hint: Any = None) -> Any:
     """Sentry before_send hook stripping PII, IBANs, SSNs, JWTs, cookies, and SAR narratives."""
     if not isinstance(event, dict):
         return event
@@ -161,11 +161,11 @@ class _CorrelationFilter(logging.Filter):
     """Injects correlation_id, tenant_id, user_id, and OTel trace/span IDs into every LogRecord."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if not hasattr(record, "correlation_id") or not record.correlation_id:
+        if not getattr(record, "correlation_id", None):
             record.correlation_id = correlation_id_var.get("")
-        if not hasattr(record, "tenant_id") or not record.tenant_id:
+        if not getattr(record, "tenant_id", None):
             record.tenant_id = tenant_id_var.get("")
-        if not hasattr(record, "user_id") or not record.user_id:
+        if not getattr(record, "user_id", None):
             record.user_id = user_id_var.get("")
 
         # Attach OTel trace/span IDs when available
