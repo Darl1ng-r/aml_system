@@ -79,8 +79,34 @@ class Settings(BaseSettings):
     # Short-lived access token — 15 minutes.
     # Clients should use the refresh token to silently renew.
     access_token_expire_minutes: int = 15
-    # Long-lived refresh token — 7 days.
+    # Long-lived refresh token — 7 days (bounded by role-aware absolute & idle caps below).
     refresh_token_expire_days: int = 7
+    # Role-differentiated session expiration policy (high-security AML compliance portal):
+    # Standard roles (ANALYST / AUDITOR / QA): 12h absolute, 60m idle.
+    # Privileged roles (SUPER_ADMIN / ADMIN / TENANT_ADMIN / MLRO): 8h absolute, 30m idle.
+    session_absolute_max_hours: int = 12
+    session_idle_timeout_minutes: int = 60
+    admin_session_absolute_max_hours: int = 8
+    admin_session_idle_timeout_minutes: int = 30
+    # Password reset, email verification, MFA policy & brute-force/spray controls
+    password_reset_token_ttl_minutes: int = 15
+    email_verification_token_ttl_hours: int = 24
+    email_verification_grace_days: int = 14
+    require_email_verification: bool = False
+    mfa_enforced_roles: str = ""
+    login_turnstile_after_failures: int = 3
+    spray_detection_threshold: int = 10
+    spray_detection_window_seconds: int = 600
+    # Outbound transactional security email transport ("log" dev/test only, "smtp", or "http")
+    email_transport: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "no-reply@aml-sentinel.local"
+    smtp_use_tls: bool = True
+    email_http_api_url: str = ""
+    email_http_api_key: str = ""
 
     supabase_url: str = ""
     supabase_key: str = ""
@@ -154,6 +180,7 @@ class Settings(BaseSettings):
     enable_tls: bool = False
     strict_mtls: bool = False
     cookie_secure: bool = False
+    cookie_domain: str = ""
     tls_ca_cert: str | None = None
     tls_client_cert: str | None = None
     tls_client_key: str | None = None
@@ -289,6 +316,14 @@ class Settings(BaseSettings):
                 f"CRITICAL: Insecure PUBLIC_BASE_URL '{self.public_base_url}' is forbidden in hardened environments! Must be explicit HTTPS domain."
             )
 
+    @property
+    def effective_email_transport(self) -> str:
+        """Resolves email transport: defaults to 'log' ONLY in dev/test; empty/unconfigured fails closed in hardened mode."""
+        configured = (self.email_transport or "").strip().lower()
+        if configured:
+            return configured
+        return "" if self.is_hardened else "log"
+
     @model_validator(mode="after")
     def validate_production_settings(self):
         if not self.is_hardened:
@@ -296,6 +331,22 @@ class Settings(BaseSettings):
 
         self._check_insecure_passwords()
         self._check_production_origins_and_metrics()
+
+        # Fail fast if EMAIL_TRANSPORT is explicitly set to 'log' or misconfigured outside dev/test
+        transport = (self.email_transport or "").strip().lower()
+        if transport == "log":
+            raise ValueError(
+                "CRITICAL: EMAIL_TRANSPORT='log' is strictly forbidden in hardened environments! "
+                "Configure EMAIL_TRANSPORT='smtp' or 'http'."
+            )
+        if transport == "smtp" and not (self.smtp_host or "").strip():
+            raise ValueError("CRITICAL: SMTP_HOST must be configured when EMAIL_TRANSPORT='smtp'!")
+        if transport == "http":
+            api_url = (self.email_http_api_url or "").strip().lower()
+            if not api_url.startswith("https://") or "localhost" in api_url or "127.0.0.1" in api_url:
+                raise ValueError(
+                    "CRITICAL: EMAIL_HTTP_API_URL must be an explicit HTTPS endpoint when EMAIL_TRANSPORT='http'!"
+                )
 
         # Enforce in-transit TLS in production: reject explicit ENABLE_TLS=false, fail-secure True when omitted
         if self.is_production:
@@ -307,6 +358,10 @@ class Settings(BaseSettings):
         if "cookie_secure" in self.model_fields_set and not self.cookie_secure:
             raise ValueError("CRITICAL: COOKIE_SECURE=false is forbidden in hardened environments!")
         self.cookie_secure = True
+
+        # Tie email verification default to environment: True in hardened envs unless explicitly overridden
+        if "require_email_verification" not in self.model_fields_set:
+            self.require_email_verification = True
 
         # Fail-Closed: Production & staging must NEVER run in offline development mode or allow public signup
         self.allow_offline_dev = False

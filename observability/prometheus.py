@@ -266,6 +266,18 @@ storage_cache_operations_total = _get_or_create_counter(
     ["namespace", "outcome"],
 )
 
+auth_login_failures_total = _get_or_create_counter(
+    "auth_login_failures_total",
+    "Total authentication failure events by normalized reason.",
+    ["reason"],
+)
+
+auth_account_lockouts_total = _get_or_create_counter(
+    "auth_account_lockouts_total",
+    "Total account lockout and password-spray mitigation events by trigger.",
+    ["trigger"],
+)
+
 
 def record_http_request(method: str, endpoint: str, status_code: int, duration_seconds: float):
     """Records an incoming HTTP request execution."""
@@ -413,6 +425,16 @@ def set_redis_storage_stats(
 def record_cache_operation(namespace: str, outcome: str):
     if storage_cache_operations_total:
         storage_cache_operations_total.labels(namespace=str(namespace), outcome=str(outcome)).inc()
+
+
+def record_auth_login_failure(reason: str):
+    if auth_login_failures_total:
+        auth_login_failures_total.labels(reason=str(reason)).inc()
+
+
+def record_auth_lockout(trigger: str):
+    if auth_account_lockouts_total:
+        auth_account_lockouts_total.labels(trigger=str(trigger)).inc()
 
 
 def generate_metrics_text() -> str:

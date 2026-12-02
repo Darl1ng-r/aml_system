@@ -114,6 +114,12 @@ export interface Schemas {
     decision: string;
     notes: string;
   };
+  EmailVerifyConfirmPayload: {
+    token: string;
+  };
+  EmailVerifyRequestPayload: {
+    email?: string | null;
+  };
   ErasureRequest: {
     account_number: string;
     reason: string;
@@ -178,6 +184,7 @@ export interface Schemas {
     ttl_seconds?: number | null;
   };
   MFADisableRequest: {
+    code: string;
     password: string;
   };
   MFAEnableRequest: {
@@ -191,6 +198,18 @@ export interface Schemas {
   MFAVerifyRequest: {
     code: string;
     mfa_ticket: string;
+  };
+  PasswordChangePayload: {
+    current_password: string;
+    new_password: string;
+  };
+  PasswordResetConfirmPayload: {
+    new_password: string;
+    token: string;
+  };
+  PasswordResetRequestPayload: {
+    identifier: string;
+    turnstile_token?: string | null;
   };
   QAReviewDecision: {
     decision: string;
@@ -406,6 +425,8 @@ export type ApiEndpoints = {
   "/api/v1/audit/rooms/{token}/view": "GET";
   "/api/v1/audit/verify-chain": "GET";
   "/api/v1/auth/check-username": "GET";
+  "/api/v1/auth/email/verify/confirm": "POST";
+  "/api/v1/auth/email/verify/request": "POST";
   "/api/v1/auth/login": "POST";
   "/api/v1/auth/logout": "POST";
   "/api/v1/auth/me": "GET";
@@ -414,14 +435,18 @@ export type ApiEndpoints = {
   "/api/v1/auth/mfa/enable": "POST";
   "/api/v1/auth/mfa/setup": "POST";
   "/api/v1/auth/mfa/verify": "POST";
+  "/api/v1/auth/password-reset/confirm": "POST";
+  "/api/v1/auth/password-reset/request": "POST";
+  "/api/v1/auth/password/change": "POST";
   "/api/v1/auth/provision": "POST";
   "/api/v1/auth/refresh": "POST";
   "/api/v1/auth/register": "POST";
   "/api/v1/auth/revoke-sessions": "POST";
   "/api/v1/auth/session": "DELETE";
-  "/api/v1/auth/sessions": "DELETE";
+  "/api/v1/auth/sessions": "DELETE" | "GET";
   "/api/v1/auth/sessions/current": "DELETE";
   "/api/v1/auth/sessions/revoke-all": "POST";
+  "/api/v1/auth/sessions/{session_id}": "DELETE";
   "/api/v1/auth/signup": "POST";
   "/api/v1/auth/sso/providers": "GET" | "POST";
   "/api/v1/auth/sso/providers/public": "GET";
@@ -430,10 +455,12 @@ export type ApiEndpoints = {
   "/api/v1/auth/sso/{provider_id}/callback": "GET";
   "/api/v1/auth/users": "GET" | "POST";
   "/api/v1/auth/users/me/mfa": "DELETE";
-  "/api/v1/auth/users/me/sessions": "DELETE";
+  "/api/v1/auth/users/me/sessions": "DELETE" | "GET";
+  "/api/v1/auth/users/me/sessions/{session_id}": "DELETE";
   "/api/v1/auth/users/{user_id}/revoke-sessions": "POST";
   "/api/v1/auth/users/{user_id}/role": "PATCH";
   "/api/v1/auth/users/{user_id}/sessions": "DELETE";
+  "/api/v1/auth/users/{user_id}/unlock": "POST";
   "/api/v1/auth/ws-ticket": "POST";
   "/api/v1/cases": "GET" | "POST";
   "/api/v1/cases/correlate": "POST";

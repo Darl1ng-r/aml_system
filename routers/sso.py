@@ -285,7 +285,8 @@ async def sso_authorize(
         }
     )
     auth_url = f"{discovery['authorization_endpoint']}?{params}"
-    is_secure = bool(settings.enable_tls or settings.is_production)
+    is_secure = bool(settings.cookie_secure or settings.enable_tls or settings.is_hardened)
+    cookie_domain = (getattr(settings, "cookie_domain", "") or "").strip() or None
 
     if "application/json" in request.headers.get("accept", ""):
         response.set_cookie(
@@ -295,6 +296,7 @@ async def sso_authorize(
             httponly=True,
             samesite="lax",
             secure=is_secure,
+            domain=cookie_domain,
             path="/api/v1/auth/sso",
         )
         return {"authorization_url": auth_url, "state": state}
@@ -307,6 +309,7 @@ async def sso_authorize(
         httponly=True,
         samesite="lax",
         secure=is_secure,
+        domain=cookie_domain,
         path="/api/v1/auth/sso",
     )
     return redirect_resp
@@ -317,11 +320,26 @@ async def sso_callback(
     provider_id: str,
     request: Request,
     response: Response,
-    code: str = Query(...),
-    state: str = Query(...),
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+    error_description: str | None = Query(default=None),
     _rate_limit=Depends(RateLimiter(limit=30, window=60, ip_only=True)),
 ):
     """Completes OIDC PKCE callback with browser state-binding CSRF check and deterministic JIT provisioning."""
+    if error:
+        safe_err = sanitize_text(str(error))[:64]
+        logger.warning("OIDC provider %s returned callback error: %s", provider_id, safe_err)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Identity Provider rejected authentication ({safe_err}).",
+        )
+    if not code or not state:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Missing required OIDC authorization code or state parameter.",
+        )
+
     try:
         state_data = await consume_sso_state(state)
     except SSOStateStoreUnavailableError:
@@ -343,6 +361,15 @@ async def sso_callback(
     tenant_id = str(state_data["tenant_id"])
     provider = await _load_provider_for_login(provider_id, tenant_id)
     discovery = await fetch_oidc_discovery(provider["issuer_url"])
+
+    # OIDC Discovery §4.3 Mix-Up Defense: discovery issuer must exactly match configured issuer_url
+    expected_issuer = str(provider["issuer_url"]).strip().rstrip("/")
+    discovered_issuer = str(discovery.get("issuer") or "").strip().rstrip("/")
+    if not discovered_issuer or discovered_issuer != expected_issuer:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="OIDC Identity Provider issuer mismatch detected.",
+        )
 
     client_secret = ""
     if provider.get("client_secret_enc"):
@@ -396,7 +423,7 @@ async def sso_callback(
                 id_token=id_token,
                 jwks_uri=discovery["jwks_uri"],
                 client_id=provider["client_id"],
-                issuer=discovery.get("issuer", provider["issuer_url"]),
+                issuer=expected_issuer,
                 expected_nonce=state_data["nonce"],
             )
             claims = await maybe_claims if _inspect.isawaitable(maybe_claims) else maybe_claims
@@ -405,7 +432,7 @@ async def sso_callback(
                 id_token=id_token,
                 jwks_uri=discovery["jwks_uri"],
                 client_id=provider["client_id"],
-                issuer=discovery.get("issuer", provider["issuer_url"]),
+                issuer=expected_issuer,
                 expected_nonce=state_data["nonce"],
             )
     except jwt.PyJWTError:
@@ -436,10 +463,29 @@ async def sso_callback(
         assigned_role=assigned_role,
         tenant_id=tenant_id,
         sso_marker=sso_marker,
+        email=email or None,
         conn_factory=get_async_db_conn,
     )
 
+    from datetime import UTC, datetime
+
+    from routers.auth import _register_user_session_safe, _revoke_existing_request_cookies
+
+    await _revoke_existing_request_cookies(request)
     family_id = f"fam_{uuid.uuid4().hex}"
+    auth_time_dt = datetime.now(UTC)
+    auth_time_epoch = int(auth_time_dt.timestamp())
+    session_id = await _register_user_session_safe(
+        request=request,
+        user_id=user_id,
+        tenant_id=tenant_id,
+        role=assigned_role,
+        family_id=family_id,
+        auth_method="oidc_sso",
+        auth_time=auth_time_dt,
+        notify_email=email or None,
+    )
+
     access_token = create_access_token(
         {
             "sub": user_id,
@@ -448,6 +494,8 @@ async def sso_callback(
             "email": email or f"{username}@sso.local",
             "tenant_id": tenant_id,
             "token_version": token_version,
+            "auth_time": auth_time_epoch,
+            "sid": session_id,
         }
     )
     refresh_token = create_refresh_token(
@@ -458,6 +506,8 @@ async def sso_callback(
             "tenant_id": tenant_id,
             "token_version": token_version,
             "family_id": family_id,
+            "auth_time": auth_time_epoch,
+            "sid": session_id,
         }
     )
 
@@ -469,13 +519,19 @@ async def sso_callback(
         resource_type="SESSION",
         resource_id=user_id,
         tenant_id=tenant_id,
-        details={"username": username, "provider": provider["provider_name"], "role": assigned_role},
+        details={"username": username, "provider": provider["provider_name"], "role": assigned_role, "sid": session_id},
     )
 
-    is_secure = bool(settings.enable_tls or settings.is_production)
+    is_secure = bool(settings.cookie_secure or settings.enable_tls or settings.is_hardened)
+    cookie_domain = (getattr(settings, "cookie_domain", "") or "").strip() or None
     if "application/json" in request.headers.get("accept", ""):
         response.delete_cookie(
-            "sso_state_binding", path="/api/v1/auth/sso", httponly=True, samesite="lax", secure=is_secure
+            "sso_state_binding",
+            path="/api/v1/auth/sso",
+            httponly=True,
+            samesite="lax",
+            secure=is_secure,
+            domain=cookie_domain,
         )
         set_auth_cookies(response, access_token, refresh_token)
         return {
@@ -489,7 +545,12 @@ async def sso_callback(
 
     redirect_resp = RedirectResponse(url="/dashboard/executive", status_code=status.HTTP_302_FOUND)
     redirect_resp.delete_cookie(
-        "sso_state_binding", path="/api/v1/auth/sso", httponly=True, samesite="lax", secure=is_secure
+        "sso_state_binding",
+        path="/api/v1/auth/sso",
+        httponly=True,
+        samesite="lax",
+        secure=is_secure,
+        domain=cookie_domain,
     )
     set_auth_cookies(redirect_resp, access_token, refresh_token)
     return redirect_resp

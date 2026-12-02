@@ -190,6 +190,12 @@ async def startup_db_clients(app_instance: FastAPI):
     # 0b. TLS/mTLS validation
     validate_mtls_configuration(strict=settings.strict_mtls or settings.enable_tls)
 
+    # 0b2. Fail fast in hardened environments if EMAIL_TRANSPORT is unconfigured or 'log'
+    if getattr(settings, "is_hardened", settings.is_production) and not os.getenv("PYTEST_CURRENT_TEST"):
+        from services.email_delivery import get_email_transport
+
+        get_email_transport()
+
     # 0c & 0d. Observability
     _init_observability(app_instance)
 

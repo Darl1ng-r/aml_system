@@ -14,7 +14,7 @@ import logging
 import os
 import secrets
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import cast
 
 import jwt
@@ -28,14 +28,26 @@ from observability.sanitizer import sanitize_text
 from repositories.auth_repo import (
     authenticate_local_user_repo,
     bump_user_token_version_on_compromise_repo,
+    change_user_password_atomic,
     check_username_exists_repo,
+    consume_auth_action_token_atomic,
+    create_auth_action_token_repo,
     create_local_user_repo,
+    create_user_session_repo,
     disable_user_mfa_atomic,
     enable_user_mfa_repo,
     fetch_authoritative_user_for_refresh_repo,
     fetch_target_user_for_session_revoke_repo,
+    fetch_user_email_status_repo,
     fetch_user_mfa_state_repo,
+    find_user_for_password_reset_repo,
     list_tenant_users_repo,
+    list_user_sessions_repo,
+    mark_user_email_verified_atomic,
+    revoke_all_user_sessions_repo,
+    revoke_single_user_session_repo,
+    touch_and_validate_user_session_repo,
+    update_user_password_atomic,
     update_user_recovery_codes_tx,
     update_user_role_atomic,
     upsert_supabase_login_user_atomic,
@@ -46,13 +58,18 @@ from services.auth import (
     LOCKOUT_THRESHOLD,
     RoleChecker,
     check_account_lockout,
+    check_ip_spray_block,
     create_access_token,
     create_refresh_token,
     enforce_tenant_data_scope,
     get_current_user,
+    get_failed_login_count,
+    get_session_timeout_policy,
     hash_password,
     record_failed_login,
+    record_ip_password_spray,
     reset_failed_logins,
+    unlock_account,
     verify_password,
     verify_password_and_needs_rehash,
 )
@@ -66,9 +83,15 @@ def _hash_token_for_key(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
-def set_auth_cookies(response: Response, access_token: str, refresh_token: str | None = None):
-    """Sets secure HttpOnly cookies for browser web sessions."""
+def _cookie_security_attrs() -> tuple[bool, str | None]:
     is_secure = bool(settings.cookie_secure or settings.enable_tls or settings.is_hardened)
+    cookie_domain = (getattr(settings, "cookie_domain", "") or "").strip() or None
+    return is_secure, cookie_domain
+
+
+def set_auth_cookies(response: Response, access_token: str, refresh_token: str | None = None):
+    """Sets secure HttpOnly cookies for browser web sessions (refresh_token scoped strictly to /api/v1/auth)."""
+    is_secure, cookie_domain = _cookie_security_attrs()
     response.set_cookie(
         key="access_token",
         value=access_token,
@@ -76,6 +99,7 @@ def set_auth_cookies(response: Response, access_token: str, refresh_token: str |
         httponly=True,
         samesite="strict",
         secure=is_secure,
+        domain=cookie_domain,
         path="/",
     )
     if refresh_token:
@@ -86,27 +110,204 @@ def set_auth_cookies(response: Response, access_token: str, refresh_token: str |
             httponly=True,
             samesite="strict",
             secure=is_secure,
-            path="/",
+            domain=cookie_domain,
+            path="/api/v1/auth",
         )
 
 
 def clear_auth_cookies(response: Response):
-    """Clears authentication cookies on logout with matching security attributes."""
-    is_secure = bool(settings.cookie_secure or settings.enable_tls or settings.is_hardened)
+    """Clears authentication cookies on logout with matching security attributes & domain."""
+    is_secure, cookie_domain = _cookie_security_attrs()
     response.delete_cookie(
         key="access_token",
         path="/",
+        domain=cookie_domain,
         httponly=True,
         samesite="strict",
         secure=is_secure,
     )
     response.delete_cookie(
         key="refresh_token",
-        path="/",
+        path="/api/v1/auth",
+        domain=cookie_domain,
         httponly=True,
         samesite="strict",
         secure=is_secure,
     )
+    # TODO: Remove legacy path="/" refresh_token clear once max legacy cookie TTL (refresh_token_expire_days) has elapsed.
+    response.delete_cookie(
+        key="refresh_token",
+        path="/",
+        domain=cookie_domain,
+        httponly=True,
+        samesite="strict",
+        secure=is_secure,
+    )
+
+
+def _derive_device_name(user_agent: str) -> str:
+    ua = (user_agent or "").lower()
+    if not ua:
+        return "API Client"
+    browser = "Browser"
+    if "edg/" in ua:
+        browser = "Edge"
+    elif "chrome/" in ua and "chromium" not in ua:
+        browser = "Chrome"
+    elif "firefox/" in ua:
+        browser = "Firefox"
+    elif "safari/" in ua:
+        browser = "Safari"
+    elif "curl/" in ua or "httpx" in ua or "python" in ua:
+        browser = "API Client"
+
+    os_label = "Unknown OS"
+    if "windows" in ua:
+        os_label = "Windows"
+    elif "mac os" in ua or "macintosh" in ua:
+        os_label = "macOS"
+    elif "android" in ua:
+        os_label = "Android"
+    elif "iphone" in ua or "ipad" in ua:
+        os_label = "iOS"
+    elif "linux" in ua:
+        os_label = "Linux"
+    return f"{browser} on {os_label}"
+
+
+def _extract_device_context(request: Request | None) -> tuple[str, str, str, str]:
+    from services.trusted_proxy import get_trusted_client_ip
+
+    ip_address = "unknown"
+    user_agent = ""
+    if request is not None:
+        try:
+            ip_address = str(getattr(request.state, "client_ip", None) or get_trusted_client_ip(request) or "unknown")
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Device IP resolution skipped: %s", exc)
+        try:
+            user_agent = str(request.headers.get("user-agent") or "")[:512]
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Device User-Agent resolution skipped: %s", exc)
+    device_name = _derive_device_name(user_agent)
+    fp_seed = f"{device_name}:{user_agent[:120]}"
+    device_fingerprint = hashlib.sha256(fp_seed.encode("utf-8")).hexdigest()[:32]
+    return ip_address, user_agent, device_name, device_fingerprint
+
+
+async def _revoke_existing_request_cookies(request: Request | None) -> None:
+    """Anti-fixation cleanup: revokes any pre-existing access/refresh cookies sent on a new login request."""
+    if request is None or not hasattr(request, "cookies"):
+        return
+    old_access = request.cookies.get("access_token")
+    old_refresh = request.cookies.get("refresh_token")
+    if not old_access and not old_refresh:
+        return
+
+    try:
+        from database.redis_db import get_async_redis_client
+        from services.auth import ALGORITHM
+        from services.secrets_manager import decode_jwt_with_rotation
+
+        redis = await get_async_redis_client()
+        if not redis:
+            return
+        if old_refresh:
+            try:
+                p = decode_jwt_with_rotation(old_refresh, algorithm=ALGORITHM)
+                ttl = max(int(p.get("exp", 0) - datetime.now(UTC).timestamp()), 1)
+                await redis.setex(f"token:revoked:{_hash_token_for_key(old_refresh)}", ttl, "1")
+            except jwt.PyJWTError:
+                pass
+        if old_access:
+            try:
+                p = decode_jwt_with_rotation(old_access, algorithm=ALGORITHM)
+                jti = p.get("jti")
+                if jti:
+                    ttl = max(int(p.get("exp", 0) - datetime.now(UTC).timestamp()), 1)
+                    await redis.setex(f"token:access_revoked:{jti}", ttl, "1")
+            except jwt.PyJWTError:
+                pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Pre-login cookie revocation skipped: %s", exc)
+
+
+async def _register_user_session_safe(
+    *,
+    request: Request | None,
+    user_id: str,
+    tenant_id: str,
+    role: str,
+    family_id: str,
+    auth_method: str,
+    auth_time: datetime,
+    notify_email: str | None = None,
+) -> str:
+    """Persists a per-device session row and dispatches a new-device alert email when applicable."""
+    ip_address, user_agent, device_name, device_fingerprint = _extract_device_context(request)
+    abs_max_sec, _ = get_session_timeout_policy(role)
+    expires_at = auth_time + timedelta(seconds=abs_max_sec)
+    session_id = str(uuid.uuid4())
+    is_new_device = False
+    try:
+        uuid.UUID(str(user_id))
+        uuid.UUID(str(tenant_id))
+        session_id, is_new_device = await create_user_session_repo(
+            user_id=str(user_id),
+            tenant_id=str(tenant_id),
+            family_id=family_id,
+            device_name=device_name,
+            device_fingerprint=device_fingerprint,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            auth_method=auth_method,
+            auth_time=auth_time,
+            expires_at=expires_at,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("User session persistence skipped (non-fatal in mocked/test mode): %s", exc)
+
+    if is_new_device and notify_email:
+        log_audit_event(
+            event_type="NEW_DEVICE_LOGIN",
+            actor_id=str(user_id),
+            actor_role=role,
+            action="NEW_DEVICE_LOGIN",
+            resource_type="SESSION",
+            resource_id=session_id,
+            tenant_id=str(tenant_id),
+            details={"device_name": device_name, "ip_address": ip_address, "auth_method": auth_method},
+        )
+        try:
+            from services.email_delivery import send_security_email
+
+            await send_security_email(
+                to_email=notify_email,
+                subject="New device sign-in detected on AML Sentinel",
+                text_body=(
+                    f"A new sign-in to your AML Sentinel account was detected.\n"
+                    f"Device: {device_name}\nIP Address: {ip_address}\nMethod: {auth_method}\n"
+                    f"If this was not you, revoke your sessions immediately."
+                ),
+                template_name="new_device_login",
+                tenant_id=str(tenant_id),
+                user_id=str(user_id),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("New-device notification email skipped: %s", exc)
+
+    return session_id
+
+
+async def _sync_token_version_redis(user_id: str, new_version: int) -> None:
+    try:
+        from database.redis_db import get_async_redis_client
+
+        redis = await get_async_redis_client()
+        if redis:
+            await redis.set(f"user:token_version:{user_id}", str(new_version), ex=86400)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Redis token_version sync skipped for user %s: %s", user_id, exc)
 
 
 class UserSignup(BaseModel):
@@ -177,7 +378,7 @@ async def _attempt_supabase_login(email: str, password: str) -> dict | None:
 
 
 async def _process_supabase_login_success(
-    response: Response, form_data: OAuth2PasswordRequestForm, email: str, supabase_user: dict
+    request: Request, response: Response, form_data: OAuth2PasswordRequestForm, email: str, supabase_user: dict
 ) -> dict:
     data = supabase_user
     user = data.get("user") or data
@@ -200,8 +401,21 @@ async def _process_supabase_login_success(
         return await _create_mfa_challenge_ticket(user_id, role, username, email, tenant_id)
 
     await reset_failed_logins(form_data.username)
+    await _revoke_existing_request_cookies(request)
 
     family_id = f"fam_{uuid.uuid4().hex}"
+    auth_time_dt = datetime.now(UTC)
+    auth_time_epoch = int(auth_time_dt.timestamp())
+    session_id = await _register_user_session_safe(
+        request=request,
+        user_id=user_id,
+        tenant_id=tenant_id,
+        role=role,
+        family_id=family_id,
+        auth_method="supabase",
+        auth_time=auth_time_dt,
+        notify_email=email,
+    )
     access_token = create_access_token(
         {
             "sub": user_id,
@@ -210,6 +424,8 @@ async def _process_supabase_login_success(
             "email": email,
             "tenant_id": tenant_id,
             "token_version": token_version,
+            "auth_time": auth_time_epoch,
+            "sid": session_id,
         }
     )
     refresh_token = create_refresh_token(
@@ -220,6 +436,8 @@ async def _process_supabase_login_success(
             "tenant_id": tenant_id,
             "token_version": token_version,
             "family_id": family_id,
+            "auth_time": auth_time_epoch,
+            "sid": session_id,
         }
     )
 
@@ -231,7 +449,7 @@ async def _process_supabase_login_success(
         resource_type="SESSION",
         resource_id=str(user_id),
         tenant_id=tenant_id,
-        details={"username": username, "method": "supabase"},
+        details={"username": username, "method": "supabase", "sid": session_id},
     )
 
     set_auth_cookies(response, access_token, refresh_token)
@@ -244,7 +462,10 @@ async def _process_supabase_login_success(
     }
 
 
-async def _handle_local_login_failure(username: str, local_user, password: str):
+async def _handle_local_login_failure(
+    username: str, local_user, password: str, *, client_ip: str = ""
+):
+    tenant_for_spray: str | None = None
     if not local_user or not local_user["password_hash"]:
         from services.auth import DUMMY_ARGON2_HASH
 
@@ -258,8 +479,9 @@ async def _handle_local_login_failure(username: str, local_user, password: str):
             resource_id="",
             details={"username": username, "reason": "User not found or no password hash"},
         )
-        attempts = await record_failed_login(username)
+        attempts = await record_failed_login(username, reason="user_not_found")
     else:
+        tenant_for_spray = str(local_user["tenant_id"]) if local_user["tenant_id"] else None
         log_audit_event(
             event_type="LOGIN_FAILED",
             actor_id=str(local_user["id"]),
@@ -267,12 +489,24 @@ async def _handle_local_login_failure(username: str, local_user, password: str):
             action="FAILED_LOGIN",
             resource_type="SESSION",
             resource_id=str(local_user["id"]),
-            tenant_id=str(local_user["tenant_id"]) if local_user["tenant_id"] else "",
+            tenant_id=tenant_for_spray or "",
             details={"username": username, "reason": "Password hash mismatch"},
         )
         attempts = await record_failed_login(
-            username, tenant_id=str(local_user["tenant_id"]) if local_user["tenant_id"] else None
+            username, tenant_id=tenant_for_spray, reason="password_mismatch"
         )
+
+    if client_ip:
+        spray_triggered = await record_ip_password_spray(client_ip, username, tenant_id=tenant_for_spray)
+        if spray_triggered:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many authentication failures across multiple accounts. Please try again later.",
+                headers={
+                    "Retry-After": str(int(getattr(settings, "spray_detection_window_seconds", 600))),
+                    "X-RateLimit-Remaining": "0",
+                },
+            )
 
     if attempts >= LOCKOUT_THRESHOLD:
         raise HTTPException(
@@ -316,33 +550,77 @@ async def _create_mfa_challenge_ticket(
 
 
 async def _execute_local_login(
-    response: Response, form_data: OAuth2PasswordRequestForm, email: str
+    request: Request, response: Response, form_data: OAuth2PasswordRequestForm, email: str, *, client_ip: str = ""
 ) -> dict:
+    async def _on_failure(u: str, row, pw: str):
+        return await _handle_local_login_failure(u, row, pw, client_ip=client_ip)
+
     user_info = await authenticate_local_user_repo(
         username=form_data.username,
         password=form_data.password,
         verify_and_rehash_fn=verify_password_and_needs_rehash,
         hash_password_fn=hash_password,
-        on_failure_fn=_handle_local_login_failure,
+        on_failure_fn=_on_failure,
     )
     local_user_id = user_info["user_id"]
     local_role = user_info["role"]
     tenant_id = user_info["tenant_id"]
     is_mfa_enabled = user_info["is_mfa_enabled"]
     token_version = user_info["token_version"]
+    resolved_email = user_info.get("email") or email
+    email_verified = bool(user_info.get("email_verified", True))
+    grace_until = user_info.get("email_verification_grace_until")
+    must_change_password = bool(user_info.get("must_change_password", False))
+
+    # Enforce email verification when enabled, honoring legacy 14-day grace period
+    email_verification_prompt: dict[str, object] = {}
+    if getattr(settings, "require_email_verification", False) and not email_verified:
+        now_utc = datetime.now(UTC)
+        in_grace = False
+        grace_iso: str | None = None
+        if isinstance(grace_until, datetime):
+            grace_utc = grace_until.replace(tzinfo=UTC) if grace_until.tzinfo is None else grace_until.astimezone(UTC)
+            in_grace = grace_utc > now_utc
+            grace_iso = grace_utc.isoformat()
+        if not in_grace:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Email address verification is required before signing in. Please verify your email.",
+            )
+        email_verification_prompt = {
+            "email_verification_required": True,
+            "email_verification_grace_until": grace_iso,
+        }
 
     if is_mfa_enabled:
-        return await _create_mfa_challenge_ticket(local_user_id, local_role, form_data.username, email, tenant_id)
+        return await _create_mfa_challenge_ticket(
+            local_user_id, local_role, form_data.username, resolved_email, tenant_id
+        )
 
+    await _revoke_existing_request_cookies(request)
     family_id = f"fam_{uuid.uuid4().hex}"
+    auth_time_dt = datetime.now(UTC)
+    auth_time_epoch = int(auth_time_dt.timestamp())
+    session_id = await _register_user_session_safe(
+        request=request,
+        user_id=local_user_id,
+        tenant_id=tenant_id,
+        role=local_role,
+        family_id=family_id,
+        auth_method="local_database",
+        auth_time=auth_time_dt,
+        notify_email=resolved_email,
+    )
     access_token = create_access_token(
         {
             "sub": local_user_id,
             "role": local_role,
             "username": form_data.username,
-            "email": email,
+            "email": resolved_email,
             "tenant_id": tenant_id,
             "token_version": token_version,
+            "auth_time": auth_time_epoch,
+            "sid": session_id,
         }
     )
     refresh_token = create_refresh_token(
@@ -353,6 +631,8 @@ async def _execute_local_login(
             "tenant_id": tenant_id,
             "token_version": token_version,
             "family_id": family_id,
+            "auth_time": auth_time_epoch,
+            "sid": session_id,
         }
     )
 
@@ -366,17 +646,21 @@ async def _execute_local_login(
         resource_type="SESSION",
         resource_id=local_user_id,
         tenant_id=tenant_id,
-        details={"username": form_data.username, "method": "local_database"},
+        details={"username": form_data.username, "method": "local_database", "sid": session_id},
     )
 
     set_auth_cookies(response, access_token, refresh_token)
-    return {
+    result_payload: dict[str, object] = {
         "access_token": access_token,
         "refresh_token": refresh_token,
         "token_type": "bearer",
         "role": local_role,
         "username": form_data.username,
     }
+    if must_change_password:
+        result_payload["must_change_password"] = True
+    result_payload.update(email_verification_prompt)
+    return result_payload
 
 
 @router.post("/login")
@@ -393,26 +677,48 @@ async def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    client_ip, _, _, _ = _extract_device_context(request)
+    await check_ip_spray_block(client_ip)
     await check_account_lockout(form_data.username)
+
+    # Progressive bot challenge in hardened environments after repeated failed attempts
+    turnstile_threshold = max(1, int(getattr(settings, "login_turnstile_after_failures", 3)))
+    if getattr(settings, "is_hardened", settings.is_production):
+        prior_failures = await get_failed_login_count(form_data.username)
+        if prior_failures >= turnstile_threshold:
+            from services.turnstile import verify_turnstile_token
+
+            turnstile_token = request.headers.get("x-turnstile-token") or request.headers.get("cf-turnstile-response")
+            if not await verify_turnstile_token(turnstile_token, remote_ip=client_ip):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Bot verification challenge required after repeated failed login attempts.",
+                )
 
     email = form_data.username if "@" in form_data.username else f"{form_data.username}@aml.com"
     supabase_user = await _attempt_supabase_login(email, form_data.password)
 
     if supabase_user:
-        res = await _process_supabase_login_success(response, form_data, email, supabase_user)
+        res = await _process_supabase_login_success(request, response, form_data, email, supabase_user)
     else:
-        res = await _execute_local_login(response, form_data, email)
+        res = await _execute_local_login(request, response, form_data, email, client_ip=client_ip)
 
     if (
         isinstance(res, dict)
         and not res.get("mfa_required")
         and request.headers.get("x-client-mode", "").lower() == "browser"
     ):
-        return {
+        browser_res: dict[str, object] = {
             "token_type": "cookie",
             "role": res.get("role"),
             "username": res.get("username"),
         }
+        if res.get("email_verification_required"):
+            browser_res["email_verification_required"] = True
+            browser_res["email_verification_grace_until"] = res.get("email_verification_grace_until")
+        if res.get("must_change_password"):
+            browser_res["must_change_password"] = True
+        return browser_res
     return res
 
 
@@ -477,6 +783,8 @@ async def _process_supabase_signup_success(
             hashed_pw=hashed_pw,
         )
 
+    family_id = f"fam_{uuid.uuid4().hex}"
+    auth_time_epoch = int(datetime.now(UTC).timestamp())
     if not access_token:
         access_token = create_access_token(
             {
@@ -485,6 +793,7 @@ async def _process_supabase_signup_success(
                 "username": payload.username,
                 "email": email,
                 "tenant_id": default_tenant_id,
+                "auth_time": auth_time_epoch,
             }
         )
 
@@ -494,6 +803,8 @@ async def _process_supabase_signup_success(
             "role": assigned_role,
             "username": payload.username,
             "tenant_id": default_tenant_id,
+            "family_id": family_id,
+            "auth_time": auth_time_epoch,
         }
     )
 
@@ -532,10 +843,14 @@ async def _execute_local_signup(
             assigned_role=assigned_role,
             tenant_id=default_tenant_id,
             hashed_pw=hashed_pw,
+            email=email,
+            email_verified=not bool(getattr(settings, "require_email_verification", False)),
             conflict_status_code=status.HTTP_400_BAD_REQUEST,
             conflict_detail="Username already registered or invalid registration data",
         )
 
+        family_id = f"fam_{uuid.uuid4().hex}"
+        auth_time_epoch = int(datetime.now(UTC).timestamp())
         access_token = create_access_token(
             {
                 "sub": local_user_id,
@@ -543,6 +858,7 @@ async def _execute_local_signup(
                 "username": payload.username,
                 "email": email,
                 "tenant_id": default_tenant_id,
+                "auth_time": auth_time_epoch,
             }
         )
         refresh_token = create_refresh_token(
@@ -551,6 +867,8 @@ async def _execute_local_signup(
                 "role": assigned_role,
                 "username": payload.username,
                 "tenant_id": default_tenant_id,
+                "family_id": family_id,
+                "auth_time": auth_time_epoch,
             }
         )
 
@@ -846,7 +1164,7 @@ async def _check_refresh_token_revocation(
     credentials_exception: HTTPException,
 ):
     if not redis:
-        if settings.is_production:
+        if getattr(settings, "is_hardened", settings.is_production):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Session store unavailable; refresh rejected (fail-closed).",
@@ -937,13 +1255,13 @@ async def _load_authoritative_user_for_refresh(
             role = row.get("role") or role
             tenant_id = str(row.get("tenant_id") or tenant_id)
             authoritative_ver = db_ver
-        elif settings.is_production:
+        elif getattr(settings, "is_hardened", settings.is_production):
             raise credentials_exception
     except HTTPException:
         raise
     except Exception as db_err:  # noqa: BLE001
         logger.warning("Authoritative refresh user lookup skipped/failed for %s: %s", sub, db_err)
-        if settings.is_production:
+        if getattr(settings, "is_hardened", settings.is_production):
             raise credentials_exception
 
     return role, tenant_id, authoritative_ver
@@ -987,10 +1305,18 @@ async def refresh_access_token(
         username = payload.get("username", "")
         payload_tenant_id = payload.get("tenant_id")
         token_version = payload.get("token_version")
+        sid = payload.get("sid")
+        raw_auth_time = payload.get("auth_time") or payload.get("iat")
         if not sub or not payload_role or not payload_tenant_id or token_version is None:
             raise credentials_exception
 
         redis = await get_async_redis_client()
+        if redis and sid:
+            is_sid_revoked = await redis.get(f"session:revoked:{sid}")
+            if isinstance(is_sid_revoked, (str, bytes, int)) and str(is_sid_revoked) not in ("", "0", "b''", "b'0'"):
+                clear_auth_cookies(response)
+                raise credentials_exception
+
         await _check_refresh_token_revocation(
             redis,
             response,
@@ -1007,31 +1333,65 @@ async def refresh_access_token(
             sub, int(token_version), payload_role, str(payload_tenant_id), credentials_exception
         )
 
+        # Enforce role-differentiated absolute session cap & idle inactivity timeout (OWASP ASVS V3.3)
+        abs_max_sec, idle_max_sec = get_session_timeout_policy(role)
+        now_epoch = int(datetime.now(UTC).timestamp())
+        auth_time_epoch = int(raw_auth_time) if raw_auth_time is not None else now_epoch
+        if (now_epoch - auth_time_epoch) > abs_max_sec:
+            clear_auth_cookies(response)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session exceeded maximum absolute lifetime. Please re-authenticate.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        if sid or family_id:
+            try:
+                uuid.UUID(str(sub))
+                uuid.UUID(str(tenant_id))
+                await touch_and_validate_user_session_repo(
+                    session_id=str(sid) if sid else None,
+                    family_id=str(family_id) if family_id else None,
+                    user_id=str(sub),
+                    tenant_id=str(tenant_id),
+                    absolute_max_seconds=abs_max_sec,
+                    idle_timeout_seconds=idle_max_sec,
+                )
+            except HTTPException:
+                clear_auth_cookies(response)
+                raise
+            except Exception as sess_err:  # noqa: BLE001
+                logger.debug("Session activity touch skipped (non-fatal for legacy/mock session): %s", sess_err)
+
         exp = payload.get("exp", 0)
         ttl = max(int(exp - datetime.now(UTC).timestamp()), 1)
         await _claim_refresh_token_atomic(
             redis, token_to_refresh, ttl, response, family_id, sub, role, username, tenant_id, credentials_exception
         )
 
-        new_access_token = create_access_token(
-            {
-                "sub": sub,
-                "role": role,
-                "username": username,
-                "tenant_id": tenant_id,
-                "token_version": auth_token_version,
-            }
-        )
-        new_refresh_token = create_refresh_token(
-            {
-                "sub": sub,
-                "role": role,
-                "username": username,
-                "tenant_id": tenant_id,
-                "token_version": auth_token_version,
-                "family_id": family_id,
-            }
-        )
+        access_claims: dict[str, object] = {
+            "sub": sub,
+            "role": role,
+            "username": username,
+            "tenant_id": tenant_id,
+            "token_version": auth_token_version,
+            "auth_time": auth_time_epoch,
+        }
+        refresh_claims: dict[str, object] = {
+            "sub": sub,
+            "role": role,
+            "username": username,
+            "tenant_id": tenant_id,
+            "token_version": auth_token_version,
+            "family_id": family_id,
+            "auth_time": auth_time_epoch,
+        }
+        if sid:
+            access_claims["sid"] = sid
+            refresh_claims["sid"] = sid
+
+        new_access_token = create_access_token(access_claims)
+        new_refresh_token = create_refresh_token(refresh_claims)
 
         set_auth_cookies(response, new_access_token, new_refresh_token)
 
@@ -1085,12 +1445,19 @@ async def logout(
     except Exception as e:  # noqa: BLE001
         logger.warning("Redis unavailable during logout: %s", e)
 
+    revoked_sid: str | None = None
+    revoked_sub: str | None = None
+    revoked_tenant: str | None = None
+
     if token_to_revoke and redis:
         try:
             payload = decode_jwt_with_rotation(token_to_revoke, algorithm=ALGORITHM)
             exp = payload.get("exp", 0)
             ttl = max(int(exp - datetime.now(UTC).timestamp()), 1)
             await redis.setex(f"token:revoked:{_hash_token_for_key(token_to_revoke)}", ttl, "1")
+            revoked_sid = payload.get("sid") or revoked_sid
+            revoked_sub = payload.get("sub") or revoked_sub
+            revoked_tenant = payload.get("tenant_id") or revoked_tenant
         except jwt.PyJWTError:
             pass
         except Exception as e:  # noqa: BLE001
@@ -1100,6 +1467,9 @@ async def logout(
         try:
             acc_payload = decode_jwt_with_rotation(active_access_token, algorithm=ALGORITHM)
             acc_jti = acc_payload.get("jti")
+            revoked_sid = acc_payload.get("sid") or revoked_sid
+            revoked_sub = acc_payload.get("sub") or revoked_sub
+            revoked_tenant = acc_payload.get("tenant_id") or revoked_tenant
             if acc_jti:
                 acc_exp = acc_payload.get("exp", 0)
                 acc_ttl = max(int(acc_exp - datetime.now(UTC).timestamp()), 1)
@@ -1108,6 +1478,26 @@ async def logout(
             pass
         except Exception as e:  # noqa: BLE001
             logger.warning("Error revoking access token JTI during logout: %s", e)
+
+    if revoked_sid:
+        if redis:
+            try:
+                await redis.setex(f"session:revoked:{revoked_sid}", settings.access_token_expire_minutes * 60, "1")
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Logout Redis session revocation skipped: %s", exc)
+        if revoked_sub and revoked_tenant:
+            try:
+                uuid.UUID(str(revoked_sid))
+                uuid.UUID(str(revoked_sub))
+                uuid.UUID(str(revoked_tenant))
+                await revoke_single_user_session_repo(
+                    session_id=str(revoked_sid),
+                    user_id=str(revoked_sub),
+                    tenant_id=str(revoked_tenant),
+                    reason="logout",
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Logout DB session revocation skipped: %s", exc)
 
     clear_auth_cookies(response)
     if request.method == "DELETE":
@@ -1191,6 +1581,15 @@ async def revoke_sessions(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing authenticated user ID.")
     tenant_id = current_user.get("tenant_id")
     new_ver = await revoke_user_sessions(str(user_id), tenant_id=str(tenant_id) if tenant_id else None)
+    try:
+        uuid.UUID(str(user_id))
+        await revoke_all_user_sessions_repo(
+            user_id=str(user_id),
+            tenant_id=str(tenant_id) if tenant_id else None,
+            reason="global_logout",
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Global logout DB session cleanup skipped: %s", exc)
     return {
         "detail": "All active sessions revoked successfully. Please log in again.",
         "token_version": new_ver,
@@ -1265,6 +1664,7 @@ class MFAVerifyRequest(BaseModel):
 
 class MFADisableRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=128)
+    code: str = Field(..., min_length=6, max_length=32)
 
 
 def _decrypt_mfa_secret(raw_secret: str, tenant_id: str | None = None) -> str:
@@ -1300,6 +1700,8 @@ async def mfa_setup(
     try:
         row = await fetch_user_mfa_state_repo(user_id=user_id, tenant_id=tenant_id or None)
         if row and (isinstance(row, dict) or hasattr(row, "keys")) and row.get("mfa_enabled"):
+            if username:
+                await check_account_lockout(username)
             provided_pw = body.password if body else None
             provided_code = body.current_code if body else None
             if not provided_pw or not row.get("password_hash"):
@@ -1309,12 +1711,16 @@ async def mfa_setup(
                 )
             pw_ok = await asyncio.to_thread(verify_password, provided_pw, row["password_hash"])
             if not pw_ok:
+                if username:
+                    await record_failed_login(username, tenant_id=tenant_id or None, reason="mfa_reenroll_bad_password")
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Incorrect password. Cannot re-enroll MFA.",
                 )
             existing_secret = _decrypt_mfa_secret(row.get("mfa_secret") or "", tenant_id=tenant_id or None)
             if not provided_code or not verify_totp_code(existing_secret, provided_code):
+                if username:
+                    await record_failed_login(username, tenant_id=tenant_id or None, reason="mfa_reenroll_bad_code")
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Valid current 6-digit authenticator code is required to replace active MFA.",
@@ -1347,6 +1753,8 @@ async def mfa_setup(
 
 @router.post("/mfa/enable", summary="Confirm TOTP code and enable MFA on account")
 async def mfa_enable(
+    request: Request,
+    response: Response,
     body: MFAEnableRequest,
     current_user: dict = Depends(get_current_user),
     _rate_limit=Depends(RateLimiter(limit=10, window=300)),
@@ -1357,6 +1765,8 @@ async def mfa_enable(
 
     user_id = str(current_user["id"])
     tenant_id = str(current_user.get("tenant_id") or "")
+    role = str(current_user.get("role") or "ANALYST")
+    username = str(current_user.get("username") or "user")
     redis = await get_async_redis_client()
     if not redis:
         raise HTTPException(status_code=503, detail="Cache unavailable for MFA confirmation.")
@@ -1375,26 +1785,75 @@ async def mfa_enable(
     encrypted_secret = encrypt_pii(secret, tenant_id=tenant_id or None)
     if not encrypted_secret:
         raise HTTPException(status_code=500, detail="Failed to encrypt MFA secret.")
-    await enable_user_mfa_repo(
+    new_ver = await enable_user_mfa_repo(
         user_id=user_id,
         tenant_id=tenant_id or None,
         encrypted_secret=encrypted_secret,
         hashed_codes=hashed_codes,
     )
 
+    await _sync_token_version_redis(user_id, new_ver)
+    try:
+        uuid.UUID(user_id)
+        await revoke_all_user_sessions_repo(user_id=user_id, tenant_id=tenant_id or None, reason="mfa_enabled")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Pre-MFA session cleanup skipped: %s", exc)
+
+    # Rotate current browser session onto bumped token_version so pre-MFA sessions are invalidated
+    family_id = f"fam_{uuid.uuid4().hex}"
+    auth_time_dt = datetime.now(UTC)
+    auth_time_epoch = int(auth_time_dt.timestamp())
+    session_id = await _register_user_session_safe(
+        request=request,
+        user_id=user_id,
+        tenant_id=tenant_id,
+        role=role,
+        family_id=family_id,
+        auth_method="mfa_enrolled",
+        auth_time=auth_time_dt,
+    )
+    new_access = create_access_token(
+        {
+            "sub": user_id,
+            "role": role,
+            "username": username,
+            "email": current_user.get("email", f"{username}@aml.com"),
+            "tenant_id": tenant_id,
+            "token_version": new_ver,
+            "auth_time": auth_time_epoch,
+            "sid": session_id,
+        }
+    )
+    new_refresh = create_refresh_token(
+        {
+            "sub": user_id,
+            "role": role,
+            "username": username,
+            "tenant_id": tenant_id,
+            "token_version": new_ver,
+            "family_id": family_id,
+            "auth_time": auth_time_epoch,
+            "sid": session_id,
+        }
+    )
+    set_auth_cookies(response, new_access, new_refresh)
+
     await redis.delete(f"mfa:pending:{user_id}")
     log_audit_event(
         event_type="MFA_ENABLED",
         actor_id=user_id,
-        actor_role=current_user.get("role", "ANALYST"),
+        actor_role=role,
         action="ENABLE_MFA",
         resource_type="USER_SECURITY",
         resource_id=user_id,
         tenant_id=tenant_id,
-        details={"username": current_user.get("username")},
+        details={"username": username, "new_token_version": new_ver},
     )
 
-    return {"detail": "Two-factor authentication successfully enabled on your account."}
+    return {
+        "detail": "Two-factor authentication successfully enabled on your account.",
+        "token_version": new_ver,
+    }
 
 
 async def _verify_mfa_code_or_recovery(
@@ -1483,8 +1942,21 @@ async def mfa_verify(
         await redis.delete(attempts_key)
 
     await reset_failed_logins(username)
+    await _revoke_existing_request_cookies(request)
 
     family_id = f"fam_{uuid.uuid4().hex}"
+    auth_time_dt = datetime.now(UTC)
+    auth_time_epoch = int(auth_time_dt.timestamp())
+    session_id = await _register_user_session_safe(
+        request=request,
+        user_id=user_id,
+        tenant_id=tenant_id,
+        role=role,
+        family_id=family_id,
+        auth_method="password_mfa",
+        auth_time=auth_time_dt,
+        notify_email=email or None,
+    )
     access_token = create_access_token(
         {
             "sub": user_id,
@@ -1493,6 +1965,8 @@ async def mfa_verify(
             "email": email,
             "tenant_id": tenant_id,
             "token_version": token_version,
+            "auth_time": auth_time_epoch,
+            "sid": session_id,
         }
     )
     refresh_token = create_refresh_token(
@@ -1503,6 +1977,8 @@ async def mfa_verify(
             "tenant_id": tenant_id,
             "token_version": token_version,
             "family_id": family_id,
+            "auth_time": auth_time_epoch,
+            "sid": session_id,
         }
     )
 
@@ -1515,7 +1991,7 @@ async def mfa_verify(
         resource_type="SESSION",
         resource_id=user_id,
         tenant_id=tenant_id,
-        details={"username": username, "mfa_verified": True},
+        details={"username": username, "mfa_verified": True, "sid": session_id},
     )
 
     if request.headers.get("x-client-mode", "").lower() == "browser":
@@ -1536,13 +2012,20 @@ async def mfa_verify(
 
 @router.delete("/mfa", summary="Disable MFA (RESTful DELETE)")
 @router.delete("/users/me/mfa", summary="Disable MFA (RESTful DELETE)")
-@router.post("/mfa/disable", summary="Disable MFA with password verification")
+@router.post("/mfa/disable", summary="Disable MFA with password + TOTP/recovery code verification")
 async def mfa_disable(
+    response: Response,
     body: MFADisableRequest,
     current_user: dict = Depends(get_current_user),
     _rate_limit=Depends(RateLimiter(limit=5, window=300, fail_closed=True)),
 ):
-    """Disables two-factor authentication after verifying account password off the event loop."""
+    """
+    Disables two-factor authentication after verifying BOTH current password AND
+    current TOTP/recovery code, revokes all active sessions via `token_version` bump,
+    and clears auth cookies.
+    """
+    from database.redis_db import get_async_redis_client
+
     user_id = str(current_user["id"])
     tenant_id = str(current_user.get("tenant_id") or "")
     username = current_user.get("username", "")
@@ -1550,14 +2033,27 @@ async def mfa_disable(
     if username:
         await check_account_lockout(username)
 
-    await disable_user_mfa_atomic(
+    redis = await get_async_redis_client()
+    new_ver = await disable_user_mfa_atomic(
         user_id=user_id,
         tenant_id=tenant_id or None,
         username=username,
         password=body.password,
+        code=body.code,
+        redis=redis,
         verify_password_fn=verify_password,
         record_failed_login_fn=record_failed_login,
+        decrypt_secret_fn=_decrypt_mfa_secret,
+        verify_totp_or_recovery_fn=_verify_mfa_code_or_recovery,
     )
+
+    await _sync_token_version_redis(user_id, new_ver)
+    try:
+        uuid.UUID(user_id)
+        await revoke_all_user_sessions_repo(user_id=user_id, tenant_id=tenant_id or None, reason="mfa_disabled")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Post-MFA-disable session cleanup skipped: %s", exc)
+    clear_auth_cookies(response)
 
     log_audit_event(
         event_type="MFA_DISABLED",
@@ -1567,7 +2063,494 @@ async def mfa_disable(
         resource_type="USER_SECURITY",
         resource_id=user_id,
         tenant_id=tenant_id,
-        details={"username": username},
+        details={"username": username, "new_token_version": new_ver},
     )
 
-    return {"detail": "Two-factor authentication disabled successfully."}
+    return {
+        "detail": "Two-factor authentication disabled successfully. All sessions have been revoked; please log in again.",
+        "token_version": new_ver,
+    }
+
+
+# ── Device & Active Session Management Endpoints ──────────────────────────────
+
+@router.get("/sessions", summary="List active devices/sessions for current user")
+@router.get("/users/me/sessions", summary="List active devices/sessions (RESTful alias)")
+async def list_my_sessions(
+    current_user: dict = Depends(get_current_user),
+    _rate_limit=Depends(RateLimiter(limit=60, window=60)),
+):
+    user_id = str(current_user.get("id") or "")
+    tenant_id = str(current_user.get("tenant_id") or "")
+    current_sid = str(current_user.get("sid") or "")
+    try:
+        uuid.UUID(user_id)
+        uuid.UUID(tenant_id)
+    except ValueError:
+        return {"sessions": []}
+
+    rows = await list_user_sessions_repo(user_id=user_id, tenant_id=tenant_id)
+    sessions_out = []
+    for r in rows:
+        sid = str(r["id"])
+        sessions_out.append(
+            {
+                "id": sid,
+                "device_name": r.get("device_name") or "Unknown Device",
+                "ip_address": r.get("ip_address") or "",
+                "user_agent": r.get("user_agent") or "",
+                "auth_method": r.get("auth_method") or "password",
+                "auth_time": r["auth_time"].isoformat() if r.get("auth_time") else None,
+                "last_active_at": r["last_active_at"].isoformat() if r.get("last_active_at") else None,
+                "expires_at": r["expires_at"].isoformat() if r.get("expires_at") else None,
+                "is_current": bool(current_sid and sid == current_sid),
+            }
+        )
+    return {"sessions": sessions_out}
+
+
+@router.delete("/sessions/{session_id}", summary="Revoke a single device session without logging out other devices")
+@router.delete("/users/me/sessions/{session_id}", summary="Revoke a single device session (RESTful alias)")
+async def revoke_single_session(
+    session_id: str,
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+    _rate_limit=Depends(RateLimiter(limit=30, window=60)),
+):
+    try:
+        uuid.UUID(session_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid session ID format.")
+
+    user_id = str(current_user.get("id") or "")
+    tenant_id = str(current_user.get("tenant_id") or "")
+    revoked = await revoke_single_user_session_repo(
+        session_id=session_id,
+        user_id=user_id,
+        tenant_id=tenant_id,
+        reason="user_revoked_device",
+    )
+    if not revoked:
+        raise HTTPException(status_code=404, detail="Active session not found.")
+
+    try:
+        from database.redis_db import get_async_redis_client
+
+        redis = await get_async_redis_client()
+        if redis:
+            ttl = max(settings.access_token_expire_minutes * 60, settings.refresh_token_expire_days * 86400)
+            await redis.setex(f"session:revoked:{session_id}", ttl, "1")
+            if revoked.get("family_id"):
+                await redis.setex(f"token:family_revoked:{revoked['family_id']}", 30 * 86400, "1")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Redis per-device revocation sync warning for session %s: %s", session_id, exc)
+
+    if str(current_user.get("sid") or "") == session_id:
+        clear_auth_cookies(response)
+
+    log_audit_event(
+        event_type="DEVICE_SESSION_REVOKED",
+        actor_id=user_id,
+        actor_role=str(current_user.get("role") or "ANALYST"),
+        action="REVOKE_DEVICE_SESSION",
+        resource_type="SESSION",
+        resource_id=session_id,
+        tenant_id=tenant_id,
+        details={"device_name": revoked.get("device_name")},
+    )
+    return {"status": "REVOKED", "session_id": session_id}
+
+
+# ── Admin Account Unlock ──────────────────────────────────────────────────────
+
+@router.post("/users/{user_id}/unlock", summary="Unlock a temporarily locked user account (Admin only)")
+async def admin_unlock_user_account(
+    user_id: str,
+    current_user: dict = Depends(RoleChecker(["SUPER_ADMIN", "ADMIN"])),
+    _rate_limit=Depends(RateLimiter(limit=30, window=60)),
+):
+    try:
+        u_uuid = uuid.UUID(user_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid user ID format.")
+
+    caller_role = current_user.get("role", "")
+    tenant_id = enforce_tenant_data_scope(current_user)
+    row = await fetch_target_user_for_session_revoke_repo(
+        u_uuid=u_uuid,
+        caller_role=caller_role,
+        tenant_id=str(tenant_id),
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Target user not found.")
+    if row["role"] == "SUPER_ADMIN" and caller_role != "SUPER_ADMIN":
+        raise HTTPException(status_code=403, detail="Only SUPER_ADMIN can unlock a SUPER_ADMIN account.")
+
+    await unlock_account(str(row["username"]))
+    target_tenant = str(row.get("tenant_id") or tenant_id)
+    log_audit_event(
+        event_type="ACCOUNT_UNLOCKED",
+        actor_id=str(current_user.get("id", "")),
+        actor_role=caller_role,
+        action="UNLOCK_ACCOUNT",
+        resource_type="USER",
+        resource_id=user_id,
+        tenant_id=target_tenant,
+        details={"username": row["username"]},
+    )
+    return {"status": "UNLOCKED", "user_id": user_id, "username": row["username"]}
+
+
+# ── Password Reset & Authenticated Password Change ────────────────────────────
+
+class PasswordResetRequestPayload(BaseModel):
+    identifier: str = Field(..., min_length=3, max_length=255)
+    turnstile_token: str | None = Field(default=None, max_length=2048)
+
+
+class PasswordResetConfirmPayload(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class PasswordChangePayload(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+@router.post("/password-reset/request", summary="Request a single-use password reset token (anti-enumeration)")
+async def request_password_reset(
+    request: Request,
+    payload: PasswordResetRequestPayload,
+    _rate_limit=Depends(RateLimiter(limit=5, window=900, fail_closed=True, ip_only=True)),
+):
+    from services.email_delivery import send_security_email
+
+    client_ip, _, _, _ = _extract_device_context(request)
+    if getattr(settings, "is_hardened", settings.is_production):
+        from services.turnstile import verify_turnstile_token
+
+        t_tok = payload.turnstile_token or request.headers.get("x-turnstile-token")
+        if not await verify_turnstile_token(t_tok, remote_ip=client_ip):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bot verification challenge failed.",
+            )
+
+    uniform_msg = "If an eligible account exists, password reset instructions have been sent."
+    clean_id = sanitize_text(payload.identifier.strip())
+    user_row = await find_user_for_password_reset_repo(identifier=clean_id)
+    if not user_row:
+        # Constant-time dummy work to narrow timing side-channels
+        hashlib.pbkdf2_hmac("sha256", clean_id.encode("utf-8"), b"reset-timing-pad", 20_000)
+        return {"detail": uniform_msg}
+
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = _hash_token_for_key(raw_token)
+    ttl_minutes = max(5, int(getattr(settings, "password_reset_token_ttl_minutes", 15)))
+    target_email = str(user_row.get("email") or f"{user_row['username']}@aml.com")
+    user_id = str(user_row["id"])
+    tenant_id = str(user_row.get("tenant_id") or "00000000-0000-0000-0000-000000000001")
+
+    await create_auth_action_token_repo(
+        user_id=user_id,
+        tenant_id=tenant_id,
+        purpose="PASSWORD_RESET",
+        token_hash=token_hash,
+        target_email=target_email,
+        requested_ip=client_ip,
+        ttl_seconds=ttl_minutes * 60,
+    )
+
+    pub_base = (getattr(settings, "public_base_url", "") or "").strip().rstrip("/")
+    reset_link = f"{pub_base}/reset-password?token={raw_token}" if pub_base else f"/reset-password?token={raw_token}"
+    await send_security_email(
+        to_email=target_email,
+        subject="AML Sentinel password reset instructions",
+        text_body=(
+            f"A password reset was requested for your AML Sentinel account.\n"
+            f"Reset link (expires in {ttl_minutes} minutes, single-use): {reset_link}\n"
+            f"If you did not request this, you can safely ignore this email."
+        ),
+        template_name="password_reset_request",
+        tenant_id=tenant_id,
+        user_id=user_id,
+    )
+
+    log_audit_event(
+        event_type="PASSWORD_RESET_REQUESTED",
+        actor_id=user_id,
+        actor_role=str(user_row.get("role") or "ANALYST"),
+        action="PASSWORD_RESET_REQUEST",
+        resource_type="USER_SECURITY",
+        resource_id=user_id,
+        tenant_id=tenant_id,
+        details={"requested_ip": client_ip},
+    )
+    return {"detail": uniform_msg}
+
+
+@router.post("/password-reset/confirm", summary="Consume single-use password reset token and revoke all sessions")
+async def confirm_password_reset(
+    response: Response,
+    payload: PasswordResetConfirmPayload,
+    _rate_limit=Depends(RateLimiter(limit=5, window=900, fail_closed=True, ip_only=True)),
+):
+    from services.auth import check_breached_password
+    from services.email_delivery import send_security_email
+
+    if await check_breached_password(payload.new_password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password has appeared in a known public data breach (NIST SP 800-63B violation). Choose a stronger passphrase.",
+        )
+
+    token_hash = _hash_token_for_key(payload.token.strip())
+    consumed = await consume_auth_action_token_atomic(token_hash=token_hash, purpose="PASSWORD_RESET")
+    if not consumed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password reset token is invalid, expired, or has already been used.",
+        )
+
+    user_id = str(consumed["user_id"])
+    tenant_id = str(consumed["tenant_id"])
+    new_hash = await asyncio.to_thread(hash_password, payload.new_password)
+    new_ver, username, user_email = await update_user_password_atomic(
+        user_id=user_id,
+        tenant_id=tenant_id,
+        new_password_hash=new_hash,
+    )
+    await _sync_token_version_redis(user_id, new_ver)
+    if username:
+        await reset_failed_logins(username)
+    clear_auth_cookies(response)
+
+    log_audit_event(
+        event_type="PASSWORD_RESET_COMPLETED",
+        actor_id=user_id,
+        actor_role="USER",
+        action="PASSWORD_RESET_CONFIRM",
+        resource_type="USER_SECURITY",
+        resource_id=user_id,
+        tenant_id=tenant_id,
+        details={"new_token_version": new_ver},
+    )
+    notify_to = user_email or str(consumed.get("target_email") or "")
+    if notify_to:
+        try:
+            await send_security_email(
+                to_email=notify_to,
+                subject="Your AML Sentinel password was reset",
+                text_body="Your password was successfully changed and all existing sessions were revoked.",
+                template_name="password_reset_completed",
+                tenant_id=tenant_id,
+                user_id=user_id,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Password reset completion email skipped: %s", exc)
+
+    return {"detail": "Password has been reset successfully. All active sessions have been revoked; please log in."}
+
+
+@router.post("/password/change", summary="Change password for authenticated user and revoke other sessions")
+async def change_password(
+    request: Request,
+    response: Response,
+    payload: PasswordChangePayload,
+    current_user: dict = Depends(get_current_user),
+    _rate_limit=Depends(RateLimiter(limit=5, window=900, fail_closed=True)),
+):
+    from services.auth import check_breached_password
+
+    if payload.current_password == payload.new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be different from your current password.",
+        )
+
+    user_id = str(current_user["id"])
+    tenant_id = str(current_user.get("tenant_id") or "")
+    username = str(current_user.get("username") or "")
+    role = str(current_user.get("role") or "ANALYST")
+
+    if username:
+        await check_account_lockout(username)
+
+    if await check_breached_password(payload.new_password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password has appeared in a known public data breach (NIST SP 800-63B violation). Choose a stronger passphrase.",
+        )
+
+    new_hash = await asyncio.to_thread(hash_password, payload.new_password)
+    new_ver = await change_user_password_atomic(
+        user_id=user_id,
+        tenant_id=tenant_id,
+        username=username,
+        current_password=payload.current_password,
+        new_password_hash=new_hash,
+        verify_password_fn=verify_password,
+        record_failed_login_fn=record_failed_login,
+    )
+    await _sync_token_version_redis(user_id, new_ver)
+
+    # Rotate caller's current session so other devices are kicked immediately while caller stays signed in
+    family_id = f"fam_{uuid.uuid4().hex}"
+    auth_time_dt = datetime.now(UTC)
+    auth_time_epoch = int(auth_time_dt.timestamp())
+    session_id = await _register_user_session_safe(
+        request=request,
+        user_id=user_id,
+        tenant_id=tenant_id,
+        role=role,
+        family_id=family_id,
+        auth_method="password_change",
+        auth_time=auth_time_dt,
+    )
+    new_access = create_access_token(
+        {
+            "sub": user_id,
+            "role": role,
+            "username": username,
+            "email": current_user.get("email", f"{username}@aml.com"),
+            "tenant_id": tenant_id,
+            "token_version": new_ver,
+            "auth_time": auth_time_epoch,
+            "sid": session_id,
+        }
+    )
+    new_refresh = create_refresh_token(
+        {
+            "sub": user_id,
+            "role": role,
+            "username": username,
+            "tenant_id": tenant_id,
+            "token_version": new_ver,
+            "family_id": family_id,
+            "auth_time": auth_time_epoch,
+            "sid": session_id,
+        }
+    )
+    set_auth_cookies(response, new_access, new_refresh)
+
+    log_audit_event(
+        event_type="PASSWORD_CHANGED",
+        actor_id=user_id,
+        actor_role=role,
+        action="CHANGE_PASSWORD",
+        resource_type="USER_SECURITY",
+        resource_id=user_id,
+        tenant_id=tenant_id,
+        details={"username": username, "new_token_version": new_ver},
+    )
+    return {
+        "detail": "Password changed successfully. All other active sessions have been revoked.",
+        "token_version": new_ver,
+    }
+
+
+# ── Local Account Email Verification ──────────────────────────────────────────
+
+class EmailVerifyRequestPayload(BaseModel):
+    email: str | None = Field(default=None, min_length=5, max_length=255)
+
+
+class EmailVerifyConfirmPayload(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+
+
+@router.post("/email/verify/request", summary="Issue a single-use email verification token")
+async def request_email_verification(
+    request: Request,
+    payload: EmailVerifyRequestPayload | None = None,
+    current_user: dict = Depends(get_current_user),
+    _rate_limit=Depends(RateLimiter(limit=5, window=3600, fail_closed=True)),
+):
+    from services.email_delivery import send_security_email
+
+    user_id = str(current_user["id"])
+    tenant_id = str(current_user.get("tenant_id") or "")
+    user_row = await fetch_user_email_status_repo(user_id=user_id, tenant_id=tenant_id or None)
+    if user_row and user_row.get("email_verified") is True and not (payload and payload.email):
+        return {"detail": "Email address is already verified.", "email_verified": True}
+
+    candidate_email = (
+        (payload.email.strip().lower() if payload and payload.email else "")
+        or str((user_row or {}).get("email") or "")
+        or str(current_user.get("email") or "")
+    )
+    if "@" not in candidate_email or "." not in candidate_email.rsplit("@", 1)[-1]:
+        raise HTTPException(status_code=400, detail="A valid email address is required for verification.")
+
+    client_ip, _, _, _ = _extract_device_context(request)
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = _hash_token_for_key(raw_token)
+    ttl_hours = max(1, int(getattr(settings, "email_verification_token_ttl_hours", 24)))
+
+    await create_auth_action_token_repo(
+        user_id=user_id,
+        tenant_id=tenant_id,
+        purpose="EMAIL_VERIFY",
+        token_hash=token_hash,
+        target_email=candidate_email,
+        requested_ip=client_ip,
+        ttl_seconds=ttl_hours * 3600,
+    )
+
+    pub_base = (getattr(settings, "public_base_url", "") or "").strip().rstrip("/")
+    verify_link = f"{pub_base}/verify-email?token={raw_token}" if pub_base else f"/verify-email?token={raw_token}"
+    await send_security_email(
+        to_email=candidate_email,
+        subject="Verify your AML Sentinel email address",
+        text_body=(
+            f"Please verify your email address for AML Sentinel.\n"
+            f"Verification link (expires in {ttl_hours} hours, single-use): {verify_link}\n"
+        ),
+        template_name="email_verification",
+        tenant_id=tenant_id,
+        user_id=user_id,
+    )
+
+    log_audit_event(
+        event_type="EMAIL_VERIFICATION_SENT",
+        actor_id=user_id,
+        actor_role=str(current_user.get("role") or "ANALYST"),
+        action="EMAIL_VERIFY_REQUEST",
+        resource_type="USER_SECURITY",
+        resource_id=user_id,
+        tenant_id=tenant_id,
+        details={"recipient_domain": candidate_email.rsplit("@", 1)[-1]},
+    )
+    return {"detail": "Verification email dispatched."}
+
+
+@router.post("/email/verify/confirm", summary="Confirm single-use email verification token")
+async def confirm_email_verification(
+    payload: EmailVerifyConfirmPayload,
+    _rate_limit=Depends(RateLimiter(limit=10, window=900, fail_closed=True, ip_only=True)),
+):
+    token_hash = _hash_token_for_key(payload.token.strip())
+    consumed = await consume_auth_action_token_atomic(token_hash=token_hash, purpose="EMAIL_VERIFY")
+    if not consumed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email verification token is invalid, expired, or has already been used.",
+        )
+
+    user_id = str(consumed["user_id"])
+    tenant_id = str(consumed["tenant_id"])
+    verified_email = str(consumed.get("target_email") or "") or None
+    await mark_user_email_verified_atomic(user_id=user_id, tenant_id=tenant_id, email=verified_email)
+
+    log_audit_event(
+        event_type="EMAIL_VERIFIED",
+        actor_id=user_id,
+        actor_role="USER",
+        action="EMAIL_VERIFY_CONFIRM",
+        resource_type="USER_SECURITY",
+        resource_id=user_id,
+        tenant_id=tenant_id,
+        details={"verified": True},
+    )
+    return {"detail": "Email address verified successfully.", "email_verified": True}

@@ -57,6 +57,9 @@ class CSRFProtectionMiddleware:
         "/api/v1/auth/signup",
         "/api/v1/auth/register",
         "/api/v1/auth/mfa/verify",
+        "/api/v1/auth/password-reset/request",
+        "/api/v1/auth/password-reset/confirm",
+        "/api/v1/auth/email/verify/confirm",
     }
 
     def __init__(self, app: ASGIApp, exempt_paths: set[str] | None = None):

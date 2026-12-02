@@ -1125,6 +1125,9 @@ async def test_L3_03_auth_unauthenticated_sweep_cross_tenant_idor_and_rbac():
         "/api/v1/auth/register",
         "/api/v1/auth/signup",
         "/api/v1/auth/mfa/verify",
+        "/api/v1/auth/password-reset/request",
+        "/api/v1/auth/password-reset/confirm",
+        "/api/v1/auth/email/verify/confirm",
         "/api/v1/auth/check-username",
         "/api/v1/auth/sso/providers/public",
         "/api/v1/auth/sso/{provider_id}/authorize",
@@ -1142,7 +1145,7 @@ async def test_L3_03_auth_unauthenticated_sweep_cross_tenant_idor_and_rbac():
             if route.path in public_allowlist:
                 continue
             sample_path = route.path
-            for param in ("{id}", "{case_id}", "{alert_id}", "{webhook_id}", "{evidence_id}", "{room_id}", "{rfi_id}", "{provider_id}", "{notification_id}", "{job_id}", "{batch_id}"):
+            for param in ("{id}", "{case_id}", "{alert_id}", "{webhook_id}", "{evidence_id}", "{room_id}", "{rfi_id}", "{provider_id}", "{notification_id}", "{job_id}", "{batch_id}", "{session_id}"):
                 sample_path = sample_path.replace(param, str(uuid.uuid4()))
             sample_path = sample_path.replace("{rule_name}", "LARGE_TRANSACTION")
             sample_path = sample_path.replace("{resource_type}", "ALERT").replace("{resource_id}", str(uuid.uuid4()))

@@ -27,7 +27,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from config import settings
 from observability.logging import setup_json_logging
 from observability.middleware import CorrelationIdMiddleware, correlation_id_var
-from routers import auth, jwks
+from routers import auth, jwks, sso
 from services.body_limit import RequestBodySizeLimitMiddleware
 from services.csrf import CSRFProtectionMiddleware
 from services.security_headers import SecurityHeadersMiddleware
@@ -43,6 +43,14 @@ async def iam_lifespan(app: FastAPI):
     logger.info("Bootstrapping IAM Microservice...")
 
     is_hardened = getattr(settings, "is_hardened", settings.is_production)
+
+    # 0a. Fail fast in hardened environments if transactional email transport is unconfigured or 'log'
+    import os
+
+    if is_hardened and not os.getenv("PYTEST_CURRENT_TEST"):
+        from services.email_delivery import get_email_transport
+
+        get_email_transport()
 
     # 0. Bootstrap Vault secrets (fail-closed in hardened environments)
     try:
@@ -174,6 +182,7 @@ async def iam_global_exception_handler(request: Request, exc: Exception):
 
 iam_app.include_router(jwks.router)
 iam_app.include_router(auth.router)
+iam_app.include_router(sso.router)
 
 
 @iam_app.get("/health/live", tags=["Health"])

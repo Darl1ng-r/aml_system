@@ -29,21 +29,48 @@ ACCESS_TOKEN_EXPIRE_MINUTES = settings.access_token_expire_minutes
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/v1/auth/login", auto_error=False)
 
-# ── Account Lockout & Brute-Force Shield Configuration ────────────────────────
+# ── Account Lockout, Session Policy & Brute-Force Shield Configuration ────────
 LOCKOUT_THRESHOLD = 5
 LOCKOUT_WINDOW_SECONDS = 1800       # 30 minutes rolling window
 LOCKOUT_DURATION_SECONDS = 1800     # 30 minutes lockout duration
+PRIVILEGED_SESSION_ROLES = frozenset({"SUPER_ADMIN", "ADMIN", "TENANT_ADMIN", "MLRO"})
+
+
+def get_session_timeout_policy(role: str | None) -> tuple[int, int]:
+    """
+    Returns `(absolute_max_seconds, idle_timeout_seconds)` differentiated by role risk tier:
+      - Privileged roles (SUPER_ADMIN, ADMIN, TENANT_ADMIN, MLRO): stricter defaults (8h / 30m)
+      - Standard roles (ANALYST, AUDITOR, QA): high-security defaults (12h / 60m)
+    """
+    norm_role = (role or "").strip().upper()
+    if norm_role in PRIVILEGED_SESSION_ROLES:
+        abs_h = max(1, int(getattr(settings, "admin_session_absolute_max_hours", 8)))
+        idle_m = max(5, int(getattr(settings, "admin_session_idle_timeout_minutes", 30)))
+    else:
+        abs_h = max(1, int(getattr(settings, "session_absolute_max_hours", 12)))
+        idle_m = max(5, int(getattr(settings, "session_idle_timeout_minutes", 60)))
+    return abs_h * 3600, idle_m * 60
+
 
 def _normalize_lockout_username(username: str) -> str:
     return (username or "").strip().lower()
 
 
 async def check_account_lockout(username: str) -> None:
-    """Checks if a user account is temporarily locked out due to excessive failed logins."""
+    """
+    Checks if a user account is temporarily locked out due to excessive failed logins.
+    Fails closed (HTTP 503) in hardened environments (production/staging) if Redis is unavailable.
+    """
+    is_hardened = bool(getattr(settings, "is_hardened", settings.is_production))
     try:
         from database.redis_db import get_async_redis_client
         redis = await get_async_redis_client()
         if redis is None:
+            if is_hardened:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Authentication lockout store unavailable (fail-closed).",
+                )
             return
         norm_user = _normalize_lockout_username(username)
         is_locked = await redis.get(f"failed_logins:lockout:{norm_user}")
@@ -56,12 +83,143 @@ async def check_account_lockout(username: str) -> None:
         raise
     except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to check account lockout in Redis: {e}")
+        if is_hardened:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication lockout store unavailable (fail-closed).",
+            )
 
-async def record_failed_login(username: str, tenant_id: str | None = None) -> int:
-    """Records a failed login attempt; locks account if threshold is reached."""
+
+async def get_failed_login_count(username: str) -> int:
+    """Returns current failed login attempt count for progressive step-up controls (e.g. Turnstile)."""
+    try:
+        from database.redis_db import get_async_redis_client
+        redis = await get_async_redis_client()
+        if redis is None:
+            return 0
+        raw = await redis.get(f"failed_logins:{_normalize_lockout_username(username)}")
+        if isinstance(raw, (int, str, bytes)):
+            return int(raw)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed login count lookup skipped: %s", exc)
+    return 0
+
+
+async def unlock_account(username: str) -> None:
+    """Clears account lockout and failed attempt counters (admin unlock)."""
+    await reset_failed_logins(username)
+
+
+def _spray_ip_hash(client_ip: str) -> str:
+    scoped_ip = client_ip
+    if os.environ.get("PYTEST_CURRENT_TEST") and client_ip in {"127.0.0.1", "::1", "testclient", "unknown"}:
+        test_ctx = os.environ.get("PYTEST_CURRENT_TEST", "").split(" ")[0].split("::")[-1]
+        scoped_ip = f"test_{os.getpid()}_{test_ctx}_{client_ip}"
+    return hashlib.sha256(scoped_ip.encode("utf-8")).hexdigest()[:24]
+
+
+async def check_ip_spray_block(client_ip: str) -> None:
+    """Blocks IPs actively flagged for distributed password spraying across many usernames."""
+    if not client_ip:
+        return
+    try:
+        from database.redis_db import get_async_redis_client
+        redis = await get_async_redis_client()
+        if redis is None:
+            return
+        ip_hash = _spray_ip_hash(client_ip)
+        blocked = await redis.get(f"auth:spray:blocked:{ip_hash}")
+        if isinstance(blocked, (str, bytes, int)) and str(blocked) not in ("", "0", "b''", "b'0'"):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many authentication failures across multiple accounts. Please try again later.",
+                headers={
+                    "Retry-After": str(int(getattr(settings, "spray_detection_window_seconds", 600))),
+                    "X-RateLimit-Remaining": "0",
+                },
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("IP password-spray block check skipped: %s", exc)
+
+
+async def record_ip_password_spray(
+    client_ip: str,
+    username: str,
+    tenant_id: str | None = None,
+) -> bool:
+    """
+    Tracks distinct failed usernames per source IP over a rolling window.
+    Returns True and emits a SECURITY_ALERT + Prometheus metric when spray threshold is hit.
+    """
+    if not client_ip or not username:
+        return False
     try:
         from database.redis_db import get_async_redis_client
         from observability.logging import log_audit_event
+        from observability.prometheus import record_auth_lockout
+
+        redis = await get_async_redis_client()
+        if redis is None:
+            return False
+
+        threshold = max(3, int(getattr(settings, "spray_detection_threshold", 10)))
+        window_s = max(60, int(getattr(settings, "spray_detection_window_seconds", 600)))
+        ip_hash = _spray_ip_hash(client_ip)
+        user_hash = hashlib.sha256(_normalize_lockout_username(username).encode("utf-8")).hexdigest()[:16]
+        spray_key = f"auth:spray:{ip_hash}"
+
+        sadd_fn: Any = getattr(redis, "sadd", None)
+        scard_fn: Any = getattr(redis, "scard", None)
+        if not callable(sadd_fn) or not callable(scard_fn):
+            return False
+
+        sadd_res: Any = sadd_fn(spray_key, user_hash)
+        await sadd_res
+        await redis.expire(spray_key, window_s)
+        scard_res: Any = scard_fn(spray_key)
+        distinct_targets = await scard_res
+        if isinstance(distinct_targets, (int, float)) and int(distinct_targets) >= threshold:
+            block_key = f"auth:spray:blocked:{ip_hash}"
+            await redis.setex(block_key, window_s, "1")
+            record_auth_lockout("password_spray")
+            log_audit_event(
+                event_type="SECURITY_ALERT",
+                actor_id=client_ip,
+                actor_role="UNKNOWN",
+                action="PASSWORD_SPRAY_DETECTED",
+                resource_type="AUTH",
+                resource_id=ip_hash,
+                tenant_id=tenant_id or "00000000-0000-0000-0000-000000000001",
+                details={
+                    "client_ip": client_ip,
+                    "distinct_usernames": int(distinct_targets),
+                    "window_seconds": window_s,
+                },
+            )
+            return True
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Password spray telemetry skipped: %s", exc)
+    return False
+
+
+async def record_failed_login(
+    username: str,
+    tenant_id: str | None = None,
+    reason: str = "invalid_credentials",
+) -> int:
+    """Records a failed login attempt; locks account if threshold is reached."""
+    try:
+        from observability.prometheus import record_auth_login_failure
+        record_auth_login_failure(reason)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Auth failure Prometheus metric skipped: %s", exc)
+
+    try:
+        from database.redis_db import get_async_redis_client
+        from observability.logging import log_audit_event
+        from observability.prometheus import record_auth_lockout
         redis = await get_async_redis_client()
         if redis is None:
             return 1
@@ -74,6 +232,7 @@ async def record_failed_login(username: str, tenant_id: str | None = None) -> in
         if attempts >= LOCKOUT_THRESHOLD:
             lockout_key = f"failed_logins:lockout:{norm_user}"
             await redis.setex(lockout_key, LOCKOUT_DURATION_SECONDS, "locked")
+            record_auth_lockout("account_threshold")
             log_audit_event(
                 event_type="SECURITY_ALERT",
                 actor_id=norm_user,
@@ -167,11 +326,11 @@ async def verify_password_and_needs_rehash_async(plain_password: str, hashed_pas
     import asyncio
     return await asyncio.to_thread(verify_password_and_needs_rehash, plain_password, hashed_password)
 
-from services.secrets_manager import decode_jwt_with_rotation, get_jwt_signing_key
+from services.secrets_manager import decode_jwt_with_rotation, get_active_jwt_kid, get_jwt_signing_key
 
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
-    """Issues a short-lived access token (default 15 min) signed with the active primary key."""
+    """Issues a short-lived access token (default 15 min) signed with active key + matching JWKS kid."""
     import uuid
     to_encode = data.copy()
     now = datetime.now(UTC)
@@ -184,12 +343,15 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
         "iat": now,
         "nbf": now,
         "exp": expire,
+        "auth_time": int(data.get("auth_time") or now.timestamp()),
         "jti": str(uuid.uuid4()),
         "type": "access",
         "token_version": data.get("token_version", 1)
     })
     signing_key = get_jwt_signing_key()
-    return jwt.encode(to_encode, signing_key, algorithm=ALGORITHM)
+    kid = get_active_jwt_kid()
+    headers = {"kid": kid} if kid else None
+    return jwt.encode(to_encode, signing_key, algorithm=ALGORITHM, headers=headers)
 
 
 # RFC 9106 calibrated dummy hash to prevent timing attacks / user enumeration side-channels
@@ -269,11 +431,9 @@ async def check_breached_password(password: str) -> bool:
 
 def create_refresh_token(data: dict) -> str:
     """
-    Issues a long-lived refresh token (7 days).
-    Stored server-side in Redis; rotated on each use.
-    Maintains a family_id claim for compromise detection (IETF RFC 6819).
-    The client uses this to silently obtain a new access token
-    without prompting for credentials again.
+    Issues a long-lived refresh token (7 days, capped by role-aware absolute/idle session timeouts).
+    Stored server-side in Redis; rotated on each use with RFC 6819 `family_id` compromise detection
+    and immutable `auth_time` / `sid` session bindings.
     """
     import uuid
     to_encode = data.copy()
@@ -286,6 +446,7 @@ def create_refresh_token(data: dict) -> str:
         "iat": now,
         "nbf": now,
         "exp": expire,
+        "auth_time": int(data.get("auth_time") or now.timestamp()),
         "type": "refresh",
         "jti": str(uuid.uuid4()),
         "token_version": data.get("token_version", 1)
@@ -293,7 +454,9 @@ def create_refresh_token(data: dict) -> str:
     if family_id:
         to_encode["family_id"] = family_id
     signing_key = get_jwt_signing_key()
-    return jwt.encode(to_encode, signing_key, algorithm=ALGORITHM)
+    kid = get_active_jwt_kid()
+    headers = {"kid": kid} if kid else None
+    return jwt.encode(to_encode, signing_key, algorithm=ALGORITHM, headers=headers)
 
 def _resolve_auth_token(
     request: Request | str | None,
@@ -313,6 +476,7 @@ async def _verify_token_version(
     token_version: Any,
     tenant_id: str | None = None,
     jti: str | None = None,
+    sid: str | None = None,
 ) -> None:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -332,6 +496,12 @@ async def _verify_token_version(
             if jti:
                 is_jti_revoked = await redis.get(f"token:access_revoked:{jti}")
                 if isinstance(is_jti_revoked, (str, bytes, int)) and str(is_jti_revoked) not in ("", "0", "b''", "b'0'"):
+                    raise credentials_exception
+
+            # 1b. Check per-device session revocation denylist (DELETE /sessions/{sid})
+            if sid:
+                is_sid_revoked = await redis.get(f"session:revoked:{sid}")
+                if isinstance(is_sid_revoked, (str, bytes, int)) and str(is_sid_revoked) not in ("", "0", "b''", "b'0'"):
                     raise credentials_exception
 
             # 2. Check cached user token_version — ONLY short-circuit on a genuine cache HIT!
@@ -546,12 +716,20 @@ async def get_current_user(
         tenant_id = payload.get("tenant_id")
         token_version = payload.get("token_version")
         jti = payload.get("jti")
+        sid = payload.get("sid")
+        auth_time = payload.get("auth_time")
 
         # Fail closed on missing required identity / authorization claims (AUTHN-04)
         if not user_id or not role or not tenant_id:
             raise credentials_exception
 
-        await _verify_token_version(str(user_id), token_version, tenant_id=str(tenant_id), jti=jti)
+        await _verify_token_version(
+            str(user_id),
+            token_version,
+            tenant_id=str(tenant_id),
+            jti=jti,
+            sid=str(sid) if sid else None,
+        )
 
         from observability.middleware import tenant_id_var, user_id_var
         user_id_var.set(str(user_id))
@@ -564,6 +742,8 @@ async def get_current_user(
             "email": email,
             "tenant_id": tenant_id,
             "jti": jti,
+            "sid": sid,
+            "auth_time": auth_time,
         }
     except HTTPException:
         raise

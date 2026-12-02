@@ -213,6 +213,16 @@ def get_jwks() -> dict:
     return {"keys": keys_out}
 
 
+def get_active_jwt_kid() -> str | None:
+    """Returns the active RS256 Key ID (`kid`) matching `/.well-known/jwks.json`."""
+    if settings.jwt_algorithm != "RS256":
+        return None
+    _, pub_pem = get_or_create_rsa_keypair()
+    if not pub_pem:
+        return None
+    return "aml-rsa-" + hashlib.sha256(pub_pem.encode()).hexdigest()[:12]
+
+
 def get_jwt_signing_key() -> str:
     """Returns the primary active key for signing NEW JWT tokens.
     For RS256, returns the RSA private key PEM.

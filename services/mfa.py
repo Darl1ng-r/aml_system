@@ -99,8 +99,15 @@ def _recovery_hmac_key() -> bytes:
     try:
         from services.encryption import _get_encryption_key
         return _get_encryption_key(tenant_id="mfa-recovery-codes")
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("Falling back to default MFA recovery HMAC key: %s", exc)
+    except Exception as exc:
+        from config import settings
+
+        if getattr(settings, "is_hardened", settings.is_production):
+            logger.error("CRITICAL: MFA recovery HMAC key derivation failed in hardened mode: %s", exc)
+            raise RuntimeError(
+                "MFA recovery code pepper key unavailable in hardened environment (fail-closed)."
+            ) from exc
+        logger.debug("Falling back to default MFA recovery HMAC key in dev/test: %s", exc)
         return hashlib.sha256(b"aml-sentinel-mfa-recovery-fallback").digest()
 
 

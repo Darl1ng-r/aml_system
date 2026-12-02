@@ -206,6 +206,13 @@ async def fetch_oidc_discovery(issuer_url: str) -> dict[str, Any]:
             raise ValueError(f"OIDC discovery failed for '{discovery_url}' (HTTP {resp.status_code}).")
         doc = resp.json()
 
+        # OIDC Discovery §4.3: Verify discovery `issuer` matches configured issuer_url (prevents IdP mix-up attacks)
+        doc_issuer = str(doc.get("issuer") or "").strip().rstrip("/")
+        if not doc_issuer or doc_issuer != clean_issuer:
+            raise ValueError(
+                f"OIDC discovery issuer mismatch: expected '{clean_issuer}', got '{doc_issuer or '<missing>'}'."
+            )
+
         for req_field in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
             if not doc.get(req_field):
                 raise ValueError(f"OIDC discovery document missing mandatory field '{req_field}'.")
@@ -275,8 +282,12 @@ def _select_signing_key_from_jwks(jwks_doc: dict[str, Any], id_token: str) -> An
     header = jwt.get_unverified_header(id_token)
     kid = header.get("kid")
     jwk_set = PyJWKSet.from_dict(jwks_doc)
+    if kid is None:
+        if len(jwk_set.keys) == 1:
+            return jwk_set.keys[0].key
+        raise jwt.InvalidTokenError("OIDC ID token missing 'kid' header while IdP JWKS exposes multiple keys.")
     for jwk in jwk_set.keys:
-        if kid is None or jwk.key_id == kid:
+        if jwk.key_id == kid:
             return jwk.key
     raise jwt.InvalidTokenError("No matching JWK found for OIDC ID token kid.")
 
@@ -340,14 +351,35 @@ def verify_oidc_id_token(
             _jwk_clients_cache[safe_jwks_uri] = jwk_client
         key = jwk_client.get_signing_key_from_jwt(id_token).key
 
+    from config import settings
+
+    required_claims = ["exp", "sub", "iss", "aud"]
+    if getattr(settings, "is_hardened", settings.is_production):
+        required_claims.append("iat")
+
     claims = jwt.decode(
         id_token,
         key,
         algorithms=["RS256", "ES256", "RS384", "RS512"],
         audience=client_id,
         issuer=issuer,
-        options={"verify_exp": True, "verify_aud": True, "verify_iss": True, "require": ["exp", "sub", "iss", "aud"]},
+        options={"verify_exp": True, "verify_aud": True, "verify_iss": True, "require": required_claims},
     )
+
+    # OIDC Core §3.1.3.7 (#4-#5): Multi-audience tokens MUST include azp == client_id;
+    # whenever azp is present, it MUST match client_id.
+    raw_aud = claims.get("aud")
+    token_azp = claims.get("azp")
+    if isinstance(raw_aud, list) and len(raw_aud) > 1:
+        if not token_azp or not hmac.compare_digest(str(token_azp), str(client_id)):
+            raise jwt.InvalidAudienceError("Multi-audience OIDC ID token missing matching 'azp' claim.")
+    elif token_azp is not None and not hmac.compare_digest(str(token_azp), str(client_id)):
+        raise jwt.InvalidAudienceError("OIDC ID token 'azp' claim does not match client_id.")
+
+    # Reject ID tokens with implausibly far-future iat (> 5 min clock skew)
+    raw_iat = claims.get("iat")
+    if raw_iat is not None and float(raw_iat) > time.time() + 300:
+        raise jwt.ImmatureSignatureError("OIDC ID token 'iat' claim is too far in the future.")
 
     token_nonce = str(claims.get("nonce") or "")
     if not token_nonce or not hmac.compare_digest(token_nonce, str(expected_nonce)):
