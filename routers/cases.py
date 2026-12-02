@@ -263,8 +263,8 @@ async def add_case_note(
 
 
 def _build_case_updates(payload: CaseUpdateRequest) -> tuple[list[str], list[Any], int]:
-    updates = []
-    params = []
+    updates: list[str] = []
+    params: list[Any] = []
     p_idx = 1
 
     if payload.title is not None:

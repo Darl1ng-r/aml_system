@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 from elasticsearch import AsyncElasticsearch, Elasticsearch
 
@@ -27,7 +28,7 @@ def get_elasticsearch_client():
         try:
             ssl_ctx = get_ssl_context()
             user, pw = _resolve_es_credentials()
-            kwargs = {"hosts": [ELASTICSEARCH_HOST], "connections_per_node": 10, "request_timeout": 10.0}
+            kwargs: dict[str, Any] = {"hosts": [ELASTICSEARCH_HOST], "connections_per_node": 10, "request_timeout": 10.0}
             if pw:
                 kwargs["basic_auth"] = (user, pw)
             if ssl_ctx:
@@ -51,7 +52,7 @@ async def get_async_elasticsearch_client():
         try:
             ssl_ctx = get_ssl_context()
             user, pw = _resolve_es_credentials()
-            kwargs = {"hosts": [ELASTICSEARCH_HOST], "connections_per_node": 10, "request_timeout": 10.0}
+            kwargs: dict[str, Any] = {"hosts": [ELASTICSEARCH_HOST], "connections_per_node": 10, "request_timeout": 10.0}
             if pw:
                 kwargs["basic_auth"] = (user, pw)
             if ssl_ctx:

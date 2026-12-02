@@ -10,7 +10,6 @@ prevent deep `OFFSET` sequential scan denial-of-service on backward-compatible
 from __future__ import annotations
 
 import base64
-import binascii
 import json
 import uuid
 from collections.abc import Mapping, Sequence
@@ -89,7 +88,7 @@ def decode_keyset_cursor(
         else:
             row_id = raw_id
         return sort_ts, row_id
-    except (ValueError, TypeError, KeyError, binascii.Error):
+    except (ValueError, TypeError, KeyError):
         raise HTTPException(status_code=400, detail="Invalid or corrupted pagination cursor.")
 
 

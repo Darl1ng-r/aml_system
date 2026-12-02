@@ -201,13 +201,14 @@ async def test_entity_level_multi_account_structuring_aggregation():
     mock_redis.pipeline.return_value = pipe
 
     # Account 2 has no prior txs, but Entity sliding window has prior $7000 from Account 1
+    time_sec = 1700000000
     pipe.execute.return_value = [
         0,                             # zremrangebyscore account
         [],                            # zrange account (empty)
         1,                             # zadd account
         1,                             # expire account
         0,                             # zremrangebyscore entity
-        [(f"7000.0:{time_sec}:nonce1", time_sec)] if (time_sec := 1700000000) else [], # zrange entity
+        [(f"7000.0:{time_sec}:nonce1", time_sec)],  # zrange entity
         1,                             # zadd entity
         1                              # expire entity
     ]

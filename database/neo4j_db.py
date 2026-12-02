@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 from neo4j import AsyncGraphDatabase, GraphDatabase
 
@@ -22,9 +23,9 @@ def _resolve_neo4j_config() -> tuple[str, str, str]:
         return NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
 
 
-def _build_neo4j_kwargs(user: str, password: str) -> dict:
+def _build_neo4j_kwargs(user: str, password: str) -> dict[str, Any]:
     ssl_ctx = get_ssl_context()
-    kwargs = {
+    kwargs: dict[str, Any] = {
         "auth": (user, password),
         "connection_timeout": 5.0,
         "connection_acquisition_timeout": 10.0,

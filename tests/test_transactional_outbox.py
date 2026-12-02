@@ -96,12 +96,12 @@ async def test_outbox_relay_engine_lifecycle():
 
         # Allow loop to execute
         await asyncio.sleep(0.05)
-        assert engine._running is True
+        assert engine._running
 
         # Signal shutdown
         shutdown.set()
         await task
-        assert engine._running is False
+        assert not engine._running
 
 
 @pytest.mark.asyncio

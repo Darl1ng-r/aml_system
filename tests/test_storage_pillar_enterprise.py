@@ -629,11 +629,11 @@ async def test_read_after_write_stickiness_and_replica_lag_auto_failover():
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         # Initial GET -> replica (False)
         r0 = await client.get("/items", headers=auth_hdr)
-        assert r0.status_code == 200 and seen_force_primary[-1] is False
+        assert r0.status_code == 200 and seen_force_primary == [False]
 
         # Explicit X-Read-Consistency: strong -> primary (True)
         r_strong = await client.get("/items", headers={**auth_hdr, "X-Read-Consistency": "strong"})
-        assert r_strong.status_code == 200 and seen_force_primary[-1] is True
+        assert r_strong.status_code == 200 and seen_force_primary == [False, True]
 
         # Mutating POST -> emits X-Read-Consistency-Window and sets 5s RAW marker
         r_mut = await client.post("/items", headers=auth_hdr)
@@ -642,7 +642,7 @@ async def test_read_after_write_stickiness_and_replica_lag_auto_failover():
 
         # Immediate follow-up GET with same session -> automatically sticks to Primary (True)!
         r_after = await client.get("/items", headers=auth_hdr)
-        assert r_after.status_code == 200 and seen_force_primary[-1] is True
+        assert r_after.status_code == 200 and seen_force_primary == [False, True, False, True]
 
 
 # ── 9. Physical Cache vs. State Redis Separation & Timeout Enforcement ───────

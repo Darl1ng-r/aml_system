@@ -138,7 +138,10 @@ async def start_redis_ws_listener(ws_mgr: ConnectionManager, shutdown_event: asy
             while shutdown_event is None or not shutdown_event.is_set():
                 msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
                 if msg and msg.get("type") == "message":
-                    data = json.loads(msg["data"])
+                    raw_data = msg.get("data")
+                    if not isinstance(raw_data, (str, bytes, bytearray)):
+                        continue
+                    data = json.loads(raw_data)
                     if data.get("sender_instance_id") == _WS_INSTANCE_ID:
                         continue
                     await ws_mgr._send_local(data.get("message", {}), data.get("target_tenant_id"))

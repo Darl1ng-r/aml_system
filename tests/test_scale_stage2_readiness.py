@@ -440,8 +440,8 @@ async def test_stage2_async_jobs_live_pg_outbox_idempotency_rls_and_worker_execu
                 assert resp_done.json()["status"] == "COMPLETED"
 
         # 9. Poison message DLQ + Zero-Loss Guard verification
-        _TP = namedtuple("TopicPartition", ["topic", "partition"])
-        tp = _TP(topic=JOBS_EXPORTS_TOPIC, partition=0)
+        TopicPartition = namedtuple("TopicPartition", ["topic", "partition"])
+        tp = TopicPartition(topic=JOBS_EXPORTS_TOPIC, partition=0)
         bad_msg = SimpleNamespace(
             offset=41,
             value={"job_id": str(uuid.uuid4()), "tenant_id": TENANT_A, "job_type": "ALERT_PDF_EXPORT"},

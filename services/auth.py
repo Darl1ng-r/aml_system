@@ -3,7 +3,7 @@ import hmac
 import logging
 import os
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import jwt
 from fastapi import Depends, HTTPException, Request, status
@@ -500,8 +500,11 @@ async def _verify_supabase_user(resolved_token: str, credentials_exception: HTTP
         raise credentials_exception
 
 
+_DEFAULT_REQUEST: Request = cast(Request, None)
+
+
 async def get_current_user(
-    request: Request = None,  # pyright: ignore[reportArgumentType]
+    request: Request = _DEFAULT_REQUEST,
     bearer_token: str | None = Depends(oauth2_scheme),
     token: str | None = None
 ) -> dict:

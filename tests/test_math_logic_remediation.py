@@ -388,8 +388,8 @@ def test_semi_supervised_iforest_and_champion_challenger_gate():
 async def test_kafka_zero_loss_seeks_and_breaks_and_routes_poison_pill_bytes():
     from workers.scoring_worker import process_partition_batch
 
-    _TP = namedtuple("TopicPartition", ["topic", "partition"])
-    tp = _TP("aml.transactions.raw", 0)
+    TopicPartition = namedtuple("TopicPartition", ["topic", "partition"])
+    tp = TopicPartition("aml.transactions.raw", 0)
     msg_fail = SimpleNamespace(offset=10, value=b'{"transaction_id":"tx-fail","tenant_id":"t1"}')
     msg_ok = SimpleNamespace(offset=11, value=b'{"transaction_id":"tx-ok","tenant_id":"t1"}')
 

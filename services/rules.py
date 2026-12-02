@@ -142,7 +142,7 @@ def _parse_redis_tx_records(records) -> list[Decimal]:
         try:
             raw_str = tx_val.decode("utf-8") if isinstance(tx_val, (bytes, bytearray)) else str(tx_val)
             amts.append(to_decimal(raw_str.split(":")[0]))
-        except (InvalidOperation, ValueError, TypeError, AttributeError, UnicodeDecodeError) as exc:
+        except (InvalidOperation, ValueError, TypeError, AttributeError) as exc:
             logger.debug("Skipping malformed Redis velocity record: %s", exc)
     return amts
 

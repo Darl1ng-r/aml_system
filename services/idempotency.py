@@ -337,7 +337,7 @@ async def run_idempotent_operation(
     if isinstance(result, JSONResponse):
         try:
             parsed_body = json.loads(result.body.decode("utf-8"))
-        except (ValueError, TypeError, AttributeError, UnicodeDecodeError):
+        except (ValueError, TypeError, AttributeError):
             parsed_body = {}
         final_status = result.status_code
         await save_idempotency_result(

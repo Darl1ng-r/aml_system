@@ -253,7 +253,7 @@ async def build_signed_examiner_packet(
     def _norm(rows):
         out = []
         for r in (rows or []):
-            d = {}
+            d: dict[str, Any] = {}
             for k, v in dict(r).items():
                 if isinstance(v, (datetime,)):
                     d[k] = v.isoformat()

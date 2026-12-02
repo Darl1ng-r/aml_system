@@ -27,6 +27,7 @@ import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import asyncpg
@@ -366,7 +367,7 @@ class TestLayer1HostileUnitBattery:
     def test_L1_07_state_machines_reject_every_illegal_and_hostile_transition(self):
         # Terminal / archived / backward illegal transitions across all 5 state machines
         err_types = (DomainStateTransitionError, CorruptedDomainStateError)
-        illegal_alerts = [
+        illegal_alerts: list[tuple[Any, Any]] = [
             (AlertStatus.CLOSED_SAR, AlertStatus.OPEN),
             (AlertStatus.CLOSED_SAR, AlertStatus.IN_REVIEW),
             (AlertStatus.CLOSED_SAR, AlertStatus.CLOSED_FALSE_POSITIVE),
@@ -381,7 +382,7 @@ class TestLayer1HostileUnitBattery:
             with pytest.raises(err_types):
                 validate_alert_transition_pure(cur, nxt)
 
-        illegal_cases = [
+        illegal_cases: list[tuple[Any, Any]] = [
             (CaseStatus.CLOSED, CaseStatus.OPEN),
             (CaseStatus.CLOSED, CaseStatus.INVESTIGATING),
             (CaseStatus.CLOSED, CaseStatus.PENDING_EDD),

@@ -20,6 +20,7 @@ import os
 import time as _time
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
+from typing import Any
 
 import httpx
 
@@ -140,7 +141,7 @@ def get_fallback_fx_rate(currency: str, base_currency: str = "USD") -> float:
 
 
 _fx_locks: dict[str, _asyncio.Lock] = {}
-_fx_local_cache: dict[str, tuple[float, dict[str, str] | None]] = {}
+_fx_local_cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
 _FX_NEGATIVE_COOLDOWN_SECONDS = 60.0
 
 
@@ -152,7 +153,7 @@ def _get_fx_lock(base_currency: str) -> _asyncio.Lock:
     return lock
 
 
-async def _fetch_live_rates_map(base_currency: str = "USD") -> dict[str, str] | None:
+async def _fetch_live_rates_map(base_currency: str = "USD") -> dict[str, Any] | None:
     """Fetches latest FX table via pooled httpx + circuit breaker + single-flight stampede protection."""
     from services.http_client import is_outbound_egress_allowed, request_with_resilience
 

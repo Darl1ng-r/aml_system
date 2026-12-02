@@ -109,7 +109,7 @@ class RequestBodySizeLimitMiddleware:
             if name.lower() == b"content-length":
                 try:
                     content_length = int(value.decode("ascii").strip())
-                except (ValueError, UnicodeDecodeError):
+                except ValueError:
                     await _send_json_error(send, 400, "Invalid Content-Length header.")
                     return
                 if content_length < 0:

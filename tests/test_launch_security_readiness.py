@@ -108,12 +108,14 @@ def test_sec1_production_settings_enforce_cookie_secure_and_outbox_worker_passwo
     assert ok.enable_tls is True
 
     # Explicit COOKIE_SECURE=false must fail closed in production & staging
+    no_cookie_kwargs: dict[str, Any] = {**base_prod_kwargs, "cookie_secure": False}
     with pytest.raises(ValueError, match="COOKIE_SECURE=false"):
-        Settings(**{**base_prod_kwargs, "cookie_secure": False})
+        Settings(**no_cookie_kwargs)
 
     # Placeholder AML_OUTBOX_WORKER_PASSWORD must fail closed in production
+    bad_outbox_kwargs: dict[str, Any] = {**base_prod_kwargs, "aml_outbox_worker_password": "REPLACE_WITH_OUTBOX_PW"}
     with pytest.raises(ValueError, match="aml_outbox_worker_password"):
-        Settings(**{**base_prod_kwargs, "aml_outbox_worker_password": "REPLACE_WITH_OUTBOX_PW"})
+        Settings(**bad_outbox_kwargs)
 
 
 def test_sec1_static_launch_gate_and_trimmed_js_dependencies():
