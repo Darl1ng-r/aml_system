@@ -18,7 +18,7 @@ from typing import Annotated, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from database.neo4j_db import get_async_neo4j_driver
 from database.postgres import get_async_db_conn, get_async_db_read_conn
@@ -52,6 +52,7 @@ from repositories.alert_repo import (
 from repositories.alert_repo import (
     get_row_field as _get_row_field,
 )
+from schemas.base import StrictBaseModel
 from services.auth import RoleChecker, ScopeChecker, enforce_tenant_data_scope
 from services.http_cache import build_conditional_json_response
 from services.idempotency import run_idempotent_operation
@@ -66,7 +67,7 @@ router = APIRouter(prefix="/api/v1/alerts", tags=["Alerts"])
 _DEFAULT_REQUEST: Request = cast(Request, None)
 
 
-class AlertAction(BaseModel):
+class AlertAction(StrictBaseModel):
     action: str = Field(..., pattern=r"^(CLOSE_SAR|CLOSE_FALSE_POSITIVE)$")
     justification: str = Field(..., min_length=3, max_length=2000)
     sar_xml_generate: bool = False
@@ -544,7 +545,7 @@ async def get_alert_sar_narrative(
         raise HTTPException(status_code=500, detail="Failed to generate SAR narrative.")
 
 
-class AlertAssignment(BaseModel):
+class AlertAssignment(StrictBaseModel):
     officer_username: str = Field(..., min_length=1, max_length=100)
 
     @field_validator("officer_username", mode="before")
@@ -595,7 +596,7 @@ async def assign_alert(
         raise HTTPException(status_code=500, detail="Failed to assign alert.")
 
 
-class AlertEscalate(BaseModel):
+class AlertEscalate(StrictBaseModel):
     justification: str | None = Field(None, max_length=2000)
 
     @field_validator("justification", mode="before")
@@ -835,7 +836,7 @@ async def get_alert_escalations(
         return []
 
 
-class AlertPatch(BaseModel):
+class AlertPatch(StrictBaseModel):
     status: str | None = Field(None, pattern=r"^(CLOSE_SAR|CLOSE_FALSE_POSITIVE|ESCALATED|OPEN)$")
     officer_username: str | None = Field(None, max_length=100)
     justification: str | None = Field(None, max_length=2000)
@@ -1061,7 +1062,7 @@ async def get_alert_details(
         raise HTTPException(status_code=500, detail="Failed to load alert details.")
 
 
-class BulkAlertAction(BaseModel):
+class BulkAlertAction(StrictBaseModel):
     alert_ids: list[str] = Field(..., min_length=1, max_length=100)
     action: str = Field(..., pattern=r"^(CLOSE_SAR|CLOSE_FALSE_POSITIVE|CLAIM|ASSIGN|CORRELATE_CASE)$")
     justification: str = Field(default="Batch triage action", min_length=3, max_length=2000)

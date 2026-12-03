@@ -2,6 +2,7 @@
   "components": {
     "schemas": {
       "APIKeyCreateRequest": {
+        "additionalProperties": false,
         "properties": {
           "expires_in_days": {
             "anyOf": [
@@ -23,6 +24,17 @@
             "title": "Name",
             "type": "string"
           },
+          "require_signing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Require Signing"
+          },
           "scopes": {
             "items": {
               "type": "string"
@@ -40,7 +52,170 @@
         "title": "APIKeyCreateRequest",
         "type": "object"
       },
+      "APIKeyCreateResponse": {
+        "properties": {
+          "api_key": {
+            "title": "Api Key",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "key_prefix": {
+            "title": "Key Prefix",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "require_signing": {
+            "default": false,
+            "title": "Require Signing",
+            "type": "boolean"
+          },
+          "rotated_from_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rotated From Id"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "signing_secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signing Secret"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "warning": {
+            "title": "Warning",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tenant_id",
+          "name",
+          "key_prefix",
+          "scopes",
+          "is_active",
+          "created_at",
+          "api_key",
+          "warning"
+        ],
+        "title": "APIKeyCreateResponse",
+        "type": "object"
+      },
+      "APIKeyListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/APIKeySummaryResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "APIKeyListResponse",
+        "type": "object"
+      },
+      "APIKeyRevokeResponse": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key_prefix": {
+            "title": "Key Prefix",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "id",
+          "name",
+          "key_prefix",
+          "scopes"
+        ],
+        "title": "APIKeyRevokeResponse",
+        "type": "object"
+      },
       "APIKeyRotateRequest": {
+        "additionalProperties": false,
         "properties": {
           "expires_in_days": {
             "anyOf": [
@@ -54,12 +229,135 @@
               }
             ],
             "title": "Expires In Days"
+          },
+          "require_signing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Require Signing"
           }
         },
         "title": "APIKeyRotateRequest",
         "type": "object"
       },
+      "APIKeyScopesResponse": {
+        "properties": {
+          "allowed_scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "allowed_scopes"
+        ],
+        "title": "APIKeyScopesResponse",
+        "type": "object"
+      },
+      "APIKeySummaryResponse": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "key_prefix": {
+            "title": "Key Prefix",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "require_signing": {
+            "default": false,
+            "title": "Require Signing",
+            "type": "boolean"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tenant_id",
+          "name",
+          "key_prefix",
+          "scopes",
+          "is_active",
+          "created_at"
+        ],
+        "title": "APIKeySummaryResponse",
+        "type": "object"
+      },
       "AccountFreezeRequest": {
+        "additionalProperties": false,
         "properties": {
           "freezing_order_ref": {
             "anyOf": [
@@ -86,7 +384,53 @@
         "title": "AccountFreezeRequest",
         "type": "object"
       },
+      "AccountFreezeResponse": {
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "freezing_order_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freezing Order Ref"
+          },
+          "frozen_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frozen Reason"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "status",
+          "message"
+        ],
+        "title": "AccountFreezeResponse",
+        "type": "object"
+      },
       "AlertAction": {
+        "additionalProperties": false,
         "properties": {
           "action": {
             "pattern": "^(CLOSE_SAR|CLOSE_FALSE_POSITIVE)$",
@@ -113,6 +457,7 @@
         "type": "object"
       },
       "AlertAssignment": {
+        "additionalProperties": false,
         "properties": {
           "officer_username": {
             "maxLength": 100,
@@ -128,6 +473,7 @@
         "type": "object"
       },
       "AlertEscalate": {
+        "additionalProperties": false,
         "properties": {
           "justification": {
             "anyOf": [
@@ -146,6 +492,7 @@
         "type": "object"
       },
       "AlertPatch": {
+        "additionalProperties": false,
         "properties": {
           "justification": {
             "anyOf": [
@@ -200,6 +547,7 @@
         "type": "object"
       },
       "AsyncJobCreateRequest": {
+        "additionalProperties": false,
         "properties": {
           "job_type": {
             "maxLength": 64,
@@ -219,7 +567,236 @@
         "title": "AsyncJobCreateRequest",
         "type": "object"
       },
+      "AsyncJobDetailResponse": {
+        "properties": {
+          "artifact_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Filename"
+          },
+          "attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempts"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "download_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Url"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "job_type": {
+            "title": "Job Type",
+            "type": "string"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "requested_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Role"
+          },
+          "result_summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Summary"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "job_id",
+          "job_type",
+          "status"
+        ],
+        "title": "AsyncJobDetailResponse",
+        "type": "object"
+      },
+      "AsyncJobEnqueueResponse": {
+        "properties": {
+          "deduplicated": {
+            "title": "Deduplicated",
+            "type": "boolean"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "job_type": {
+            "title": "Job Type",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "status_url": {
+            "title": "Status Url",
+            "type": "string"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "job_type",
+          "status",
+          "topic",
+          "deduplicated",
+          "status_url"
+        ],
+        "title": "AsyncJobEnqueueResponse",
+        "type": "object"
+      },
+      "AsyncJobListResponse": {
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "title": "AsyncJobListResponse",
+        "type": "object"
+      },
       "AuditorRoomCreateRequest": {
+        "additionalProperties": false,
         "properties": {
           "allowed_case_ids": {
             "items": {
@@ -382,6 +959,7 @@
         "type": "object"
       },
       "BulkAlertAction": {
+        "additionalProperties": false,
         "properties": {
           "action": {
             "pattern": "^(CLOSE_SAR|CLOSE_FALSE_POSITIVE|CLAIM|ASSIGN|CORRELATE_CASE)$",
@@ -425,6 +1003,7 @@
         "type": "object"
       },
       "CIPVerifyRequest": {
+        "additionalProperties": false,
         "properties": {
           "document_number": {
             "maxLength": 50,
@@ -464,6 +1043,7 @@
         "type": "object"
       },
       "CaseCloseRequest": {
+        "additionalProperties": false,
         "properties": {
           "closing_notes": {
             "maxLength": 2000,
@@ -485,6 +1065,7 @@
         "type": "object"
       },
       "CaseCorrelateRequest": {
+        "additionalProperties": false,
         "properties": {
           "alert_ids": {
             "items": {
@@ -510,6 +1091,7 @@
         "type": "object"
       },
       "CaseCreateRequest": {
+        "additionalProperties": false,
         "properties": {
           "alert_ids": {
             "items": {
@@ -563,6 +1145,7 @@
         "type": "object"
       },
       "CaseNoteRequest": {
+        "additionalProperties": false,
         "properties": {
           "note": {
             "maxLength": 2000,
@@ -577,7 +1160,26 @@
         "title": "CaseNoteRequest",
         "type": "object"
       },
+      "CaseNoteResponse": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "note_id": {
+            "title": "Note Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note_id",
+          "message"
+        ],
+        "title": "CaseNoteResponse",
+        "type": "object"
+      },
       "CaseReassignRequest": {
+        "additionalProperties": false,
         "properties": {
           "assignee_id": {
             "maxLength": 36,
@@ -599,7 +1201,41 @@
         "title": "CaseReassignRequest",
         "type": "object"
       },
+      "CaseReassignResponse": {
+        "properties": {
+          "assigned_to": {
+            "title": "Assigned To",
+            "type": "string"
+          },
+          "assigned_username": {
+            "title": "Assigned Username",
+            "type": "string"
+          },
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "assigned_to",
+          "assigned_username",
+          "reason",
+          "message"
+        ],
+        "title": "CaseReassignResponse",
+        "type": "object"
+      },
       "CaseUpdateRequest": {
+        "additionalProperties": false,
         "properties": {
           "assigned_to": {
             "anyOf": [
@@ -666,7 +1302,36 @@
         "title": "CaseUpdateRequest",
         "type": "object"
       },
+      "CaseUpdateResponse": {
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "status",
+          "etag",
+          "message"
+        ],
+        "title": "CaseUpdateResponse",
+        "type": "object"
+      },
       "CorporateOnboard": {
+        "additionalProperties": false,
         "properties": {
           "account_number": {
             "maxLength": 50,
@@ -727,6 +1392,7 @@
         "type": "object"
       },
       "EDDCreateRequest": {
+        "additionalProperties": false,
         "properties": {
           "account_id": {
             "title": "Account Id",
@@ -781,6 +1447,7 @@
         "type": "object"
       },
       "EDDDecisionRequest": {
+        "additionalProperties": false,
         "properties": {
           "decision": {
             "pattern": "^(APPROVED|RESTRICTED|EXIT_RELATIONSHIP)$",
@@ -802,6 +1469,7 @@
         "type": "object"
       },
       "EmailVerifyConfirmPayload": {
+        "additionalProperties": false,
         "properties": {
           "token": {
             "maxLength": 256,
@@ -817,6 +1485,7 @@
         "type": "object"
       },
       "EmailVerifyRequestPayload": {
+        "additionalProperties": false,
         "properties": {
           "email": {
             "anyOf": [
@@ -836,6 +1505,7 @@
         "type": "object"
       },
       "ErasureRequest": {
+        "additionalProperties": false,
         "properties": {
           "account_number": {
             "maxLength": 100,
@@ -916,7 +1586,6 @@
             "type": "string"
           },
           "tags": {
-            "default": [],
             "items": {
               "type": "string"
             },
@@ -957,6 +1626,7 @@
         "type": "object"
       },
       "EvidencePresignUploadRequest": {
+        "additionalProperties": false,
         "properties": {
           "content_type": {
             "anyOf": [
@@ -999,6 +1669,7 @@
         "type": "object"
       },
       "FinCENSubmissionRequest": {
+        "additionalProperties": false,
         "properties": {
           "alert_id": {
             "title": "Alert Id",
@@ -1060,6 +1731,7 @@
         "type": "object"
       },
       "IndividualOnboard": {
+        "additionalProperties": false,
         "properties": {
           "account_number": {
             "maxLength": 50,
@@ -1117,6 +1789,7 @@
         "type": "object"
       },
       "LegacyRulesConfigPayload": {
+        "additionalProperties": false,
         "description": "Strict bounded schema replacing raw untyped `dict` on PUT /api/v1/rules/config (P2-10).",
         "properties": {
           "rules": {
@@ -1136,6 +1809,7 @@
         "type": "object"
       },
       "LegalHoldCreate": {
+        "additionalProperties": false,
         "properties": {
           "account_id": {
             "title": "Account Id",
@@ -1174,6 +1848,7 @@
         "type": "object"
       },
       "LiveAdverseMediaRequest": {
+        "additionalProperties": false,
         "properties": {
           "country": {
             "anyOf": [
@@ -1220,6 +1895,7 @@
         "type": "object"
       },
       "LockAcquireRequest": {
+        "additionalProperties": false,
         "properties": {
           "ttl_seconds": {
             "anyOf": [
@@ -1240,6 +1916,7 @@
         "type": "object"
       },
       "LockRefreshRequest": {
+        "additionalProperties": false,
         "properties": {
           "lock_token": {
             "anyOf": [
@@ -1271,6 +1948,7 @@
         "type": "object"
       },
       "MFADisableRequest": {
+        "additionalProperties": false,
         "properties": {
           "code": {
             "maxLength": 32,
@@ -1293,6 +1971,7 @@
         "type": "object"
       },
       "MFAEnableRequest": {
+        "additionalProperties": false,
         "properties": {
           "code": {
             "maxLength": 16,
@@ -1320,6 +1999,7 @@
         "type": "object"
       },
       "MFASetupRequest": {
+        "additionalProperties": false,
         "properties": {
           "current_code": {
             "anyOf": [
@@ -1350,6 +2030,7 @@
         "type": "object"
       },
       "MFAVerifyRequest": {
+        "additionalProperties": false,
         "properties": {
           "code": {
             "maxLength": 32,
@@ -1372,6 +2053,7 @@
         "type": "object"
       },
       "PasswordChangePayload": {
+        "additionalProperties": false,
         "properties": {
           "current_password": {
             "maxLength": 128,
@@ -1394,6 +2076,7 @@
         "type": "object"
       },
       "PasswordResetConfirmPayload": {
+        "additionalProperties": false,
         "properties": {
           "new_password": {
             "maxLength": 128,
@@ -1416,6 +2099,7 @@
         "type": "object"
       },
       "PasswordResetRequestPayload": {
+        "additionalProperties": false,
         "properties": {
           "identifier": {
             "maxLength": 255,
@@ -1443,6 +2127,7 @@
         "type": "object"
       },
       "QAReviewDecision": {
+        "additionalProperties": false,
         "properties": {
           "decision": {
             "pattern": "^(PASSED|FAILED_REOPENED)$",
@@ -1464,6 +2149,7 @@
         "type": "object"
       },
       "QASampleRequest": {
+        "additionalProperties": false,
         "properties": {
           "max_samples": {
             "default": 25,
@@ -1484,6 +2170,7 @@
         "type": "object"
       },
       "RFICreateRequest": {
+        "additionalProperties": false,
         "properties": {
           "expires_in_hours": {
             "default": 72,
@@ -1524,6 +2211,7 @@
         "type": "object"
       },
       "RefreshRequest": {
+        "additionalProperties": false,
         "properties": {
           "refresh_token": {
             "anyOf": [
@@ -1541,6 +2229,7 @@
         "type": "object"
       },
       "RiskAppetiteConfig": {
+        "additionalProperties": false,
         "properties": {
           "cash_structuring_threshold": {
             "anyOf": [
@@ -1634,6 +2323,7 @@
         "type": "object"
       },
       "RuleBacktestPayload": {
+        "additionalProperties": false,
         "properties": {
           "candidate_config": {
             "additionalProperties": true,
@@ -1659,6 +2349,7 @@
         "type": "object"
       },
       "RulePatchPayload": {
+        "additionalProperties": false,
         "properties": {
           "change_reason": {
             "anyOf": [
@@ -1738,6 +2429,7 @@
         "type": "object"
       },
       "RuleTestPayload": {
+        "additionalProperties": false,
         "properties": {
           "amount": {
             "anyOf": [
@@ -1827,6 +2519,7 @@
         "type": "object"
       },
       "SARCpilotRequest": {
+        "additionalProperties": false,
         "properties": {
           "alert_id": {
             "maxLength": 64,
@@ -1854,6 +2547,7 @@
         "type": "object"
       },
       "SARDraftCreate": {
+        "additionalProperties": false,
         "properties": {
           "alert_id": {
             "maxLength": 64,
@@ -1906,6 +2600,7 @@
         "type": "object"
       },
       "SARDraftReview": {
+        "additionalProperties": false,
         "properties": {
           "action": {
             "pattern": "^(APPROVE|REJECT)$",
@@ -1944,6 +2639,7 @@
         "type": "object"
       },
       "SARDraftUpdate": {
+        "additionalProperties": false,
         "properties": {
           "narrative": {
             "anyOf": [
@@ -1987,6 +2683,7 @@
         "type": "object"
       },
       "SARNarrativeGenerationRequest": {
+        "additionalProperties": false,
         "properties": {
           "account_number": {
             "anyOf": [
@@ -2123,6 +2820,7 @@
         "type": "object"
       },
       "SARPreviewRequest": {
+        "additionalProperties": false,
         "properties": {
           "alert_id": {
             "anyOf": [
@@ -2210,6 +2908,7 @@
         "type": "object"
       },
       "SSOProviderCreate": {
+        "additionalProperties": false,
         "properties": {
           "client_id": {
             "maxLength": 255,
@@ -2276,6 +2975,7 @@
         "type": "object"
       },
       "ScreeningRequest": {
+        "additionalProperties": false,
         "properties": {
           "date_of_birth": {
             "anyOf": [
@@ -2311,6 +3011,7 @@
         "type": "object"
       },
       "SiemConfigRequest": {
+        "additionalProperties": false,
         "properties": {
           "auth_token": {
             "anyOf": [
@@ -2355,6 +3056,7 @@
         "type": "object"
       },
       "SiemTestRequest": {
+        "additionalProperties": false,
         "properties": {
           "auth_token": {
             "anyOf": [
@@ -2386,6 +3088,7 @@
         "type": "object"
       },
       "TransactionRequest": {
+        "additionalProperties": false,
         "properties": {
           "amount": {
             "anyOf": [
@@ -2563,6 +3266,7 @@
         "type": "object"
       },
       "UboDetail": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "maxLength": 200,
@@ -2592,7 +3296,52 @@
         "title": "UboDetail",
         "type": "object"
       },
+      "UserListItemResponse": {
+        "properties": {
+          "created_at": {
+            "default": "",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mfa_enabled": {
+            "default": false,
+            "title": "Mfa Enabled",
+            "type": "boolean"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "role"
+        ],
+        "title": "UserListItemResponse",
+        "type": "object"
+      },
       "UserProvision": {
+        "additionalProperties": false,
         "description": "Admin-only payload to provision a new compliance team member.",
         "properties": {
           "password": {
@@ -2634,6 +3383,7 @@
         "type": "object"
       },
       "UserRoleUpdate": {
+        "additionalProperties": false,
         "properties": {
           "role": {
             "pattern": "^(L1_ANALYST|L2_INVESTIGATOR|MLRO|ANALYST|AUDITOR|GLOBAL_AUDITOR|QA_REVIEWER|ADMIN|TENANT_ADMIN|SUPER_ADMIN)$",
@@ -2648,6 +3398,7 @@
         "type": "object"
       },
       "UserSignup": {
+        "additionalProperties": false,
         "properties": {
           "password": {
             "maxLength": 128,
@@ -2704,6 +3455,7 @@
         "type": "object"
       },
       "WebhookCreateRequest": {
+        "additionalProperties": false,
         "properties": {
           "enabled": {
             "default": true,
@@ -2737,6 +3489,303 @@
           "url"
         ],
         "title": "WebhookCreateRequest",
+        "type": "object"
+      },
+      "WebhookCreateResponse": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "signing_secret": {
+            "title": "Signing Secret",
+            "type": "string"
+          },
+          "subscribed_events": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Subscribed Events",
+            "type": "array"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "warning": {
+            "title": "Warning",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url",
+          "subscribed_events",
+          "enabled",
+          "signing_secret",
+          "warning"
+        ],
+        "title": "WebhookCreateResponse",
+        "type": "object"
+      },
+      "WebhookDeleteResponse": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "id"
+        ],
+        "title": "WebhookDeleteResponse",
+        "type": "object"
+      },
+      "WebhookDeliveryResponse": {
+        "properties": {
+          "attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempts"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "event_type",
+          "status"
+        ],
+        "title": "WebhookDeliveryResponse",
+        "type": "object"
+      },
+      "WebhookRotateSecretRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "grace_period_hours": {
+            "default": 24,
+            "maximum": 168.0,
+            "minimum": 1.0,
+            "title": "Grace Period Hours",
+            "type": "integer"
+          }
+        },
+        "title": "WebhookRotateSecretRequest",
+        "type": "object"
+      },
+      "WebhookRotateSecretResponse": {
+        "properties": {
+          "grace_period_hours": {
+            "title": "Grace Period Hours",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "previous_secret_expires_at": {
+            "title": "Previous Secret Expires At",
+            "type": "string"
+          },
+          "signing_secret": {
+            "title": "Signing Secret",
+            "type": "string"
+          },
+          "warning": {
+            "title": "Warning",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "signing_secret",
+          "previous_secret_expires_at",
+          "grace_period_hours",
+          "warning"
+        ],
+        "title": "WebhookRotateSecretResponse",
+        "type": "object"
+      },
+      "WebhookSummaryResponse": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "has_active_rotation_grace": {
+            "default": false,
+            "title": "Has Active Rotation Grace",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "previous_secret_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Secret Expires At"
+          },
+          "subscribed_events": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Subscribed Events",
+            "type": "array"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url",
+          "subscribed_events",
+          "enabled",
+          "created_by"
+        ],
+        "title": "WebhookSummaryResponse",
+        "type": "object"
+      },
+      "WebhookTestResponse": {
+        "properties": {
+          "delivered": {
+            "title": "Delivered",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "target_url": {
+            "title": "Target Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "delivered",
+          "target_url"
+        ],
+        "title": "WebhookTestResponse",
         "type": "object"
       }
     },
@@ -2969,7 +4018,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AccountFreezeResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -3385,7 +4436,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WebhookSummaryResponse"
+                  },
+                  "title": "Response List Webhooks Api V1 Admin Webhooks Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -3445,7 +4502,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookCreateResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -3506,7 +4565,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeleteResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -3577,7 +4638,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WebhookDeliveryResponse"
+                  },
+                  "title": "Response List Webhook Deliveries Api V1 Admin Webhooks  Webhook Id  Deliveries Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -3599,6 +4666,86 @@
           }
         ],
         "summary": "List Webhook Deliveries",
+        "tags": [
+          "Core-Banking Webhooks"
+        ]
+      }
+    },
+    "/api/v1/admin/webhooks/{webhook_id}/rotate-secret": {
+      "post": {
+        "operationId": "rotate_webhook_secret_api_v1_admin_webhooks__webhook_id__rotate_secret_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WebhookRotateSecretRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookRotateSecretResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Rotate webhook HMAC signing secret with dual-secret grace window",
         "tags": [
           "Core-Banking Webhooks"
         ]
@@ -3638,7 +4785,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTestResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -4848,7 +5997,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIKeyListResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -4908,7 +6059,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIKeyCreateResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -4960,7 +6113,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIKeyScopesResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -5021,7 +6176,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIKeyRevokeResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -5099,7 +6256,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/APIKeyCreateResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -7595,7 +8754,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UserListItemResponse"
+                  },
+                  "title": "Response List Users Api V1 Auth Users Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -8968,7 +10133,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CaseUpdateResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -9110,7 +10277,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CaseNoteResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -9181,7 +10350,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CaseReassignResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -11167,7 +12338,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncJobListResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -11244,7 +12417,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncJobEnqueueResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -11306,7 +12481,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncJobDetailResponse"
+                }
               }
             },
             "description": "Successful Response"

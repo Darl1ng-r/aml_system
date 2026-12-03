@@ -960,6 +960,19 @@ class ScopeChecker:
                     detail=f"API key lacks required scope '{self.required_scope}'.",
                     headers={"WWW-Authenticate": "X-API-Key"},
                 )
+
+            signing_secret = identity.pop("_signing_secret", None)
+            has_sig_header = bool(request is not None and request.headers.get("x-sentinel-signature-256"))
+            if identity.get("require_signing") or has_sig_header:
+                from services.request_signing import verify_signed_api_request
+
+                await verify_signed_api_request(
+                    request=request,
+                    signing_secret=signing_secret,
+                    tenant_id=str(identity.get("tenant_id", "")),
+                    key_id=str(identity.get("id", "")),
+                )
+
             from observability.middleware import tenant_id_var, user_id_var
 
             user_id_var.set(str(identity.get("id", "")))

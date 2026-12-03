@@ -12,12 +12,13 @@ import unicodedata
 
 import rapidfuzz
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from config import SANCTIONS_INDEX
 from database.elasticsearch_db import get_async_elasticsearch_client
 from observability.sanitizer import sanitize_text
 from repositories.ops_repo import query_pep_entities_pg_repo
+from schemas.base import StrictBaseModel
 from services.auth import ScopeChecker, enforce_tenant_data_scope
 from services.rate_limiter import RateLimiter
 
@@ -26,7 +27,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/screening", tags=["Screening"])
 
 
-class ScreeningRequest(BaseModel):
+class ScreeningRequest(StrictBaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     date_of_birth: str | None = Field(None, max_length=10, pattern=r"^\d{4}-\d{2}-\d{2}$")
     threshold: float = Field(0.80, ge=0.50, le=1.00)
@@ -436,7 +437,7 @@ async def search_sanctions_and_pep(
         raise HTTPException(status_code=500, detail="Screening query failed.")
 
 
-class LiveAdverseMediaRequest(BaseModel):
+class LiveAdverseMediaRequest(StrictBaseModel):
     subject_name: str = Field(..., min_length=2, max_length=200)
     country: str | None = Field(default=None, max_length=64)
     entity_type: str | None = Field(default=None, pattern=r"^(INDIVIDUAL|CORPORATE)$")

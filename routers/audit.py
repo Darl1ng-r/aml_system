@@ -19,7 +19,6 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi import status as _status
-from pydantic import BaseModel
 from pydantic import Field as _Field
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
@@ -37,6 +36,7 @@ from repositories.audit_repo import (
     revoke_auditor_room_atomic,
     validate_and_touch_auditor_room_repo,
 )
+from schemas.base import StrictBaseModel
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.examiner_packet import (
     build_signed_examiner_packet,
@@ -381,7 +381,7 @@ async def get_audit_log_detail(
 
 # ── P2-3: Cryptographically Signed Examiner Packet & Time-Boxed Auditor Rooms ──
 
-class AuditorRoomCreateRequest(BaseModel):
+class AuditorRoomCreateRequest(StrictBaseModel):
     room_name: str = _Field(..., min_length=3, max_length=180)
     examiner_org: str = _Field(default="Regulatory Examiner", min_length=2, max_length=180)
     allowed_case_ids: list[str] = _Field(..., min_length=1, max_length=50)

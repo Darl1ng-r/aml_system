@@ -12,7 +12,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.sanitizer import sanitize_text
@@ -26,6 +26,8 @@ from repositories.case_repo import (
     reassign_case_atomic,
     update_case_atomic,
 )
+from schemas.base import StrictBaseModel
+from schemas.responses import CaseNoteResponse, CaseReassignResponse, CaseUpdateResponse
 from services.auth import RoleChecker, ScopeChecker, enforce_tenant_data_scope
 from services.http_cache import build_conditional_json_response
 from services.idempotency import run_idempotent_operation
@@ -40,7 +42,7 @@ _DEFAULT_REQUEST: Request = cast(Request, None)
 _DEFAULT_RESPONSE: Response = cast(Response, None)
 
 
-class CaseCreateRequest(BaseModel):
+class CaseCreateRequest(StrictBaseModel):
     title: str = Field(..., min_length=3, max_length=200)
     priority: str = Field("MEDIUM", pattern=r"^(LOW|MEDIUM|HIGH|CRITICAL)$")
     subject_account_id: str | None = Field(None, max_length=64)
@@ -58,7 +60,7 @@ class CaseCreateRequest(BaseModel):
         return sanitize_text(v) if v else None
 
 
-class CaseUpdateRequest(BaseModel):
+class CaseUpdateRequest(StrictBaseModel):
     title: str | None = Field(None, min_length=3, max_length=200)
     priority: str | None = Field(None, pattern=r"^(LOW|MEDIUM|HIGH|CRITICAL)$")
     status: str | None = Field(None, pattern=r"^(OPEN|INVESTIGATING|PENDING_EDD|PENDING_SAR)$")
@@ -71,7 +73,7 @@ class CaseUpdateRequest(BaseModel):
         return sanitize_text(v) if v else None
 
 
-class CaseNoteRequest(BaseModel):
+class CaseNoteRequest(StrictBaseModel):
     note: str = Field(..., min_length=2, max_length=2000)
 
     @field_validator("note", mode="before")
@@ -80,7 +82,7 @@ class CaseNoteRequest(BaseModel):
         return sanitize_text(v)
 
 
-class CaseCloseRequest(BaseModel):
+class CaseCloseRequest(StrictBaseModel):
     closure_reason: str = Field(..., pattern=r"^(FALSE_POSITIVE|SAR_FILED|LAW_ENFORCEMENT_REFERRAL|CLOSED_CLEARED)$")
     closing_notes: str = Field(..., min_length=3, max_length=2000)
 
@@ -90,7 +92,7 @@ class CaseCloseRequest(BaseModel):
         return sanitize_text(v)
 
 
-class CaseCorrelateRequest(BaseModel):
+class CaseCorrelateRequest(StrictBaseModel):
     alert_ids: list[str] = Field(..., min_length=1, max_length=100)
     window_days: int = Field(default=7, ge=1, le=90)
 
@@ -252,7 +254,7 @@ async def get_case_detail(
     return build_conditional_json_response(request, payload, etag=etag)
 
 
-@router.post("/{id}/notes")
+@router.post("/{id}/notes", response_model=CaseNoteResponse)
 async def add_case_note(
     id: str,
     payload: CaseNoteRequest,
@@ -307,7 +309,7 @@ def _build_case_updates(payload: CaseUpdateRequest) -> tuple[list[str], list[Any
     return updates, params, p_idx
 
 
-class CaseReassignRequest(BaseModel):
+class CaseReassignRequest(StrictBaseModel):
     assignee_id: str = Field(..., min_length=36, max_length=36)
     reason: str = Field(..., min_length=5, max_length=500)
 
@@ -317,7 +319,7 @@ class CaseReassignRequest(BaseModel):
         return sanitize_text(str(v or "").strip())
 
 
-@router.patch("/{id}")
+@router.patch("/{id}", response_model=CaseUpdateResponse)
 async def update_case(
     id: str,
     payload: CaseUpdateRequest,
@@ -352,7 +354,7 @@ async def update_case(
     return result
 
 
-@router.post("/{id}/reassign", summary="Explicitly reassign a case for PTO/workload handover (WORM-audited)")
+@router.post("/{id}/reassign", response_model=CaseReassignResponse, summary="Explicitly reassign a case for PTO/workload handover (WORM-audited)")
 async def reassign_case(
     id: str,
     payload: CaseReassignRequest,

@@ -12,7 +12,7 @@ import uuid
 from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.sanitizer import sanitize_text
@@ -24,6 +24,8 @@ from repositories.account_repo import (
     unfreeze_account_atomic,
     verify_account_cip_atomic,
 )
+from schemas.base import StrictBaseModel
+from schemas.responses import AccountFreezeResponse
 from services.audit import record_audit_event_tx
 from services.auth import PermissionChecker, RoleChecker, enforce_tenant_data_scope
 from services.idempotency import run_idempotent_operation
@@ -47,7 +49,7 @@ edd_router = APIRouter(prefix="/api/v1/edd", tags=["Enhanced Due Diligence"])
 _DEFAULT_REQUEST: Request = cast(Request, None)
 
 
-class CIPVerifyRequest(BaseModel):
+class CIPVerifyRequest(StrictBaseModel):
     document_type: str = Field(..., pattern=r"^(PASSPORT|NATIONAL_ID|DRIVERS_LICENSE|CORPORATE_REGISTRY)$")
     document_number: str = Field(..., min_length=3, max_length=50)
     verification_method: str = Field("DOC_SCAN", max_length=50)
@@ -59,7 +61,7 @@ class CIPVerifyRequest(BaseModel):
         return sanitize_text(v) if v else None
 
 
-class AccountFreezeRequest(BaseModel):
+class AccountFreezeRequest(StrictBaseModel):
     reason: str = Field(..., min_length=5, max_length=500)
     freezing_order_ref: str | None = Field(None, max_length=100)
 
@@ -69,7 +71,7 @@ class AccountFreezeRequest(BaseModel):
         return sanitize_text(v) if v else None
 
 
-class EDDCreateRequest(BaseModel):
+class EDDCreateRequest(StrictBaseModel):
     account_id: str
     case_id: str | None = None
     trigger_reason: str = Field(..., pattern=r"^(PEP_HIT|HIGH_RISK_JURISDICTION|SUSPICIOUS_TURNOVER|MANUAL_ESCALATION)$")
@@ -82,7 +84,7 @@ class EDDCreateRequest(BaseModel):
         return sanitize_text(v) if v else None
 
 
-class EDDDecisionRequest(BaseModel):
+class EDDDecisionRequest(StrictBaseModel):
     decision: str = Field(..., pattern=r"^(APPROVED|RESTRICTED|EXIT_RELATIONSHIP)$")
     notes: str = Field(..., min_length=5, max_length=2000)
 
@@ -132,7 +134,7 @@ async def verify_account_cip(
 
 # ── Immediate Account Freezing (GAP-7) ─────────────────────────────────────────
 
-@router.post("/{id}/freeze")
+@router.post("/{id}/freeze", response_model=AccountFreezeResponse)
 async def freeze_account(
     id: str,
     payload: AccountFreezeRequest,

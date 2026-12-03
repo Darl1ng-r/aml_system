@@ -8,8 +8,9 @@ on alerts and cases to prevent multi-analyst collision.
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import Field
 
+from schemas.base import StrictBaseModel
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.locking import (
     DEFAULT_LOCK_TTL_SECONDS,
@@ -32,11 +33,11 @@ def _validate_resource_uuid(resource_id: str) -> str:
         raise HTTPException(status_code=400, detail="Invalid resource_id UUID format.")
 
 
-class LockAcquireRequest(BaseModel):
+class LockAcquireRequest(StrictBaseModel):
     ttl_seconds: int | None = Field(DEFAULT_LOCK_TTL_SECONDS, ge=30, le=1800)
 
 
-class LockRefreshRequest(BaseModel):
+class LockRefreshRequest(StrictBaseModel):
     lock_token: str | None = None
     ttl_seconds: int | None = Field(DEFAULT_LOCK_TTL_SECONDS, ge=30, le=1800)
 

@@ -10,7 +10,7 @@ import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.logging import log_audit_event
@@ -22,6 +22,7 @@ from repositories.customer_privacy_repo import (
     list_legal_holds_repo,
     release_legal_hold_repo,
 )
+from schemas.base import StrictBaseModel
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.rate_limiter import RateLimiter
 
@@ -30,14 +31,14 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/privacy", tags=["Data Privacy & Legal Holds"])
 
 
-class LegalHoldCreate(BaseModel):
+class LegalHoldCreate(StrictBaseModel):
     account_id: str
     case_id: str | None = None
     reference_number: str = Field(..., min_length=3, max_length=100)
     reason: str = Field(..., min_length=5, max_length=1000)
 
 
-class ErasureRequest(BaseModel):
+class ErasureRequest(StrictBaseModel):
     account_number: str = Field(..., min_length=3, max_length=100)
     reason: str = Field(..., min_length=5, max_length=500)
 

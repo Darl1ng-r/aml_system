@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from domain.money import InvalidMoneyError, parse_decimal_amount
@@ -22,6 +22,7 @@ from repositories.compliance_config_repo import (
     fetch_risk_appetite_repo,
     upsert_risk_appetite_atomic,
 )
+from schemas.base import StrictBaseModel
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.http_cache import build_conditional_json_response
 from services.idempotency import run_idempotent_operation
@@ -51,7 +52,7 @@ _DEFAULT_APPETITE = {
 _tenant_appetite_cache: dict[str, dict[str, Any]] = {}
 
 
-class RiskAppetiteConfig(BaseModel):
+class RiskAppetiteConfig(StrictBaseModel):
     jurisdiction_risk_multiplier: float = Field(default=1.5, ge=1.0, le=5.0)
     high_risk_jurisdictions: list[str] = Field(
         default=["RU", "IR", "KP", "SY", "MM", "YE", "VE"],

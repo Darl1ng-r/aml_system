@@ -51,9 +51,144 @@ def sign_webhook_payload(secret: str, timestamp: str, raw_body: bytes) -> str:
     return f"sha256={digest}"
 
 
-def verify_webhook_signature(secret: str, timestamp: str, raw_body: bytes, signature_header: str) -> bool:
-    expected = sign_webhook_payload(secret, timestamp, raw_body)
-    return hmac.compare_digest(expected, signature_header or "")
+def build_webhook_signature_header(
+    primary_secret: str,
+    timestamp: str,
+    raw_body: bytes,
+    *,
+    previous_secret: str | None = None,
+) -> str:
+    """Builds single or dual-secret comma-separated `X-Sentinel-Signature-256` header during rotation grace."""
+    sigs = [sign_webhook_payload(primary_secret, timestamp, raw_body)]
+    if previous_secret:
+        sigs.append(sign_webhook_payload(previous_secret, timestamp, raw_body))
+    return ",".join(sigs)
+
+
+def verify_webhook_signature(
+    secret: str | list[str] | tuple[str, ...],
+    timestamp: str,
+    raw_body: bytes,
+    signature_header: str,
+    *,
+    tolerance_seconds: int | None = 300,
+    now_epoch: int | None = None,
+) -> bool:
+    """
+    Verifies HMAC-SHA256 webhook signature(s) with strict timestamp replay-window protection
+    and multi-secret rotation support.
+    - Rejects non-numeric, expired, or future-skewed timestamps outside `±tolerance_seconds`.
+    - Supports both single `sha256=<hex>` and dual comma-separated `sha256=<cur>,sha256=<prev>`.
+    """
+    if not secret or not signature_header or not timestamp:
+        return False
+
+    try:
+        ts_val = int(str(timestamp).strip())
+    except ValueError:
+        return False
+
+    if tolerance_seconds is not None and tolerance_seconds >= 0:
+        current = int(now_epoch) if now_epoch is not None else int(time.time())
+        if abs(current - ts_val) > int(tolerance_seconds):
+            return False
+
+    candidate_secrets = [secret] if isinstance(secret, str) else [s for s in secret if s]
+    candidate_sigs = [s.strip() for s in str(signature_header).split(",") if s.strip()]
+    if not candidate_secrets or not candidate_sigs:
+        return False
+
+    for sec in candidate_secrets:
+        expected = sign_webhook_payload(sec, str(timestamp).strip(), raw_body)
+        for provided in candidate_sigs:
+            if hmac.compare_digest(expected, provided):
+                return True
+    return False
+
+
+_LOCAL_WEBHOOK_DELIVERY_CACHE: dict[str, float] = {}
+
+
+async def verify_inbound_webhook_request(
+    *,
+    raw_body: bytes,
+    timestamp_header: str | None,
+    signature_header: str | None,
+    delivery_id_header: str | None,
+    secrets_to_check: str | list[str],
+    tenant_id: str = "global",
+    tolerance_seconds: int | None = None,
+) -> None:
+    """
+    Reusable inbound webhook authenticator enforcing:
+      1. Strict HMAC-SHA256 verification over raw bytes + timestamp (supports dual-secret grace)
+      2. Timestamp freshness window (±300s default)
+      3. Atomic Redis `SET NX` replay deduplication on `X-Sentinel-Delivery-ID`
+    Raises HTTPException(401/409) on verification failure or replay detection.
+    """
+    from fastapi import HTTPException, status
+
+    from config import settings
+
+    eff_tol = (
+        tolerance_seconds
+        if tolerance_seconds is not None
+        else max(30, int(getattr(settings, "webhook_signature_tolerance_seconds", 300)))
+    )
+    if not timestamp_header or not signature_header:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing X-Sentinel-Timestamp or X-Sentinel-Signature-256 webhook headers.",
+        )
+    if not verify_webhook_signature(
+        secrets_to_check,
+        timestamp_header,
+        raw_body,
+        signature_header,
+        tolerance_seconds=eff_tol,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired webhook HMAC-SHA256 signature.",
+        )
+
+    delivery_id = (delivery_id_header or "").strip()
+    if delivery_id:
+        replay_key = f"webhook:replay:{tenant_id}:{delivery_id}"
+        ttl_s = max(eff_tol * 2, 600)
+        claimed = False
+        used_redis = False
+        try:
+            from database.redis_db import get_async_redis_client
+
+            redis = await get_async_redis_client()
+            if redis is not None:
+                used_redis = True
+                claimed = bool(await redis.set(replay_key, "1", nx=True, ex=ttl_s))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Redis webhook replay store unavailable: %s", exc)
+            if getattr(settings, "is_hardened", settings.is_production):
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Webhook replay protection unavailable (fail-closed).",
+                )
+
+        if not used_redis:
+            now_ts = time.time()
+            if len(_LOCAL_WEBHOOK_DELIVERY_CACHE) > 5000:
+                _LOCAL_WEBHOOK_DELIVERY_CACHE.clear()
+            exp = _LOCAL_WEBHOOK_DELIVERY_CACHE.get(replay_key)
+            if exp is not None and exp > now_ts:
+                claimed = False
+            else:
+                _LOCAL_WEBHOOK_DELIVERY_CACHE[replay_key] = now_ts + ttl_s
+                claimed = True
+
+        if not claimed:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Duplicate X-Sentinel-Delivery-ID detected; replayed webhook rejected.",
+            )
 
 
 async def enqueue_webhook_event_tx(
@@ -99,8 +234,19 @@ async def deliver_single_webhook(
     event_type: str,
     envelope: dict[str, Any],
     correlation_id: str | None = None,
+    previous_secret_plain: str | None = None,
 ) -> tuple[bool, int | None, str | None]:
-    """Validates SSRF safety, signs payload, sends HTTP POST, and records delivery row."""
+    """Validates SSRF safety & envelope JSON Schema, signs payload (dual-secret if rotating), and delivers HTTP POST."""
+    from services.json_schema import WEBHOOK_ENVELOPE_SCHEMA, JSONSchemaValidationError, validate_against_schema
+
+    try:
+        validate_against_schema(envelope, WEBHOOK_ENVELOPE_SCHEMA)
+    except JSONSchemaValidationError as schema_err:
+        err_msg = f"Webhook envelope JSON schema validation failed: {schema_err}"
+        logger.warning(err_msg)
+        await _record_delivery(tenant_id, webhook_id, event_type, envelope, "FAILED_SCHEMA", None, err_msg)
+        return False, None, err_msg
+
     try:
         safe_url = validate_siem_destination_url(url)
     except ValueError as ssrf_err:
@@ -110,13 +256,21 @@ async def deliver_single_webhook(
         return False, None, err_msg
 
     ts = str(int(time.time()))
+    delivery_id = str(envelope.get("event_id") or uuid.uuid4())
     raw_body = json.dumps(envelope, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    signature = sign_webhook_payload(secret_plain, ts, raw_body)
+    signature = build_webhook_signature_header(
+        secret_plain,
+        ts,
+        raw_body,
+        previous_secret=previous_secret_plain,
+    )
 
     headers = {
         "Content-Type": "application/json",
         "User-Agent": "AML-Sentinel-Webhooks/1.0",
         "X-Sentinel-Event": event_type,
+        "X-Sentinel-Delivery-ID": delivery_id,
+        "X-Sentinel-Signature-Version": "v1",
         "X-Sentinel-Timestamp": ts,
         "X-Sentinel-Signature-256": signature,
     }
@@ -211,7 +365,7 @@ async def dispatch_webhook_outbox_event(event: dict[str, Any]) -> tuple[bool, st
         async with get_async_db_conn(tenant_id=str(tenant_id)) as conn:
             hooks = await conn.fetch(
                 """
-                SELECT id, url, signing_secret_enc
+                SELECT id, url, signing_secret_enc, previous_secret_enc, previous_secret_expires_at
                 FROM tenant_webhooks
                 WHERE enabled = TRUE
                   AND ($1 = ANY(subscribed_events) OR '*' = ANY(subscribed_events));
@@ -252,6 +406,15 @@ async def dispatch_webhook_outbox_event(event: dict[str, Any]) -> tuple[bool, st
         except Exception as dec_err:  # noqa: BLE001
             logger.debug("Webhook signing secret decryption failed for %s: %s", hook_id_str, dec_err)
             secret_plain = ""
+        previous_secret_plain: str | None = None
+        prev_exp = hook.get("previous_secret_expires_at") if hasattr(hook, "get") else None
+        prev_enc = hook.get("previous_secret_enc") if hasattr(hook, "get") else None
+        if prev_enc and prev_exp and prev_exp > datetime.now(UTC):
+            try:
+                previous_secret_plain = decrypt_pii(prev_enc, tenant_id=str(tenant_id)) or None
+            except Exception as prev_err:  # noqa: BLE001
+                logger.debug("Previous webhook secret decryption skipped for %s: %s", hook_id_str, prev_err)
+
         ok, _, err = await deliver_single_webhook(
             webhook_id=hook_id_str,
             tenant_id=str(tenant_id),
@@ -260,6 +423,7 @@ async def dispatch_webhook_outbox_event(event: dict[str, Any]) -> tuple[bool, st
             event_type=event_type,
             envelope=envelope,
             correlation_id=correlation_id,
+            previous_secret_plain=previous_secret_plain,
         )
         if not ok and err:
             errors.append(f"{hook['id']}: {err}")

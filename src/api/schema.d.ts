@@ -13,14 +13,67 @@ export interface Schemas {
   APIKeyCreateRequest: {
     expires_in_days?: number | null;
     name: string;
+    require_signing?: boolean | null;
     scopes: string[];
+  };
+  APIKeyCreateResponse: {
+    api_key: string;
+    created_at: string;
+    expires_at?: string | null;
+    id: string;
+    is_active: boolean;
+    key_prefix: string;
+    name: string;
+    require_signing?: boolean;
+    rotated_from_id?: string | null;
+    scopes: string[];
+    signing_secret?: string | null;
+    tenant_id: string;
+    warning: string;
+  };
+  APIKeyListResponse: {
+    items: Schemas['APIKeySummaryResponse'][];
+    total: number;
+  };
+  APIKeyRevokeResponse: {
+    id: string;
+    key_prefix: string;
+    name: string;
+    revoked_at?: string | null;
+    scopes: string[];
+    status: string;
   };
   APIKeyRotateRequest: {
     expires_in_days?: number | null;
+    require_signing?: boolean | null;
+  };
+  APIKeyScopesResponse: {
+    allowed_scopes: string[];
+  };
+  APIKeySummaryResponse: {
+    created_at: string;
+    created_by?: string | null;
+    expires_at?: string | null;
+    id: string;
+    is_active: boolean;
+    key_prefix: string;
+    last_used_at?: string | null;
+    name: string;
+    require_signing?: boolean;
+    revoked_at?: string | null;
+    scopes: string[];
+    tenant_id: string;
   };
   AccountFreezeRequest: {
     freezing_order_ref?: string | null;
     reason: string;
+  };
+  AccountFreezeResponse: {
+    account_id: string;
+    freezing_order_ref?: string | null;
+    frozen_reason?: string | null;
+    message: string;
+    status: string;
   };
   AlertAction: {
     action: string;
@@ -42,6 +95,36 @@ export interface Schemas {
   AsyncJobCreateRequest: {
     job_type: string;
     payload?: Record<string, unknown>;
+  };
+  AsyncJobDetailResponse: {
+    artifact_filename?: string | null;
+    attempts?: number | null;
+    completed_at?: string | null;
+    created_at?: string | null;
+    download_url?: string | null;
+    error_message?: string | null;
+    job_id: string;
+    job_type: string;
+    payload?: Record<string, unknown> | null;
+    requested_by?: string | null;
+    requested_role?: string | null;
+    result_summary?: Record<string, unknown> | null;
+    status: string;
+    tenant_id?: string | null;
+    updated_at?: string | null;
+  };
+  AsyncJobEnqueueResponse: {
+    deduplicated: boolean;
+    job_id: string;
+    job_type: string;
+    status: string;
+    status_url: string;
+    topic: string;
+  };
+  AsyncJobListResponse: {
+    has_more: boolean;
+    items: Record<string, unknown>[];
+    next_cursor?: string | null;
   };
   AuditorRoomCreateRequest: {
     allowed_case_ids: string[];
@@ -96,8 +179,19 @@ export interface Schemas {
   CaseNoteRequest: {
     note: string;
   };
+  CaseNoteResponse: {
+    message: string;
+    note_id: string;
+  };
   CaseReassignRequest: {
     assignee_id: string;
+    reason: string;
+  };
+  CaseReassignResponse: {
+    assigned_to: string;
+    assigned_username: string;
+    case_id: string;
+    message: string;
     reason: string;
   };
   CaseUpdateRequest: {
@@ -106,6 +200,12 @@ export interface Schemas {
     priority?: string | null;
     status?: string | null;
     title?: string | null;
+  };
+  CaseUpdateResponse: {
+    case_id: string;
+    etag: string;
+    message: string;
+    status: string;
   };
   CorporateOnboard: {
     account_number: string;
@@ -368,6 +468,14 @@ export interface Schemas {
     ownership_percentage: number;
     tax_id: string;
   };
+  UserListItemResponse: {
+    created_at?: string;
+    id: string;
+    mfa_enabled?: boolean;
+    role: string;
+    tenant_id?: string | null;
+    username: string;
+  };
   UserProvision: {
     password: string;
     role?: string;
@@ -392,6 +500,56 @@ export interface Schemas {
     subscribed_events?: string[];
     url: string;
   };
+  WebhookCreateResponse: {
+    enabled: boolean;
+    id: string;
+    name: string;
+    signing_secret: string;
+    subscribed_events: string[];
+    url: string;
+    warning: string;
+  };
+  WebhookDeleteResponse: {
+    id: string;
+    status: string;
+  };
+  WebhookDeliveryResponse: {
+    attempts?: number | null;
+    created_at?: string | null;
+    delivered_at?: string | null;
+    event_type: string;
+    http_status?: number | null;
+    id: string;
+    last_error?: string | null;
+    status: string;
+  };
+  WebhookRotateSecretRequest: {
+    grace_period_hours?: number;
+  };
+  WebhookRotateSecretResponse: {
+    grace_period_hours: number;
+    id: string;
+    previous_secret_expires_at: string;
+    signing_secret: string;
+    warning: string;
+  };
+  WebhookSummaryResponse: {
+    created_at?: string | null;
+    created_by: string;
+    enabled: boolean;
+    has_active_rotation_grace?: boolean;
+    id: string;
+    name: string;
+    previous_secret_expires_at?: string | null;
+    subscribed_events: string[];
+    url: string;
+  };
+  WebhookTestResponse: {
+    delivered: boolean;
+    error?: string | null;
+    http_status?: number | null;
+    target_url: string;
+  };
 }
 
 export type ApiEndpoints = {
@@ -413,6 +571,7 @@ export type ApiEndpoints = {
   "/api/v1/admin/webhooks": "GET" | "POST";
   "/api/v1/admin/webhooks/{webhook_id}": "DELETE";
   "/api/v1/admin/webhooks/{webhook_id}/deliveries": "GET";
+  "/api/v1/admin/webhooks/{webhook_id}/rotate-secret": "POST";
   "/api/v1/admin/webhooks/{webhook_id}/test": "POST";
   "/api/v1/alerts": "GET" | "PATCH";
   "/api/v1/alerts/bulk-action": "POST";

@@ -8,8 +8,9 @@ integrations (Splunk HEC, Logstash, Datadog, RFC 5424 Syslog).
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, HttpUrl
+from pydantic import HttpUrl
 
+from schemas.base import StrictBaseModel
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.rate_limiter import RateLimiter
 from services.siem_forwarder import siem_service, validate_siem_destination_url
@@ -19,14 +20,14 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/admin/siem", tags=["SIEM Forwarder"])
 
 
-class SiemConfigRequest(BaseModel):
+class SiemConfigRequest(StrictBaseModel):
     enabled: bool = True
     destination_url: HttpUrl
     auth_token: str | None = None
     format: str | None = "SPLUNK_HEC"
 
 
-class SiemTestRequest(BaseModel):
+class SiemTestRequest(StrictBaseModel):
     destination_url: HttpUrl | None = None
     auth_token: str | None = None
 

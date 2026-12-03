@@ -80,13 +80,19 @@ def test_p0_1_travel_rule_multicurrency_thresholds():
 
 # ── P0-2: Signed Outbound Core-Banking Webhooks & Persisted SIEM ───────────────
 def test_p0_2_webhook_hmac_signature_roundtrip():
+    import time
+
     secret = "whsec_test_secret_12345"
-    ts = "1795180000"
+    ts = str(int(time.time()))
     body = b'{"event_type":"ACCOUNT_FROZEN","account_id":"123"}'
     sig = sign_webhook_payload(secret, ts, body)
     assert sig.startswith("sha256=")
     assert verify_webhook_signature(secret, ts, body, sig) is True
     assert verify_webhook_signature(secret, ts, body + b"x", sig) is False
+    # Stale timestamp outside replay window is strictly rejected
+    stale_ts = "1795180000"
+    stale_sig = sign_webhook_payload(secret, stale_ts, body)
+    assert verify_webhook_signature(secret, stale_ts, body, stale_sig) is False
 
 
 @pytest.mark.anyio

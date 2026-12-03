@@ -22,6 +22,10 @@ static_resources:
           codec_type: AUTO
           use_remote_address: true
           xff_num_trusted_hops: 1
+          request_headers_timeout: 5s
+          stream_idle_timeout: 70s
+          common_http_protocol_options:
+            max_headers_count: 100
           server_header_transformation: PASS_THROUGH
           route_config:
             name: aml_route_config
@@ -168,12 +172,89 @@ static_resources:
                       value: "${INTERNAL_GATEWAY_SECRET}"
                     append: false
 
-              # 6. Fallback Route to Core AML Application
+              # 5b. Extended-Timeout Compliance Export, Network Graph & Backtest Routes (65s >= FastAPI 60s)
+              - match:
+                  prefix: "/api/v1/alerts/export"
+                route:
+                  cluster: aml_monolith
+                  timeout: 65s
+                  request_headers_to_remove:
+                  - "x-user-id"
+                  - "x-tenant-id"
+                  - "x-user-roles"
+                  - "x-user-name"
+                  - "x-mfa-verified"
+                  - "x-internal-gateway-token"
+                  - "x-real-ip"
+                  request_headers_to_add:
+                  - header:
+                      key: "x-internal-gateway-token"
+                      value: "${INTERNAL_GATEWAY_SECRET}"
+                    append: false
+
+              - match:
+                  prefix: "/api/v1/audit/examiner-packet"
+                route:
+                  cluster: aml_monolith
+                  timeout: 65s
+                  request_headers_to_remove:
+                  - "x-user-id"
+                  - "x-tenant-id"
+                  - "x-user-roles"
+                  - "x-user-name"
+                  - "x-mfa-verified"
+                  - "x-internal-gateway-token"
+                  - "x-real-ip"
+                  request_headers_to_add:
+                  - header:
+                      key: "x-internal-gateway-token"
+                      value: "${INTERNAL_GATEWAY_SECRET}"
+                    append: false
+
+              - match:
+                  prefix: "/api/v1/network"
+                route:
+                  cluster: aml_monolith
+                  timeout: 65s
+                  request_headers_to_remove:
+                  - "x-user-id"
+                  - "x-tenant-id"
+                  - "x-user-roles"
+                  - "x-user-name"
+                  - "x-mfa-verified"
+                  - "x-internal-gateway-token"
+                  - "x-real-ip"
+                  request_headers_to_add:
+                  - header:
+                      key: "x-internal-gateway-token"
+                      value: "${INTERNAL_GATEWAY_SECRET}"
+                    append: false
+
+              - match:
+                  prefix: "/api/v1/rules"
+                route:
+                  cluster: aml_monolith
+                  timeout: 65s
+                  request_headers_to_remove:
+                  - "x-user-id"
+                  - "x-tenant-id"
+                  - "x-user-roles"
+                  - "x-user-name"
+                  - "x-mfa-verified"
+                  - "x-internal-gateway-token"
+                  - "x-real-ip"
+                  request_headers_to_add:
+                  - header:
+                      key: "x-internal-gateway-token"
+                      value: "${INTERNAL_GATEWAY_SECRET}"
+                    append: false
+
+              # 6. Fallback Route to Core AML Application (25s > FastAPI 20s default deadline)
               - match:
                   prefix: "/"
                 route:
                   cluster: aml_monolith
-                  timeout: 15s
+                  timeout: 25s
                   request_headers_to_remove:
                   - "x-user-id"
                   - "x-tenant-id"

@@ -14,8 +14,13 @@ metadata:
     # P1-02: Align ingress body cap (26m) with 25 MB evidence upload ceiling
     nginx.ingress.kubernetes.io/proxy-body-size: "26m"
     nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "35"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "35"
+    # Section 3: Align Ingress read/send timeouts (65s) with Envoy (65s) and FastAPI extended routes (60s)
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "65"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "65"
+    # In-cluster ModSecurity + OWASP CRS WAF fallback (defense-in-depth behind Cloudflare Edge WAF)
+    nginx.ingress.kubernetes.io/enable-modsecurity: "true"
+    nginx.ingress.kubernetes.io/enable-owasp-core-rules: "true"
+    nginx.ingress.kubernetes.io/modsecurity-transaction-id: "$request_id"
     nginx.ingress.kubernetes.io/use-forwarded-headers: "true"
     cert-manager.io/cluster-issuer: "letsencrypt-prod"
     nginx.ingress.kubernetes.io/limit-rps: "50"

@@ -1,8 +1,8 @@
 """
-Core-Banking Outbound Webhooks Administration Router (P0-2)
-===========================================================
-Thin HTTP controller for registering, testing, auditing, and removing
-HMAC-SHA256 signed outbound webhooks.
+Core-Banking Outbound Webhooks Administration Router (P0-2 / Section 3 API Security)
+====================================================================================
+Thin HTTP controller for registering, rotating secrets (zero-downtime dual-secret
+grace period), testing, auditing, and removing HMAC-SHA256 signed outbound webhooks.
 All PostgreSQL SQL lives in `repositories/ops_repo.py`.
 """
 
@@ -11,7 +11,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import Field, HttpUrl
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.logging import log_audit_event
@@ -22,7 +22,18 @@ from repositories.ops_repo import (
     fetch_webhook_for_test_repo,
     list_webhook_deliveries_repo,
     list_webhooks_repo,
+    rotate_webhook_secret_atomic,
 )
+from schemas.base import StrictBaseModel
+from schemas.responses import (
+    WebhookCreateResponse,
+    WebhookDeleteResponse,
+    WebhookDeliveryResponse,
+    WebhookRotateSecretResponse,
+    WebhookSummaryResponse,
+    WebhookTestResponse,
+)
+from services.abac import enforce_step_up_auth
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.encryption import decrypt_pii, encrypt_pii
 from services.rate_limiter import RateLimiter
@@ -38,7 +49,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/admin/webhooks", tags=["Core-Banking Webhooks"])
 
 
-class WebhookCreateRequest(BaseModel):
+class WebhookCreateRequest(StrictBaseModel):
     name: str = Field(..., min_length=2, max_length=150)
     url: HttpUrl
     subscribed_events: list[str] = Field(
@@ -48,7 +59,11 @@ class WebhookCreateRequest(BaseModel):
     enabled: bool = True
 
 
-@router.get("")
+class WebhookRotateSecretRequest(StrictBaseModel):
+    grace_period_hours: int = Field(default=24, ge=1, le=168)
+
+
+@router.get("", response_model=list[WebhookSummaryResponse])
 async def list_webhooks(
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
@@ -58,6 +73,7 @@ async def list_webhooks(
         tenant_id=str(tenant_id),
         read_conn_factory=get_async_db_read_conn,
     )
+    now_utc = datetime.now(UTC)
     return [
         {
             "id": str(r["id"]),
@@ -67,12 +83,18 @@ async def list_webhooks(
             "enabled": bool(r["enabled"]),
             "created_by": r["created_by"],
             "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+            "has_active_rotation_grace": bool(
+                r.get("previous_secret_expires_at") and r["previous_secret_expires_at"] > now_utc
+            ),
+            "previous_secret_expires_at": (
+                r["previous_secret_expires_at"].isoformat() if r.get("previous_secret_expires_at") else None
+            ),
         }
         for r in rows
     ]
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("", status_code=status.HTTP_201_CREATED, response_model=WebhookCreateResponse)
 async def create_webhook(
     payload: WebhookCreateRequest,
     current_user: dict = Depends(RoleChecker(["ADMIN", "MLRO"])),
@@ -134,7 +156,51 @@ async def create_webhook(
     }
 
 
-@router.delete("/{webhook_id}")
+@router.post(
+    "/{webhook_id}/rotate-secret",
+    response_model=WebhookRotateSecretResponse,
+    summary="Rotate webhook HMAC signing secret with dual-secret grace window",
+)
+async def rotate_webhook_secret(
+    webhook_id: str,
+    payload: WebhookRotateSecretRequest | None = None,
+    current_user: dict = Depends(RoleChecker(["ADMIN", "MLRO"])),
+    _rate_limit=Depends(RateLimiter(limit=10, window=3600)),
+):
+    await enforce_step_up_auth(current_user)
+    try:
+        hook_uuid = uuid.UUID(webhook_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid webhook ID format.")
+
+    tenant_id = enforce_tenant_data_scope(current_user)
+    grace_hours = payload.grace_period_hours if payload else 24
+    new_secret = generate_webhook_secret()
+    new_enc = encrypt_pii(new_secret, tenant_id=str(tenant_id))
+    if not new_enc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to encrypt rotated webhook signing secret.",
+        )
+
+    rotated = await rotate_webhook_secret_atomic(
+        hook_uuid=hook_uuid,
+        tenant_id=str(tenant_id),
+        new_encrypted_secret=new_enc,
+        grace_period_hours=grace_hours,
+        current_user=current_user,
+        conn_factory=get_async_db_conn,
+    )
+    return {
+        "id": rotated["id"],
+        "signing_secret": new_secret,
+        "previous_secret_expires_at": rotated["previous_secret_expires_at"],
+        "grace_period_hours": grace_hours,
+        "warning": "Store this new signing_secret securely; both current and previous secrets remain valid during the grace window.",
+    }
+
+
+@router.delete("/{webhook_id}", response_model=WebhookDeleteResponse)
 async def delete_webhook(
     webhook_id: str,
     current_user: dict = Depends(RoleChecker(["ADMIN", "MLRO"])),
@@ -155,7 +221,7 @@ async def delete_webhook(
     return {"status": "DELETED", "id": webhook_id}
 
 
-@router.get("/{webhook_id}/deliveries")
+@router.get("/{webhook_id}/deliveries", response_model=list[WebhookDeliveryResponse])
 async def list_webhook_deliveries(
     webhook_id: str,
     limit: int = 50,
@@ -190,7 +256,7 @@ async def list_webhook_deliveries(
     ]
 
 
-@router.post("/{webhook_id}/test")
+@router.post("/{webhook_id}/test", response_model=WebhookTestResponse)
 async def test_webhook_delivery(
     webhook_id: str,
     current_user: dict = Depends(RoleChecker(["ADMIN", "MLRO"])),
@@ -211,6 +277,10 @@ async def test_webhook_delivery(
         raise HTTPException(status_code=404, detail="Webhook not found.")
 
     secret_plain = decrypt_pii(row["signing_secret_enc"], tenant_id=str(tenant_id)) or ""
+    prev_secret_plain = None
+    if row.get("previous_secret_enc") and row.get("previous_secret_expires_at") and row["previous_secret_expires_at"] > datetime.now(UTC):
+        prev_secret_plain = decrypt_pii(row["previous_secret_enc"], tenant_id=str(tenant_id)) or None
+
     envelope = {
         "event_id": str(uuid.uuid4()),
         "event_type": "WEBHOOK_TEST_PROBE",
@@ -225,6 +295,7 @@ async def test_webhook_delivery(
         secret_plain=secret_plain,
         event_type="WEBHOOK_TEST_PROBE",
         envelope=envelope,
+        previous_secret_plain=prev_secret_plain,
     )
     return {
         "delivered": ok,

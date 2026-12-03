@@ -101,6 +101,13 @@ class Settings(BaseSettings):
     step_up_auth_max_age_minutes: int = 15
     require_step_up_mfa: bool = False
     allow_sar_break_glass: bool = False
+    # Section 3: API Security (Request Signing, Webhooks, Versioning & Replay Windows)
+    request_signature_tolerance_seconds: int = 300
+    webhook_signature_tolerance_seconds: int = 300
+    api_version_header: str = "1.0"
+    api_deprecation_date: str = ""
+    api_sunset_date: str = ""
+    api_successor_url: str = ""
     # Outbound transactional security email transport ("log" dev/test only, "smtp", or "http")
     email_transport: str = ""
     smtp_host: str = ""

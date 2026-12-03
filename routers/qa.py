@@ -10,7 +10,7 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.logging import log_audit_event
@@ -20,6 +20,7 @@ from repositories.ops_repo import (
     fetch_qa_queue_repo,
     submit_qa_review_atomic,
 )
+from schemas.base import StrictBaseModel
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.notifications import create_notification
 from services.pkyc_and_qa import sample_closed_false_positives_for_qa
@@ -30,12 +31,12 @@ logger = logging.getLogger("aml.qa")
 router = APIRouter(prefix="/api/v1/qa", tags=["Quality Assurance (Four-Eyes Sampling)"])
 
 
-class QASampleRequest(BaseModel):
+class QASampleRequest(StrictBaseModel):
     sample_rate: float = Field(default=0.10, ge=0.01, le=1.0)
     max_samples: int = Field(default=25, ge=1, le=100)
 
 
-class QAReviewDecision(BaseModel):
+class QAReviewDecision(StrictBaseModel):
     decision: str = Field(..., pattern=r"^(PASSED|FAILED_REOPENED)$")
     notes: str = Field(..., min_length=3, max_length=2000)
 

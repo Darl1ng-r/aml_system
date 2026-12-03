@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.logging import log_audit_event
@@ -30,6 +30,7 @@ from routers.evidence import (
     MAX_EVIDENCE_BYTES,
     _sanitize_evidence_filename,
 )
+from schemas.base import StrictBaseModel
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.evidence_storage import get_evidence_storage_backend, scan_bytes_for_malware
 from services.idempotency import run_idempotent_operation
@@ -49,7 +50,7 @@ router = APIRouter(prefix="/api/v1/rfi", tags=["External RFI Portal"])
 _DEFAULT_REQUEST: Request = cast(Request, None)
 
 
-class RFICreateRequest(BaseModel):
+class RFICreateRequest(StrictBaseModel):
     recipient_email: str = Field(default="", max_length=255)
     recipient_role: str = Field(default="CUSTOMER", pattern=r"^(CUSTOMER|RM)$")
     prompt_message: str = Field(

@@ -132,6 +132,9 @@ spec:
       turnstile_enforced_paths:
         - "/api/v1/auth/login"
         - "/api/v1/auth/register"
+        - "/api/v1/auth/mfa/verify"
+        - "/api/v1/auth/password-reset/request"
+        - "/api/v1/auth/password-reset/confirm"
         - "/api/v1/rfi/public/*"
     custom_rules:
       - id: block-cloud-metadata-ssrf
@@ -139,6 +142,12 @@ spec:
         action: block
       - id: block-path-traversal
         expression: '(http.request.uri.path contains "..") or (http.request.uri.path contains "%2e%2e")'
+        action: block
+      - id: block-xml-xxe-doctype
+        expression: '(http.request.uri.path contains "/api/v1/fincen") and ((http.request.body.raw contains "<!DOCTYPE") or (http.request.body.raw contains "<!ENTITY"))'
+        action: block
+      - id: block-compressed-request-bombs
+        expression: '(http.request.method in {"POST" "PUT" "PATCH" "DELETE"}) and (any(http.request.headers["content-encoding"][*] in {"gzip" "deflate" "br" "zstd"}))'
         action: block
       - id: block-oversized-payloads
         max_body_bytes: 27262976  # 26 MiB ceiling aligned with NGINX ingress

@@ -19,7 +19,7 @@ import httpx
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import Field, HttpUrl
 
 from config import settings
 from database.postgres import get_async_db_conn, get_async_db_read_conn
@@ -34,6 +34,7 @@ from repositories.auth_repo import (
     list_sso_providers_admin_repo,
 )
 from routers.auth import set_auth_cookies
+from schemas.base import StrictBaseModel
 from services.auth import (
     RoleChecker,
     create_access_token,
@@ -61,7 +62,7 @@ logger = logging.getLogger("aml.sso.router")
 router = APIRouter(prefix="/api/v1/auth/sso", tags=["Enterprise SSO (OIDC)"])
 
 
-class SSOProviderCreate(BaseModel):
+class SSOProviderCreate(StrictBaseModel):
     provider_name: str = Field(..., min_length=2, max_length=120)
     issuer_url: HttpUrl
     client_id: str = Field(..., min_length=2, max_length=255)

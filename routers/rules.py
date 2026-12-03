@@ -17,7 +17,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from database.redis_db import get_async_redis_client
@@ -30,6 +30,7 @@ from repositories.rules_repo import (
     patch_rule_config_atomic,
     persist_global_rules_config_atomic,
 )
+from schemas.base import StrictBaseModel
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.http_cache import build_conditional_json_response, build_version_etag
 from services.idempotency import run_idempotent_operation
@@ -51,7 +52,7 @@ _DEFAULT_RESPONSE: Response = cast(Response, None)
 CONFIG_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "rules_config.json"))
 
 
-class RulePatchPayload(BaseModel):
+class RulePatchPayload(StrictBaseModel):
     enabled: bool | None = None
     mode: str | None = Field(None, pattern=r"^(ACTIVE|SHADOW|DISABLED)$")
     config: dict[str, Any] | None = None
@@ -103,7 +104,7 @@ def _validate_bounded_rule_dict(
     return value
 
 
-class RuleBacktestPayload(BaseModel):
+class RuleBacktestPayload(StrictBaseModel):
     candidate_config: dict[str, Any] = Field(default_factory=dict)
     lookback_days: int = Field(default=30, ge=1, le=180)
     sample_limit: int = Field(default=2000, ge=10, le=5000)
@@ -114,7 +115,7 @@ class RuleBacktestPayload(BaseModel):
         return _validate_bounded_rule_dict(v, max_keys=100, max_depth=4, max_bytes=64 * 1024, label="candidate_config")
 
 
-class RuleTestPayload(BaseModel):
+class RuleTestPayload(StrictBaseModel):
     sender_id: str = Field("ACC-SENDER-TEST", min_length=1, max_length=100)
     receiver_id: str = Field("ACC-RCVR-TEST", min_length=1, max_length=100)
     amount: Decimal = Field(..., gt=Decimal(0), le=Decimal(1000000000000))
@@ -139,7 +140,7 @@ class RuleTestPayload(BaseModel):
         return sanitize_text(v) if isinstance(v, str) else v
 
 
-class LegacyRulesConfigPayload(BaseModel):
+class LegacyRulesConfigPayload(StrictBaseModel):
     """Strict bounded schema replacing raw untyped `dict` on PUT /api/v1/rules/config (P2-10)."""
 
     rules: dict[str, dict[str, Any]] = Field(..., min_length=1)

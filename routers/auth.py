@@ -20,7 +20,7 @@ from typing import cast
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from config import settings
 from observability.logging import log_audit_event
@@ -54,6 +54,8 @@ from repositories.auth_repo import (
     upsert_supabase_signup_user_repo,
     verify_user_mfa_ticket_atomic,
 )
+from schemas.base import StrictBaseModel
+from schemas.responses import UserListItemResponse
 from services.auth import (
     LOCKOUT_THRESHOLD,
     RoleChecker,
@@ -310,7 +312,7 @@ async def _sync_token_version_redis(user_id: str, new_version: int) -> None:
         logger.debug("Redis token_version sync skipped for user %s: %s", user_id, exc)
 
 
-class UserSignup(BaseModel):
+class UserSignup(StrictBaseModel):
     username: str = Field(..., min_length=3, max_length=100, pattern=r"^[A-Za-z0-9._@+-]+$")
     password: str = Field(..., min_length=8, max_length=128)
 
@@ -322,7 +324,7 @@ class UserSignup(BaseModel):
         return sanitize_text(v)
 
 
-class UserProvision(BaseModel):
+class UserProvision(StrictBaseModel):
     """Admin-only payload to provision a new compliance team member."""
 
     username: str = Field(..., min_length=3, max_length=100, pattern=r"^[A-Za-z0-9._@+-]+$")
@@ -1012,14 +1014,14 @@ async def provision(
     }
 
 
-class UserRoleUpdate(BaseModel):
+class UserRoleUpdate(StrictBaseModel):
     role: str = Field(
         ...,
         pattern=r"^(L1_ANALYST|L2_INVESTIGATOR|MLRO|ANALYST|AUDITOR|GLOBAL_AUDITOR|QA_REVIEWER|ADMIN|TENANT_ADMIN|SUPER_ADMIN)$",
     )
 
 
-@router.get("/users", summary="List users within current tenant (Admin only)")
+@router.get("/users", response_model=list[UserListItemResponse], summary="List users within current tenant (Admin only)")
 async def list_users(
     response: Response,
     limit: int = 50,
@@ -1121,7 +1123,7 @@ async def update_user_role(
     return {"status": "SUCCESS", "user_id": user_id, "new_role": payload.role}
 
 
-class RefreshRequest(BaseModel):
+class RefreshRequest(StrictBaseModel):
     refresh_token: str | None = None
 
 
@@ -1663,22 +1665,22 @@ async def admin_revoke_target_user_sessions(
 
 # ── Multi-Factor Authentication (MFA / TOTP) Endpoints ─────────────────────────
 
-class MFASetupRequest(BaseModel):
+class MFASetupRequest(StrictBaseModel):
     password: str | None = Field(default=None, max_length=128)
     current_code: str | None = Field(default=None, max_length=32)
 
 
-class MFAEnableRequest(BaseModel):
+class MFAEnableRequest(StrictBaseModel):
     code: str = Field(..., min_length=6, max_length=16)
     password: str | None = Field(default=None, max_length=128)
 
 
-class MFAVerifyRequest(BaseModel):
+class MFAVerifyRequest(StrictBaseModel):
     mfa_ticket: str = Field(..., min_length=4, max_length=256)
     code: str = Field(..., min_length=6, max_length=32)
 
 
-class MFADisableRequest(BaseModel):
+class MFADisableRequest(StrictBaseModel):
     password: str = Field(..., min_length=1, max_length=128)
     code: str = Field(..., min_length=6, max_length=32)
 
@@ -2221,17 +2223,17 @@ async def admin_unlock_user_account(
 
 # ── Password Reset & Authenticated Password Change ────────────────────────────
 
-class PasswordResetRequestPayload(BaseModel):
+class PasswordResetRequestPayload(StrictBaseModel):
     identifier: str = Field(..., min_length=3, max_length=255)
     turnstile_token: str | None = Field(default=None, max_length=2048)
 
 
-class PasswordResetConfirmPayload(BaseModel):
+class PasswordResetConfirmPayload(StrictBaseModel):
     token: str = Field(..., min_length=16, max_length=256)
     new_password: str = Field(..., min_length=8, max_length=128)
 
 
-class PasswordChangePayload(BaseModel):
+class PasswordChangePayload(StrictBaseModel):
     current_password: str = Field(..., min_length=1, max_length=128)
     new_password: str = Field(..., min_length=8, max_length=128)
 
@@ -2470,11 +2472,11 @@ async def change_password(
 
 # ── Local Account Email Verification ──────────────────────────────────────────
 
-class EmailVerifyRequestPayload(BaseModel):
+class EmailVerifyRequestPayload(StrictBaseModel):
     email: str | None = Field(default=None, min_length=5, max_length=255)
 
 
-class EmailVerifyConfirmPayload(BaseModel):
+class EmailVerifyConfirmPayload(StrictBaseModel):
     token: str = Field(..., min_length=16, max_length=256)
 
 

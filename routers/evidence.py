@@ -13,7 +13,7 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from database.postgres import get_async_db_conn
 from observability.logging import log_audit_event
@@ -28,6 +28,8 @@ from repositories.case_repo import (
 from repositories.case_repo import (
     resolve_case_uuid_tx as _resolve_case_uuid,  # noqa: F401 — retained for test mock patches
 )
+from schemas.base import StrictBaseModel
+from schemas.responses import ResponseBaseModel
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.rate_limiter import RateLimiter
 
@@ -118,7 +120,7 @@ def _ensure_local_evidence_dir() -> str:
     return EVIDENCE_STORAGE_DIR
 
 
-class EvidenceMetadata(BaseModel):
+class EvidenceMetadata(ResponseBaseModel):
     id: str
     case_id: str
     filename: str
@@ -132,17 +134,17 @@ class EvidenceMetadata(BaseModel):
     uploaded_by_name: str
     uploaded_at: str
     description: str | None = None
-    tags: list[str] = []
+    tags: list[str] = Field(default_factory=list)
 
 
-class EvidenceCreatePayload(BaseModel):
+class EvidenceCreatePayload(StrictBaseModel):
     filename: str = Field(..., max_length=500)
     description: str | None = Field(None, max_length=2000)
-    tags: list[str] | None = []
+    tags: list[str] | None = Field(default_factory=list)
     content_type: str | None = DEFAULT_CONTENT_TYPE
 
 
-class EvidencePresignUploadRequest(BaseModel):
+class EvidencePresignUploadRequest(StrictBaseModel):
     filename: str = Field(..., min_length=1, max_length=255)
     content_type: str | None = Field(default=DEFAULT_CONTENT_TYPE, max_length=150)
     file_size: int = Field(..., ge=1, le=MAX_EVIDENCE_BYTES)

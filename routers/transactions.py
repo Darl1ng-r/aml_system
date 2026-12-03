@@ -20,7 +20,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from domain.money import InvalidMoneyError, parse_decimal_amount
@@ -32,6 +32,7 @@ from repositories.transaction_repo import (
     get_transaction_by_id_repo,
     list_transactions_page_repo,
 )
+from schemas.base import StrictBaseModel
 from services.auth import ScopeChecker, enforce_tenant_data_scope
 from services.behavioral import calculate_customer_baseline, get_customer_baseline
 from services.dynamic_scorer import compute_dynamic_risk
@@ -63,7 +64,7 @@ _DEFAULT_RESPONSE: Response = cast(Response, None)
 _TX_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
 
-class TransactionRequest(BaseModel):
+class TransactionRequest(StrictBaseModel):
     sender_account: str = Field(..., min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_-]+$")
     receiver_account: str = Field(..., min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_-]+$")
     amount: Decimal = Field(..., gt=Decimal(0), le=Decimal(1000000000))

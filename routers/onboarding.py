@@ -12,7 +12,7 @@ from datetime import date as _date
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from database.elasticsearch_db import get_async_elasticsearch_client
 from database.neo4j_db import get_async_neo4j_driver
@@ -26,6 +26,7 @@ from repositories.customer_privacy_repo import (
     onboard_individual_account_repo,
 )
 from routers.screening import perform_sanctions_search
+from schemas.base import StrictBaseModel
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.rate_limiter import RateLimiter
 
@@ -37,7 +38,7 @@ _DEFAULT_RESPONSE: Response = cast(Response, None)
 IDENTIFIER_REGEX = r"^[A-Za-z0-9_-]+$"
 
 
-class IndividualOnboard(BaseModel):
+class IndividualOnboard(StrictBaseModel):
     tenant_id: str = Field(..., min_length=1, max_length=50)
     account_number: str = Field(..., min_length=3, max_length=50, pattern=IDENTIFIER_REGEX)
     swift_bic: str | None = Field(None, min_length=8, max_length=11, pattern=r"^[A-Z0-9]{8,11}$")
@@ -50,7 +51,7 @@ class IndividualOnboard(BaseModel):
         return sanitize_text(v)
 
 
-class UboDetail(BaseModel):
+class UboDetail(StrictBaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     tax_id: str = Field(..., min_length=3, max_length=50, pattern=IDENTIFIER_REGEX)
     ownership_percentage: float = Field(..., ge=0.01, le=100.0)
@@ -61,7 +62,7 @@ class UboDetail(BaseModel):
         return sanitize_text(v)
 
 
-class CorporateOnboard(BaseModel):
+class CorporateOnboard(StrictBaseModel):
     tenant_id: str = Field(..., min_length=1, max_length=50)
     company_name: str = Field(..., min_length=1, max_length=200)
     registration_number: str = Field(..., min_length=1, max_length=50, pattern=IDENTIFIER_REGEX)

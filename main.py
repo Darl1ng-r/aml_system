@@ -489,12 +489,21 @@ app.add_middleware(
         "X-Read-Consistency",
         "X-Client-Mode",
         "X-API-Key",
+        "X-Sentinel-Timestamp",
+        "X-Sentinel-Nonce",
+        "X-Sentinel-Signature-256",
+        "X-Sentinel-Delivery-ID",
         "Accept",
     ],
     expose_headers=[
         "ETag",
         "Idempotency-Replayed",
         "X-Correlation-ID",
+        "X-Trace-ID",
+        "X-API-Version",
+        "Deprecation",
+        "Sunset",
+        "X-Step-Up-Required",
         "X-RateLimit-Limit",
         "X-RateLimit-Remaining",
         "X-RateLimit-Reset",
@@ -506,7 +515,13 @@ app.add_middleware(
         "X-Load-Shed-Tier",
         "X-Load-Shed-Reason",
     ],
+    max_age=600,
 )
+
+# 4b. Pure-ASGI API Versioning & RFC 8594 Lifecycle Header Middleware
+from services.api_versioning import APIVersioningMiddleware
+
+app.add_middleware(APIVersioningMiddleware)
 
 # 4. Browser security hardening headers (CSP, X-Frame-Options, nosniff, Cache-Control: no-store)
 from services.security_headers import SecurityHeadersMiddleware

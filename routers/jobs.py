@@ -16,7 +16,7 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Field, model_validator
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.logging import log_audit_event
@@ -26,6 +26,8 @@ from repositories.jobs_repo import (
     get_async_job_repo,
     list_async_jobs_repo,
 )
+from schemas.base import StrictBaseModel
+from schemas.responses import AsyncJobDetailResponse, AsyncJobEnqueueResponse, AsyncJobListResponse
 from services.async_jobs import ALLOWED_JOB_TYPES, resolve_topic_for_job_type
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.rate_limiter import RateLimiter
@@ -64,7 +66,7 @@ def _validate_job_payload_bounds(payload: dict[str, Any]) -> None:
         raise ValueError(f"Serialized job payload exceeds {_MAX_JOB_PAYLOAD_BYTES // 1024} KB limit.")
 
 
-class AsyncJobCreateRequest(BaseModel):
+class AsyncJobCreateRequest(StrictBaseModel):
     job_type: str = Field(..., min_length=3, max_length=64)
     payload: dict[str, Any] = Field(default_factory=dict)
 
@@ -124,7 +126,7 @@ def _actor_job_identifiers(current_user: dict) -> set[str]:
     return ids
 
 
-@router.post("", status_code=status.HTTP_202_ACCEPTED)
+@router.post("", status_code=status.HTTP_202_ACCEPTED, response_model=AsyncJobEnqueueResponse)
 async def enqueue_async_job(
     body: AsyncJobCreateRequest,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
@@ -182,7 +184,7 @@ async def enqueue_async_job(
     }
 
 
-@router.get("")
+@router.get("", response_model=AsyncJobListResponse)
 async def list_async_jobs(
     limit: int = Query(default=25, ge=1, le=100),
     cursor: str | None = Query(default=None),
@@ -216,7 +218,7 @@ async def list_async_jobs(
     }
 
 
-@router.get("/{job_id}")
+@router.get("/{job_id}", response_model=AsyncJobDetailResponse)
 async def get_async_job_status(
     job_id: str,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])),

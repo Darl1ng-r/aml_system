@@ -41,7 +41,8 @@ async def list_webhooks_repo(*, tenant_id: str, read_conn_factory: Any = None) -
         return list(
             await conn.fetch(
                 """
-                SELECT id, name, url, subscribed_events, enabled, created_by, created_at, updated_at
+                SELECT id, name, url, subscribed_events, enabled, created_by, created_at, updated_at,
+                       previous_secret_expires_at
                 FROM tenant_webhooks
                 ORDER BY created_at DESC;
                 """
@@ -147,9 +148,66 @@ async def fetch_webhook_for_test_repo(
     factory = _read_factory(read_conn_factory)
     async with factory(tenant_id=tenant_id) as conn:
         return await conn.fetchrow(
-            "SELECT id, url, signing_secret_enc FROM tenant_webhooks WHERE id = $1;",
+            """
+            SELECT id, url, signing_secret_enc, previous_secret_enc, previous_secret_expires_at
+            FROM tenant_webhooks
+            WHERE id = $1;
+            """,
             hook_uuid,
         )
+
+
+async def rotate_webhook_secret_atomic(
+    *,
+    hook_uuid: uuid.UUID,
+    tenant_id: str,
+    new_encrypted_secret: str,
+    grace_period_hours: int,
+    current_user: Mapping[str, Any],
+    conn_factory: Any = None,
+) -> dict[str, Any]:
+    """Atomically shifts signing_secret_enc -> previous_secret_enc with grace window and persists new secret."""
+    factory = _write_factory(conn_factory)
+    async with factory(tenant_id=tenant_id) as conn:
+        row = await conn.fetchrow(
+            """
+            UPDATE tenant_webhooks
+            SET previous_secret_enc = signing_secret_enc,
+                previous_secret_expires_at = NOW() + make_interval(hours => $3),
+                signing_secret_enc = $2,
+                updated_at = NOW()
+            WHERE id = $1 AND tenant_id = $4::uuid
+            RETURNING id, previous_secret_expires_at;
+            """,
+            hook_uuid,
+            new_encrypted_secret,
+            int(grace_period_hours),
+            str(tenant_id),
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="Webhook not found.")
+
+        try:
+            await record_audit_event_tx(
+                conn=conn,
+                action="ROTATE_WEBHOOK_SECRET",
+                actor_id=str(current_user.get("id") or current_user.get("username") or "unknown"),
+                actor_username=current_user.get("username", "admin"),
+                actor_role=current_user.get("role", "ADMIN"),
+                resource_type="WEBHOOK",
+                resource_id=str(hook_uuid),
+                tenant_id=str(tenant_id),
+                details={"grace_period_hours": int(grace_period_hours)},
+            )
+        except Exception as audit_err:  # noqa: BLE001
+            logger.warning("Transactional audit write skipped in rotate_webhook_secret: %s", audit_err)
+
+        return {
+            "id": str(row["id"]),
+            "previous_secret_expires_at": (
+                row["previous_secret_expires_at"].isoformat() if row.get("previous_secret_expires_at") else ""
+            ),
+        }
 
 
 # ── Quality Assurance (Four-Eyes Sampling) ────────────────────────────────────

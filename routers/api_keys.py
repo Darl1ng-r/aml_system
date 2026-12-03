@@ -13,10 +13,17 @@ import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from observability.logging import log_audit_event
 from observability.sanitizer import sanitize_text
+from schemas.base import StrictBaseModel
+from schemas.responses import (
+    APIKeyCreateResponse,
+    APIKeyListResponse,
+    APIKeyRevokeResponse,
+    APIKeyScopesResponse,
+)
 from services.abac import enforce_step_up_auth
 from services.api_keys import (
     generate_api_key,
@@ -33,10 +40,11 @@ logger = logging.getLogger("aml.api_keys.router")
 router = APIRouter(prefix="/api/v1/api-keys", tags=["API Keys (M2M)"])
 
 
-class APIKeyCreateRequest(BaseModel):
+class APIKeyCreateRequest(StrictBaseModel):
     name: str = Field(..., min_length=2, max_length=100)
     scopes: list[str] = Field(..., min_length=1, max_length=10)
     expires_in_days: int | None = Field(default=90, ge=1, le=365)
+    require_signing: bool | None = None
 
     @field_validator("name", mode="before")
     @classmethod
@@ -49,18 +57,24 @@ class APIKeyCreateRequest(BaseModel):
         return validate_api_key_scopes(v)
 
 
-class APIKeyRotateRequest(BaseModel):
+class APIKeyRotateRequest(StrictBaseModel):
     expires_in_days: int | None = Field(default=None, ge=1, le=365)
+    require_signing: bool | None = None
 
 
-@router.get("/scopes", summary="List supported M2M API key scopes")
+@router.get("/scopes", response_model=APIKeyScopesResponse, summary="List supported M2M API key scopes")
 async def get_supported_scopes(
     current_user: dict = Depends(RoleChecker(["ADMIN"])),
 ):
     return {"allowed_scopes": sorted(ALLOWED_M2M_SCOPES)}
 
 
-@router.post("", status_code=status.HTTP_201_CREATED, summary="Create a scoped M2M API key (Admin + Step-Up)")
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    response_model=APIKeyCreateResponse,
+    summary="Create a scoped M2M API key (Admin + Step-Up)",
+)
 async def create_api_key_endpoint(
     payload: APIKeyCreateRequest,
     current_user: dict = Depends(RoleChecker(["ADMIN"])),
@@ -77,6 +91,7 @@ async def create_api_key_endpoint(
             scopes=payload.scopes,
             created_by=actor_id or None,
             expires_in_days=payload.expires_in_days,
+            require_signing=payload.require_signing,
         )
     except ValueError as err:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(err))
@@ -93,17 +108,18 @@ async def create_api_key_endpoint(
             "name": metadata["name"],
             "key_prefix": metadata["key_prefix"],
             "scopes": metadata["scopes"],
+            "require_signing": metadata["require_signing"],
             "expires_at": metadata["expires_at"],
         },
     )
     return {
         **metadata,
         "api_key": raw_key,
-        "warning": "Store this API key securely now. It will not be shown again.",
+        "warning": "Store this API key and signing_secret securely now. They will not be shown again.",
     }
 
 
-@router.get("", summary="List tenant M2M API keys (secrets redacted)")
+@router.get("", response_model=APIKeyListResponse, summary="List tenant M2M API keys (secrets redacted)")
 async def list_api_keys_endpoint(
     current_user: dict = Depends(RoleChecker(["ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
@@ -113,7 +129,7 @@ async def list_api_keys_endpoint(
     return {"items": keys, "total": len(keys)}
 
 
-@router.delete("/{key_id}", summary="Revoke an M2M API key")
+@router.delete("/{key_id}", response_model=APIKeyRevokeResponse, summary="Revoke an M2M API key")
 async def revoke_api_key_endpoint(
     key_id: str,
     current_user: dict = Depends(RoleChecker(["ADMIN"])),
@@ -144,7 +160,12 @@ async def revoke_api_key_endpoint(
     return {"status": "REVOKED", **revoked}
 
 
-@router.post("/{key_id}/rotate", status_code=status.HTTP_201_CREATED, summary="Atomically rotate an M2M API key")
+@router.post(
+    "/{key_id}/rotate",
+    status_code=status.HTTP_201_CREATED,
+    response_model=APIKeyCreateResponse,
+    summary="Atomically rotate an M2M API key",
+)
 async def rotate_api_key_endpoint(
     key_id: str,
     payload: APIKeyRotateRequest | None = None,
@@ -164,6 +185,7 @@ async def rotate_api_key_endpoint(
         key_id,
         actor_id=actor_id or None,
         expires_in_days=payload.expires_in_days if payload else None,
+        require_signing=payload.require_signing if payload else None,
     )
     if not result:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active API key not found.")
@@ -177,10 +199,15 @@ async def rotate_api_key_endpoint(
         resource_type="API_KEY",
         resource_id=metadata["id"],
         tenant_id=str(tenant_id),
-        details={"rotated_from_id": key_id, "key_prefix": metadata["key_prefix"], "scopes": metadata["scopes"]},
+        details={
+            "rotated_from_id": key_id,
+            "key_prefix": metadata["key_prefix"],
+            "scopes": metadata["scopes"],
+            "require_signing": metadata["require_signing"],
+        },
     )
     return {
         **metadata,
         "api_key": raw_key,
-        "warning": "Store this rotated API key securely now. The previous key has been immediately revoked.",
+        "warning": "Store this rotated API key and signing_secret securely now. The previous key has been immediately revoked.",
     }

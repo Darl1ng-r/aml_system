@@ -2,8 +2,9 @@
 Machine-to-Machine (M2M) API Key Management Service
 ===================================================
 Provides cryptographically secure API key generation, strict scope allowlist validation,
+dedicated per-key HMAC request signing secrets (AES-256-GCM encrypted at rest),
 constant-time verification, listing, revocation, and atomic rotation for automated
-transaction ingestion and batch screening consumers (GAP-21 / Section 2 AuthZ).
+transaction ingestion and batch screening consumers (GAP-21 / Sections 2 & 3).
 """
 
 from __future__ import annotations
@@ -18,8 +19,11 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from config import settings
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from services.auth import ALLOWED_M2M_SCOPES
+from services.encryption import decrypt_pii, encrypt_pii
+from services.request_signing import generate_request_signing_secret
 
 logger = logging.getLogger("aml.api_keys")
 
@@ -78,18 +82,26 @@ async def generate_api_key(
     scopes: list[str],
     created_by: str | None = None,
     expires_in_days: int | None = None,
+    require_signing: bool | None = None,
 ) -> tuple[dict[str, Any], str]:
     """
-    Generates a secure API key in format: aml_live_<prefix>_<secret>.
-    Strictly validates scopes against ALLOWED_M2M_SCOPES before persistence.
-    Returns:
-        (key_metadata_dict, full_raw_key_string)
+    Generates a secure API key in format: aml_live_<prefix>_<secret>, plus a dedicated
+    per-key HMAC-SHA256 signing secret (returned once in metadata['signing_secret']).
+    `require_signing` defaults to True in hardened environments (staging/production) and False in dev/test.
     """
     validated_scopes = validate_api_key_scopes(scopes)
+    effective_require_signing = (
+        bool(require_signing)
+        if require_signing is not None
+        else bool(getattr(settings, "is_hardened", settings.is_production))
+    )
     prefix = secrets.token_hex(KEY_PREFIX_LENGTH // 2)
     secret = secrets.token_hex(SECRET_LENGTH)
     full_key = f"aml_live_{prefix}_{secret}"
     hashed_secret = hash_api_secret(secret)
+
+    signing_secret = generate_request_signing_secret()
+    signing_secret_enc = encrypt_pii(signing_secret, tenant_id=str(tenant_id))
 
     tenant_uuid = uuid.UUID(str(tenant_id))
     creator_uuid = uuid.UUID(str(created_by)) if created_by else None
@@ -100,9 +112,11 @@ async def generate_api_key(
         row = await conn.fetchrow(
             """
             INSERT INTO api_keys (
-                tenant_id, name, key_prefix, hashed_secret, scopes, is_active, created_by, expires_at
-            ) VALUES ($1, $2, $3, $4, $5::jsonb, true, $6, $7)
-            RETURNING id, tenant_id, name, key_prefix, scopes, is_active, created_at, expires_at;
+                tenant_id, name, key_prefix, hashed_secret, scopes, is_active,
+                created_by, expires_at, signing_secret_enc, require_signing
+            ) VALUES ($1, $2, $3, $4, $5::jsonb, true, $6, $7, $8, $9)
+            RETURNING id, tenant_id, name, key_prefix, scopes, is_active,
+                      require_signing, created_at, expires_at;
             """,
             tenant_uuid,
             name,
@@ -111,6 +125,8 @@ async def generate_api_key(
             scopes_json,
             creator_uuid,
             expires_at,
+            signing_secret_enc,
+            effective_require_signing,
         )
 
     scopes_val = _parse_scopes(row["scopes"])
@@ -121,19 +137,21 @@ async def generate_api_key(
         "key_prefix": row["key_prefix"],
         "scopes": scopes_val,
         "is_active": bool(row.get("is_active", True)),
+        "require_signing": bool(row.get("require_signing", effective_require_signing)),
+        "signing_secret": signing_secret,
         "created_at": row["created_at"].isoformat() if row.get("created_at") else "",
         "expires_at": row["expires_at"].isoformat() if row.get("expires_at") else None,
     }, full_key
 
 
 async def list_api_keys(tenant_id: str) -> list[dict[str, Any]]:
-    """Lists API key metadata (never hashed_secret) for the caller's tenant."""
+    """Lists API key metadata (never hashed_secret or signing_secret_enc) for the caller's tenant."""
     tenant_uuid = uuid.UUID(str(tenant_id))
     async with get_async_db_read_conn(tenant_id=tenant_id) as conn:
         rows = await conn.fetch(
             """
             SELECT id, tenant_id, name, key_prefix, scopes, is_active,
-                   created_by, created_at, expires_at, last_used_at, revoked_at
+                   require_signing, created_by, created_at, expires_at, last_used_at, revoked_at
             FROM api_keys
             WHERE tenant_id = $1
             ORDER BY created_at DESC
@@ -149,6 +167,7 @@ async def list_api_keys(tenant_id: str) -> list[dict[str, Any]]:
             "key_prefix": r["key_prefix"],
             "scopes": _parse_scopes(r["scopes"]),
             "is_active": bool(r["is_active"]),
+            "require_signing": bool(r.get("require_signing", False)),
             "created_by": str(r["created_by"]) if r.get("created_by") else None,
             "created_at": r["created_at"].isoformat() if r.get("created_at") else "",
             "expires_at": r["expires_at"].isoformat() if r.get("expires_at") else None,
@@ -194,8 +213,9 @@ async def rotate_api_key(
     key_id: str,
     actor_id: str | None = None,
     expires_in_days: int | None = None,
+    require_signing: bool | None = None,
 ) -> tuple[dict[str, Any], str] | None:
-    """Atomically revokes an existing active API key and issues a replacement with the same name & scopes."""
+    """Atomically revokes an existing active API key and issues a replacement with fresh key + signing secret."""
     tenant_uuid = uuid.UUID(str(tenant_id))
     key_uuid = uuid.UUID(str(key_id))
     actor_uuid = uuid.UUID(str(actor_id)) if actor_id else None
@@ -205,6 +225,9 @@ async def rotate_api_key(
     full_key = f"aml_live_{prefix}_{secret}"
     hashed_secret = hash_api_secret(secret)
 
+    signing_secret = generate_request_signing_secret()
+    signing_secret_enc = encrypt_pii(signing_secret, tenant_id=str(tenant_id))
+
     async with get_async_db_conn(tenant_id=tenant_id) as conn:
         old = await conn.fetchrow(
             """
@@ -213,7 +236,7 @@ async def rotate_api_key(
                 revoked_at = NOW(),
                 revoked_by = $3
             WHERE id = $1 AND tenant_id = $2 AND is_active = TRUE
-            RETURNING name, scopes, expires_at;
+            RETURNING name, scopes, expires_at, require_signing;
             """,
             key_uuid,
             tenant_uuid,
@@ -223,6 +246,9 @@ async def rotate_api_key(
             return None
 
         validated_scopes = validate_api_key_scopes(_parse_scopes(old["scopes"]))
+        effective_require_signing = (
+            bool(require_signing) if require_signing is not None else bool(old.get("require_signing", False))
+        )
         new_expires = (
             datetime.now(UTC) + timedelta(days=expires_in_days)
             if expires_in_days is not None
@@ -231,9 +257,11 @@ async def rotate_api_key(
         new_row = await conn.fetchrow(
             """
             INSERT INTO api_keys (
-                tenant_id, name, key_prefix, hashed_secret, scopes, is_active, created_by, expires_at
-            ) VALUES ($1, $2, $3, $4, $5::jsonb, true, $6, $7)
-            RETURNING id, tenant_id, name, key_prefix, scopes, is_active, created_at, expires_at;
+                tenant_id, name, key_prefix, hashed_secret, scopes, is_active,
+                created_by, expires_at, signing_secret_enc, require_signing
+            ) VALUES ($1, $2, $3, $4, $5::jsonb, true, $6, $7, $8, $9)
+            RETURNING id, tenant_id, name, key_prefix, scopes, is_active,
+                      require_signing, created_at, expires_at;
             """,
             tenant_uuid,
             old["name"],
@@ -242,6 +270,8 @@ async def rotate_api_key(
             json.dumps(validated_scopes),
             actor_uuid,
             new_expires,
+            signing_secret_enc,
+            effective_require_signing,
         )
 
     return {
@@ -251,6 +281,8 @@ async def rotate_api_key(
         "key_prefix": new_row["key_prefix"],
         "scopes": _parse_scopes(new_row["scopes"]),
         "is_active": bool(new_row.get("is_active", True)),
+        "require_signing": bool(new_row.get("require_signing", effective_require_signing)),
+        "signing_secret": signing_secret,
         "created_at": new_row["created_at"].isoformat() if new_row.get("created_at") else "",
         "expires_at": new_row["expires_at"].isoformat() if new_row.get("expires_at") else None,
         "rotated_from_id": str(key_uuid),
@@ -260,8 +292,8 @@ async def rotate_api_key(
 async def verify_api_key(raw_key: str) -> dict[str, Any] | None:
     """
     Verifies an incoming raw API key string.
-    Returns caller identity dict (with allowlist-filtered scopes) if valid, active,
-    non-revoked, and unexpired; otherwise None.
+    Returns caller identity dict (with allowlist-filtered scopes and optional decrypted
+    signing secret for ScopeChecker HMAC validation) if valid, active, non-revoked, and unexpired.
     """
     if not raw_key or not raw_key.startswith("aml_live_"):
         return None
@@ -277,7 +309,8 @@ async def verify_api_key(raw_key: str) -> dict[str, Any] | None:
         async with get_async_db_read_conn(auth_lookup=True) as conn:
             row = await conn.fetchrow(
                 """
-                SELECT id, tenant_id, name, hashed_secret, scopes, is_active, expires_at, revoked_at
+                SELECT id, tenant_id, name, hashed_secret, scopes, is_active,
+                       expires_at, revoked_at, signing_secret_enc, require_signing
                 FROM api_keys
                 WHERE key_prefix = $1 AND is_active = true AND revoked_at IS NULL;
                 """,
@@ -305,6 +338,14 @@ async def verify_api_key(raw_key: str) -> dict[str, Any] | None:
             if not scopes_val:
                 return None
 
+            signing_secret_plain: str | None = None
+            enc_sig = row.get("signing_secret_enc") if hasattr(row, "get") else None
+            if enc_sig:
+                try:
+                    signing_secret_plain = decrypt_pii(str(enc_sig), tenant_id=resolved_tenant_id)
+                except Exception as dec_err:  # noqa: BLE001
+                    logger.warning("Failed to decrypt API key signing_secret for prefix %s: %s", prefix, dec_err)
+
             return {
                 "id": str(row["id"]),
                 "tenant_id": resolved_tenant_id,
@@ -312,6 +353,8 @@ async def verify_api_key(raw_key: str) -> dict[str, Any] | None:
                 "role": "API_CONSUMER",
                 "scopes": scopes_val,
                 "key_prefix": prefix,
+                "require_signing": bool(row.get("require_signing", False)) if hasattr(row, "get") else False,
+                "_signing_secret": signing_secret_plain,
                 "is_m2m": True,
             }
     except Exception:

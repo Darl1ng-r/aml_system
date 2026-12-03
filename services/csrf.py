@@ -87,7 +87,10 @@ class CSRFProtectionMiddleware:
             return True
 
         origin = (request.headers.get("origin") or "").strip().rstrip("/").lower()
-        if origin and origin != "null":
+        if origin:
+            # Explicitly reject sandboxed cross-origin iframe `Origin: null` (closes Login-CSRF bypass)
+            if origin == "null":
+                return True
             return origin not in self._allowed_origins(request)
 
         referer = (request.headers.get("referer") or "").strip()
@@ -115,6 +118,8 @@ class CSRFProtectionMiddleware:
             request.cookies.get("access_token") or request.cookies.get("refresh_token")
         )
         if has_session_cookie:
+            if self._is_cross_site_browser_auth_attempt(request):
+                return "CSRF validation failed: cross-site Origin or Sec-Fetch-Site rejected on cookie-authenticated request."
             csrf_header = request.headers.get("x-csrf-protection")
             if csrf_header != "1":
                 return "CSRF protection error. Missing required 'X-CSRF-Protection: 1' header."

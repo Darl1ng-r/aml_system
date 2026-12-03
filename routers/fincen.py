@@ -15,7 +15,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from database.postgres import get_async_db_conn
 from observability.sanitizer import sanitize_text
@@ -38,6 +38,7 @@ from repositories.fincen_repo import (
 from repositories.fincen_repo import (
     sar_draft_etag as _sar_draft_etag,
 )
+from schemas.base import StrictBaseModel
 from services.auth import PermissionChecker, RoleChecker, enforce_tenant_data_scope
 from services.fincen_efiling import fincen_client
 from services.http_cache import build_conditional_json_response
@@ -56,7 +57,7 @@ INVALID_DRAFT_ID = "Invalid draft ID."
 router = APIRouter(prefix="/api/v1/fincen", tags=["FinCEN E-Filing"])
 
 
-class FinCENSubmissionRequest(BaseModel):
+class FinCENSubmissionRequest(StrictBaseModel):
     alert_id: str
     sar_xml: str | None = Field(default=None, max_length=100000)
     draft_id: str | None = None
@@ -75,7 +76,7 @@ class FinCENSubmissionRequest(BaseModel):
         return sanitize_text(v.strip()) if isinstance(v, str) and v.strip() else None
 
 
-class SARDraftCreate(BaseModel):
+class SARDraftCreate(StrictBaseModel):
     alert_id: str = Field(..., min_length=1, max_length=64)
     narrative: str = Field(..., min_length=10, max_length=10000)
     xml_payload: str | None = Field(None, max_length=100000)
@@ -88,7 +89,7 @@ class SARDraftCreate(BaseModel):
         return sanitize_text(v)
 
 
-class SARDraftReview(BaseModel):
+class SARDraftReview(StrictBaseModel):
     action: str = Field(..., pattern=r"^(APPROVE|REJECT)$")
     rejection_reason: str | None = Field(None, max_length=1000)
     break_glass_reason: str | None = Field(None, max_length=500)
@@ -99,7 +100,7 @@ class SARDraftReview(BaseModel):
         return sanitize_text(v.strip()) if isinstance(v, str) and v.strip() else None
 
 
-class SARDraftUpdate(BaseModel):
+class SARDraftUpdate(StrictBaseModel):
     narrative: str | None = Field(None, min_length=10, max_length=10000)
     xml_payload: str | None = Field(None, max_length=100000)
     status: str | None = Field(None, pattern=r"^(DRAFT|PENDING_MLRO_REVIEW)$")
@@ -110,7 +111,7 @@ class SARDraftUpdate(BaseModel):
         return sanitize_text(v) if v else None
 
 
-class SARPreviewRequest(BaseModel):
+class SARPreviewRequest(StrictBaseModel):
     alert_id: str | None = Field(None, max_length=64)
     narrative: str = Field(..., min_length=5, max_length=10000)
     format: str = Field("FINCEN", pattern=r"^(FINCEN|GOAML)$")
@@ -789,7 +790,7 @@ async def export_sar_draft_xml(
     )
 
 
-class SARNarrativeGenerationRequest(BaseModel):
+class SARNarrativeGenerationRequest(StrictBaseModel):
     alert_id: str | None = Field(None, max_length=64)
     case_id: str | None = Field(None, max_length=64)
     subject_name: str | None = Field(None, max_length=200)
@@ -929,7 +930,7 @@ async def generate_sar_narrative(
     }
 
 
-class SARCpilotRequest(BaseModel):
+class SARCpilotRequest(StrictBaseModel):
     alert_id: str = Field(..., min_length=1, max_length=64)
     case_id: str | None = Field(None, max_length=64)
 
