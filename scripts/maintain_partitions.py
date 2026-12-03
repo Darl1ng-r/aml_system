@@ -35,6 +35,7 @@ async def run_partition_maintenance(
     *,
     outbox_weeks_ahead: int = 8,
     audit_months_ahead: int = 12,
+    tx_archive_months_ahead: int = 12,
     outbox_retention_weeks: int = 2,
     require_drop_privilege: bool | None = None,
 ) -> dict[str, int]:
@@ -58,6 +59,14 @@ async def run_partition_maintenance(
             "SELECT ensure_audit_monthly_partitions(2, $1);",
             int(audit_months_ahead),
         )
+        tx_archive_created = 0
+        try:
+            tx_archive_created = await conn.fetchval(
+                "SELECT ensure_transactions_archive_monthly_partitions(1, $1);",
+                int(tx_archive_months_ahead),
+            )
+        except Exception as archive_exc:  # noqa: BLE001
+            logger.warning("transactions_archive partition helper skipped: %s", archive_exc)
         # Fail-closed RLS verification before dropping ANY outbox partition:
         # if the connected role lacks BYPASSRLS and is not a superuser, RLS would hide
         # PENDING/PROCESSING tenant rows and cause silent data loss!
@@ -84,6 +93,7 @@ async def run_partition_maintenance(
         summary = {
             "outbox_partitions_created": int(outbox_created or 0),
             "audit_partitions_created": int(audit_created or 0),
+            "tx_archive_partitions_created": int(tx_archive_created or 0),
             "outbox_partitions_dropped": int(outbox_dropped or 0),
         }
         logger.info("Partition maintenance completed: %s", json.dumps(summary))
@@ -101,6 +111,7 @@ async def _main() -> None:
         result = await run_partition_maintenance(
             outbox_weeks_ahead=int(os.getenv("OUTBOX_PARTITIONS_WEEKS_AHEAD", "8")),
             audit_months_ahead=int(os.getenv("AUDIT_PARTITIONS_MONTHS_AHEAD", "12")),
+            tx_archive_months_ahead=int(os.getenv("TX_ARCHIVE_PARTITIONS_MONTHS_AHEAD", "12")),
             outbox_retention_weeks=int(os.getenv("OUTBOX_PARTITION_RETENTION_WEEKS", "2")),
         )
         print(json.dumps(result))

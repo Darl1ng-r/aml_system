@@ -457,7 +457,12 @@ app = FastAPI(
 )
 
 # ── Middleware (Starlette LIFO: registered bottom-up, outermost runs FIRST) ─
-# 8. Innermost: Response GZip compression for API JSON and static assets
+# 9. Absolute Innermost: Role-based PII masking for AUDITOR/GLOBAL_AUDITOR (runs before GZip!)
+from services.masking import PIIMaskingMiddleware
+
+app.add_middleware(PIIMaskingMiddleware)
+
+# 8. Response GZip compression for API JSON and static assets
 from starlette.middleware.gzip import GZipMiddleware
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -501,6 +506,7 @@ app.add_middleware(
         "X-Correlation-ID",
         "X-Trace-ID",
         "X-API-Version",
+        "X-PII-Masked",
         "Deprecation",
         "Sunset",
         "X-Step-Up-Required",

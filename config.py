@@ -108,6 +108,12 @@ class Settings(BaseSettings):
     api_deprecation_date: str = ""
     api_sunset_date: str = ""
     api_successor_url: str = ""
+    # Section 4: Database Hardening (Encryption Rotation, Slow Query & Lock Timeouts)
+    pii_encryption_key_previous: str = ""
+    db_slow_query_threshold_ms: float = 250.0
+    db_lock_timeout_ms: int = 5000
+    db_statement_timeout_ms: int = 15000
+    db_idle_in_tx_timeout_ms: int = 30000
     # Outbound transactional security email transport ("log" dev/test only, "smtp", or "http")
     email_transport: str = ""
     smtp_host: str = ""

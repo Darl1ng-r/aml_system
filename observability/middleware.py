@@ -39,6 +39,9 @@ tenant_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
 user_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
     "user_id", default=""
 )
+user_role_var: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "user_role", default=""
+)
 
 _UUID_REGEX = re.compile(r"/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _NUMERIC_ID_REGEX = re.compile(r"/\d+")
@@ -124,6 +127,7 @@ class CorrelationIdMiddleware:
         tok_cid = correlation_id_var.set(cid)
         tok_tid = tenant_id_var.set("")
         tok_uid = user_id_var.set("")
+        tok_role = user_role_var.set("")
 
         t0 = time.monotonic()
         status_code = 500
@@ -150,6 +154,7 @@ class CorrelationIdMiddleware:
             correlation_id_var.reset(tok_cid)
             tenant_id_var.reset(tok_tid)
             user_id_var.reset(tok_uid)
+            user_role_var.reset(tok_role)
 
     async def dispatch(
         self,

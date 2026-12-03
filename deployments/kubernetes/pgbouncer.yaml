@@ -89,6 +89,22 @@ spec:
           value: "scram-sha-256"
         - name: MAX_PREPARED_STATEMENTS
           value: "0"
+        - name: QUERY_WAIT_TIMEOUT
+          value: "10"
+        - name: SERVER_TLS_SSLMODE
+          value: "verify-full"
+        - name: SERVER_TLS_CA_FILE
+          value: "/etc/pgbouncer/certs/ca.crt"
+        - name: SERVER_TLS_PROTOCOLS
+          value: "tlsv1.3"
+        - name: CLIENT_TLS_SSLMODE
+          value: "require"
+        - name: CLIENT_TLS_KEY_FILE
+          value: "/etc/pgbouncer/certs/tls.key"
+        - name: CLIENT_TLS_CERT_FILE
+          value: "/etc/pgbouncer/certs/tls.crt"
+        - name: CLIENT_TLS_PROTOCOLS
+          value: "tlsv1.3"
         resources:
           requests:
             cpu: "100m"
@@ -110,6 +126,15 @@ spec:
             port: 6432
           initialDelaySeconds: 10
           periodSeconds: 10
+        volumeMounts:
+        - name: tls-certs
+          mountPath: /etc/pgbouncer/certs
+          readOnly: true
+      volumes:
+      - name: tls-certs
+        secret:
+          secretName: aml-internal-services-tls-secret
+          defaultMode: 0600
 ---
 apiVersion: v1
 kind: Service

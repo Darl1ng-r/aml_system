@@ -16,6 +16,12 @@ from database.outbox import record_outbox_event
 from database.pagination import decode_keyset_cursor, encode_keyset_cursor
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 
+_ASYNC_JOB_COLUMNS = (
+    "id, tenant_id, job_type, status, idempotency_key, requested_by, requested_role, "
+    "payload, result_meta, artifact_storage_key, artifact_sha256, artifact_content_type, "
+    "artifact_filename, error_message, retry_count, created_at, started_at, completed_at, updated_at"
+)
+
 
 def _serialize_job_row(row: Any) -> dict[str, Any]:
     if row is None:
@@ -79,10 +85,10 @@ async def enqueue_async_job_atomic(
     async with factory(tenant_id=str(tenant_id)) as conn:
         if clean_idem:
             existing = await conn.fetchrow(
-                """
-                SELECT * FROM async_jobs
+                f"""
+                SELECT {_ASYNC_JOB_COLUMNS} FROM async_jobs
                 WHERE tenant_id = $1 AND idempotency_key = $2;
-                """,
+                """,  # nosec B608  # static column allowlist
                 tenant_uuid,
                 clean_idem,
             )
@@ -142,7 +148,7 @@ async def get_async_job_repo(
     tenant_uuid = uuid.UUID(str(tenant_id))
     async with factory(tenant_id=str(tenant_id)) as conn:
         row = await conn.fetchrow(
-            "SELECT * FROM async_jobs WHERE id = $1 AND tenant_id = $2;",
+            f"SELECT {_ASYNC_JOB_COLUMNS} FROM async_jobs WHERE id = $1 AND tenant_id = $2;",  # nosec B608  # static column allowlist
             job_id,
             tenant_uuid,
         )
@@ -188,7 +194,7 @@ async def list_async_jobs_repo(
         where_sql = " AND ".join(where_clauses)
         rows = await conn.fetch(
             f"""
-            SELECT * FROM async_jobs
+            SELECT {_ASYNC_JOB_COLUMNS} FROM async_jobs
             WHERE {where_sql}
             ORDER BY created_at DESC, id DESC
             LIMIT ${idx};

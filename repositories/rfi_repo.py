@@ -55,20 +55,34 @@ async def create_case_rfi_atomic(
                 detail="Deterministic state guard violation: Cannot issue RFI on a CLOSED case.",
             )
 
+        from services.encryption import compute_blind_index, encrypt_pii
+
+        email_clean = (recipient_email or "").strip()
+        email_enc = (
+            encrypt_pii(email_clean, tenant_id=str(tenant_id), aad=f"{tenant_id}:rfi_requests:recipient_email")
+            if email_clean
+            else None
+        )
+        email_hash = compute_blind_index(email_clean, tenant_id=str(tenant_id), context="email") if email_clean else None
+        legacy_email_val = "[ENCRYPTED]" if email_enc else ""
+
         rfi_id = await conn.fetchval(
             """
             INSERT INTO rfi_requests (
                 tenant_id, case_id, account_id, token_hash, recipient_email,
+                recipient_email_enc, recipient_email_hash,
                 recipient_role, prompt_message, requested_docs, status, expires_at, created_by
             )
-            VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8::text[], 'OPEN', $9, $10)
+            VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10::text[], 'OPEN', $11, $12)
             RETURNING id;
             """,
             str(tenant_id),
             case_uuid,
             case_row.get("subject_account_id"),
             token_hash,
-            recipient_email,
+            legacy_email_val,
+            email_enc,
+            email_hash,
             recipient_role,
             prompt_message,
             safe_docs,
@@ -103,11 +117,13 @@ async def list_case_rfis_repo(
     tenant_id: str,
     read_conn_factory: Any = None,
 ) -> list[Any]:
+    from services.encryption import DecryptionError, decrypt_pii
+
     factory = read_conn_factory or get_async_db_read_conn
     async with factory(tenant_id=tenant_id) as conn:
-        return await conn.fetch(
+        rows = await conn.fetch(
             """
-            SELECT id, case_id, recipient_email, recipient_role, prompt_message, requested_docs,
+            SELECT id, case_id, recipient_email, recipient_email_enc, recipient_role, prompt_message, requested_docs,
                    status, response_notes, submitted_evidence_ids, expires_at, submitted_at, created_by, created_at
             FROM rfi_requests
             WHERE case_id = $1
@@ -115,6 +131,18 @@ async def list_case_rfis_repo(
             """,
             case_uuid,
         )
+    results: list[dict[str, Any]] = []
+    aad = f"{tenant_id}:rfi_requests:recipient_email"
+    for r in rows or []:
+        item = dict(r)
+        enc_email = item.pop("recipient_email_enc", None)
+        if enc_email:
+            try:
+                item["recipient_email"] = decrypt_pii(str(enc_email), tenant_id=str(tenant_id), aad=aad) or ""
+            except DecryptionError:
+                item["recipient_email"] = ""
+        results.append(item)
+    return results
 
 
 async def cancel_rfi_atomic(

@@ -60,21 +60,56 @@ spec:
             - name: PGPASSWORD
               valueFrom: { secretKeyRef: { name: aml-secrets, key: POSTGRES_PASSWORD } }
             - name: PGSSLMODE
-              value: "require"
+              value: "verify-full"
+            - name: PGSSLROOTCERT
+              value: "/etc/postgresql/certs/ca.crt"
             - name: BACKUP_BUCKET
               valueFrom: { configMapKeyRef: { name: aml-config, key: EVIDENCE_S3_BUCKET } }
+            - name: BACKUP_ENCRYPTION_KEY
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: BACKUP_ENCRYPTION_KEY } }
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: EVIDENCE_S3_ACCESS_KEY } }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: EVIDENCE_S3_SECRET_KEY } }
             command:
             - /bin/sh
             - -eu
             - -c
             - |
+              set -o pipefail
               STAMP=$(date -u +%Y%m%dT%H%M%SZ)
               TARGET_DIR="/tmp/pitr_backup_${STAMP}"
-              mkdir -p "$TARGET_DIR"
-              pg_basebackup -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -D "$TARGET_DIR" -Ft -z -X stream --checkpoint=fast --manifest-checksums=SHA256
-              sha256sum "$TARGET_DIR"/base.tar.gz "$TARGET_DIR"/pg_wal.tar.gz > "$TARGET_DIR/SHA256SUMS"
-              echo "PITR basebackup verified locally with SHA-256 manifest at $STAMP (bucket=$BACKUP_BUCKET)."
-              rm -rf "$TARGET_DIR"
+              RAW_DIR="${TARGET_DIR}/raw"
+              OUT_DIR="${TARGET_DIR}/out"
+              trap 'rm -rf "$TARGET_DIR"' EXIT
+              mkdir -p "$RAW_DIR" "$OUT_DIR"
+
+              # 1. Stream consistent basebackup + WAL with SHA-256 backup_manifest
+              pg_basebackup \
+                -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" \
+                -D "$RAW_DIR" -Fp -X stream --checkpoint=fast --manifest-checksums=SHA256
+
+              # 2. Cryptographically verify every file against PostgreSQL backup_manifest
+              pg_verifybackup "$RAW_DIR"
+
+              # 3. Package & client-side encrypt (AES-256-CBC + PBKDF2-600k) before remote upload
+              tar -C "$RAW_DIR" -czf "${OUT_DIR}/basebackup.tar.gz" .
+              cp "${RAW_DIR}/backup_manifest" "${OUT_DIR}/backup_manifest"
+              openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt \
+                -in "${OUT_DIR}/basebackup.tar.gz" \
+                -out "${OUT_DIR}/basebackup.tar.gz.enc" \
+                -pass env:BACKUP_ENCRYPTION_KEY
+              rm -f "${OUT_DIR}/basebackup.tar.gz"
+
+              sha256sum "${OUT_DIR}/basebackup.tar.gz.enc" "${OUT_DIR}/backup_manifest" > "${OUT_DIR}/SHA256SUMS"
+
+              # 4. Upload verified encrypted archive + manifest to S3 Object Lock WORM storage (SSE-KMS)
+              S3_PREFIX="s3://${BACKUP_BUCKET}/pitr/basebackups/${STAMP}"
+              aws s3 cp "${OUT_DIR}/basebackup.tar.gz.enc" "${S3_PREFIX}/basebackup.tar.gz.enc" --sse aws:kms
+              aws s3 cp "${OUT_DIR}/backup_manifest" "${S3_PREFIX}/backup_manifest" --sse aws:kms
+              aws s3 cp "${OUT_DIR}/SHA256SUMS" "${S3_PREFIX}/SHA256SUMS" --sse aws:kms
+
+              echo "PITR basebackup verified (pg_verifybackup), encrypted, and uploaded to ${S3_PREFIX}."
             resources:
               requests:
                 cpu: "200m"

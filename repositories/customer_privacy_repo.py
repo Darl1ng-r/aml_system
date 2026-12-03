@@ -312,10 +312,22 @@ async def onboard_individual_account_repo(
         if not tenant:
             raise HTTPException(status_code=400, detail="Invalid tenant_id")
 
+        from services.encryption import encrypt_pii
+
+        dob_iso = dob_val.isoformat() if dob_val is not None and hasattr(dob_val, "isoformat") else (str(dob_val) if dob_val else None)
+        dob_enc = (
+            encrypt_pii(dob_iso, tenant_id=str(authorized_tenant_id), aad=f"{authorized_tenant_id}:accounts:date_of_birth")
+            if dob_iso
+            else None
+        )
+
         return await conn.fetchval(
             """
-            INSERT INTO accounts (tenant_id, account_number, swift_bic, owner_name, risk_score, date_of_birth, status)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            INSERT INTO accounts (
+                tenant_id, account_number, swift_bic, owner_name, risk_score,
+                date_of_birth, date_of_birth_enc, status
+            )
+            VALUES ($1, $2, $3, $4, $5, NULL, $6, $7)
             RETURNING id;
             """,
             authorized_tenant_id,
@@ -323,7 +335,7 @@ async def onboard_individual_account_repo(
             swift_bic,
             owner_name,
             risk_score,
-            dob_val,
+            dob_enc,
             persisted_status,
         )
 
@@ -377,17 +389,34 @@ async def get_onboarded_account_by_id_repo(
     tenant_id: Any,
     conn_factory: Any = None,
 ) -> Any:
+    from services.encryption import DecryptionError, decrypt_pii
+
     factory = _write_factory(conn_factory)
     async with factory(tenant_id=tenant_id) as conn:
-        return await conn.fetchrow(
+        row = await conn.fetchrow(
             """
-            SELECT id, account_number, swift_bic, owner_name, risk_score, risk_category, date_of_birth, created_at
+            SELECT id, account_number, swift_bic, owner_name, risk_score, risk_category,
+                   date_of_birth, date_of_birth_enc, created_at
             FROM accounts
             WHERE id = $1 AND tenant_id = $2;
             """,
             acc_uuid,
             tenant_id,
         )
+    if not row:
+        return row
+    item = dict(row)
+    dob_enc = item.pop("date_of_birth_enc", None)
+    if dob_enc:
+        try:
+            item["date_of_birth"] = decrypt_pii(
+                str(dob_enc),
+                tenant_id=str(tenant_id),
+                aad=f"{tenant_id}:accounts:date_of_birth",
+            )
+        except DecryptionError:
+            item["date_of_birth"] = None
+    return item
 
 
 async def list_onboarded_accounts_repo(

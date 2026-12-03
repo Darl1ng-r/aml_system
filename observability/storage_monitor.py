@@ -182,6 +182,36 @@ async def _sample_postgres_telemetry() -> dict[str, Any]:
                         )
             except Exception as exc:  # noqa: BLE001
                 logger.debug("pg_stat_statements sample skipped: %s", exc)
+            # 4. Unused non-unique index & sequential scan ratio telemetry (Query Optimization)
+            try:
+                unused_idx_count = await conn.fetchval(
+                    """
+                    SELECT COUNT(*)
+                    FROM pg_stat_user_indexes ui
+                    JOIN pg_index i ON i.indexrelid = ui.indexrelid
+                    WHERE ui.idx_scan = 0
+                      AND i.indisunique = FALSE
+                      AND pg_relation_size(ui.indexrelid) > 1048576;
+                    """
+                )
+                snapshot["unused_large_indexes"] = int(unused_idx_count or 0)
+                seq_rows = await conn.fetch(
+                    """
+                    SELECT relname, COALESCE(seq_scan, 0) AS seq_scan, COALESCE(idx_scan, 0) AS idx_scan
+                    FROM pg_stat_user_tables
+                    WHERE relname = ANY($1::text[]);
+                    """,
+                    list(_HOT_TABLES),
+                )
+                high_seq_tables = [
+                    r["relname"]
+                    for r in (seq_rows or [])
+                    if (int(r["seq_scan"]) + int(r["idx_scan"])) >= 100
+                    and (int(r["seq_scan"]) / max(1, int(r["seq_scan"]) + int(r["idx_scan"]))) > 0.5
+                ]
+                snapshot["high_seq_scan_tables"] = high_seq_tables
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Index/seq-scan telemetry sample skipped: %s", exc)
     except Exception as exc:  # noqa: BLE001
         logger.debug("PostgreSQL storage telemetry sample skipped: %s", exc)
 

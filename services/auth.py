@@ -654,9 +654,10 @@ async def _verify_supabase_user(resolved_token: str, credentials_exception: HTTP
                 token_version=sb_token_ver if sb_token_ver is not None else 1,
                 tenant_id=str(tenant_id),
             )
-        from observability.middleware import tenant_id_var, user_id_var
+        from observability.middleware import tenant_id_var, user_id_var, user_role_var
         user_id_var.set(str(user_id))
         tenant_id_var.set(str(tenant_id))
+        user_role_var.set(str(role))
         return {
             "id": user_id,
             "username": username,
@@ -733,9 +734,10 @@ async def get_current_user(
             sid=str(sid) if sid else None,
         )
 
-        from observability.middleware import tenant_id_var, user_id_var
+        from observability.middleware import tenant_id_var, user_id_var, user_role_var
         user_id_var.set(str(user_id))
         tenant_id_var.set(str(tenant_id))
+        user_role_var.set(str(role))
 
         return {
             "id": user_id,

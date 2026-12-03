@@ -17,7 +17,7 @@ from typing import Any
 
 from fastapi import HTTPException, status
 
-from database.postgres import get_async_db_conn, get_async_db_read_conn
+from database.postgres import get_async_db_conn, get_async_db_read_conn, run_with_deadlock_retry
 from services.audit import record_audit_event_tx
 from services.state_machine import validate_alert_transition
 
@@ -903,58 +903,62 @@ async def bulk_resolve_alerts_atomic(
     conn_factory: Any = None,
 ) -> list[Any]:
     factory = conn_factory or get_async_db_conn
-    async with factory(tenant_id=tenant_id) as conn:
-        rows = await conn.fetch(
-            "SELECT id, status, transaction_id FROM alerts WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR UPDATE;",
-            alert_uuids,
-        )
-        valid_ids, held_tx_ids = filter_transitions_fn(rows, next_status)
-        if not valid_ids:
-            return []
 
-        async def _execute_bulk_tx(target_conn: Any) -> None:
-            await target_conn.execute(
-                """
-                UPDATE alerts
-                SET status = $1, assigned_officer_id = $2
-                WHERE id = ANY($3::uuid[])
-                  AND (status NOT IN ('CLOSED_SAR', 'CLOSED_FALSE_POSITIVE', 'CLOSED') OR status IS NULL);
-                """,
-                next_status,
-                uuid.UUID(current_user["id"]),
-                valid_ids,
+    async def _attempt_bulk_resolve() -> list[Any]:
+        async with factory(tenant_id=tenant_id) as conn:
+            rows = await conn.fetch(
+                "SELECT id, status, transaction_id FROM alerts WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR UPDATE;",
+                alert_uuids,
             )
+            valid_ids, held_tx_ids = filter_transitions_fn(rows, next_status)
+            if not valid_ids:
+                return []
 
-            if held_tx_ids:
-                next_tx_status = "COMPLETED" if action == "CLOSE_FALSE_POSITIVE" else "REJECTED"
+            async def _execute_bulk_tx(target_conn: Any) -> None:
                 await target_conn.execute(
-                    "UPDATE transactions SET status = $1 WHERE id = ANY($2::uuid[]) AND status = 'HELD';",
-                    next_tx_status,
-                    held_tx_ids,
+                    """
+                    UPDATE alerts
+                    SET status = $1, assigned_officer_id = $2
+                    WHERE id = ANY($3::uuid[])
+                      AND (status NOT IN ('CLOSED_SAR', 'CLOSED_FALSE_POSITIVE', 'CLOSED') OR status IS NULL);
+                    """,
+                    next_status,
+                    uuid.UUID(current_user["id"]),
+                    valid_ids,
                 )
 
-            await record_audit_event_tx(
-                conn=target_conn,
-                action=f"BULK_{action}",
-                actor_id=current_user["id"],
-                actor_role=current_user["role"],
-                actor_username=current_user.get("username"),
-                resource_type="ALERT_BATCH",
-                resource_id=f"batch_{len(valid_ids)}",
-                tenant_id=tenant_id,
-                details={
-                    "count": len(valid_ids),
-                    "alert_ids": [str(x) for x in valid_ids],
-                    "justification": justification,
-                },
-            )
+                if held_tx_ids:
+                    next_tx_status = "COMPLETED" if action == "CLOSE_FALSE_POSITIVE" else "REJECTED"
+                    await target_conn.execute(
+                        "UPDATE transactions SET status = $1 WHERE id = ANY($2::uuid[]) AND status = 'HELD';",
+                        next_tx_status,
+                        held_tx_ids,
+                    )
 
-        if hasattr(conn, "transaction"):
-            async with conn.transaction():
+                await record_audit_event_tx(
+                    conn=target_conn,
+                    action=f"BULK_{action}",
+                    actor_id=current_user["id"],
+                    actor_role=current_user["role"],
+                    actor_username=current_user.get("username"),
+                    resource_type="ALERT_BATCH",
+                    resource_id=f"batch_{len(valid_ids)}",
+                    tenant_id=tenant_id,
+                    details={
+                        "count": len(valid_ids),
+                        "alert_ids": [str(x) for x in valid_ids],
+                        "justification": justification,
+                    },
+                )
+
+            if hasattr(conn, "transaction"):
+                async with conn.transaction():
+                    await _execute_bulk_tx(conn)
+            else:
                 await _execute_bulk_tx(conn)
-        else:
-            await _execute_bulk_tx(conn)
-        return valid_ids
+            return valid_ids
+
+    return await run_with_deadlock_retry(_attempt_bulk_resolve, operation_name="bulk_resolve_alerts")
 
 
 async def iter_alert_export_chunks_repo(

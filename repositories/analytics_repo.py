@@ -419,15 +419,24 @@ async def create_ubo_edge_repo(
     verified_source: str,
     conn_factory: Any = None,
 ) -> uuid.UUID:
+    from services.encryption import compute_blind_index, encrypt_pii
+
+    tax_id_enc = (
+        encrypt_pii(tax_id, tenant_id=str(tenant_id), aad=f"{tenant_id}:corporate_ownership_edges:tax_id")
+        if tax_id
+        else None
+    )
+    tax_id_hash = compute_blind_index(tax_id, tenant_id=str(tenant_id), context="tax_id") if tax_id else None
+
     factory = _write_factory(conn_factory)
     async with factory(tenant_id=tenant_id) as conn:
         return await conn.fetchval(
             """
             INSERT INTO corporate_ownership_edges (
                 tenant_id, parent_entity_name, parent_entity_type, child_company_name,
-                ownership_pct, jurisdiction, tax_id, verified_source
+                ownership_pct, jurisdiction, tax_id, tax_id_enc, tax_id_hash, verified_source
             )
-            VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)
+            VALUES ($1::uuid, $2, $3, $4, $5, $6, NULL, $7, $8, $9)
             RETURNING id;
             """,
             str(tenant_id),
@@ -436,7 +445,8 @@ async def create_ubo_edge_repo(
             safe_child,
             ownership_pct,
             jurisdiction,
-            tax_id,
+            tax_id_enc,
+            tax_id_hash,
             verified_source,
         )
 
@@ -446,19 +456,32 @@ async def list_corporate_ownership_edges_repo(
     tenant_id: str,
     read_conn_factory: Any = None,
 ) -> list[dict[str, Any]]:
+    from services.encryption import DecryptionError, decrypt_pii
+
     factory = _read_factory(read_conn_factory)
     async with factory(tenant_id=tenant_id) as conn:
         rows = await conn.fetch(
             """
             SELECT parent_entity_name, parent_entity_type, child_company_name,
-                   ownership_pct, jurisdiction, tax_id
+                   ownership_pct, jurisdiction, tax_id, tax_id_enc
             FROM corporate_ownership_edges
             WHERE tenant_id = $1::uuid
             LIMIT 2000;
             """,
             str(tenant_id),
         )
-    return [dict(r) for r in (rows or [])]
+    results: list[dict[str, Any]] = []
+    aad = f"{tenant_id}:corporate_ownership_edges:tax_id"
+    for r in rows or []:
+        item = dict(r)
+        enc_val = item.pop("tax_id_enc", None)
+        if enc_val:
+            try:
+                item["tax_id"] = decrypt_pii(str(enc_val), tenant_id=str(tenant_id), aad=aad)
+            except DecryptionError:
+                item["tax_id"] = None
+        results.append(item)
+    return results
 
 
 async def find_cross_entity_mdm_links_repo(

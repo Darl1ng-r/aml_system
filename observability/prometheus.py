@@ -278,6 +278,25 @@ auth_account_lockouts_total = _get_or_create_counter(
     ["trigger"],
 )
 
+db_deadlock_retries_total = _get_or_create_counter(
+    "db_deadlock_retries_total",
+    "Total PostgreSQL deadlock (40P01) and serialization (40001) retry events by operation and outcome.",
+    ["operation", "sqlstate", "outcome"],
+)
+
+db_slow_queries_total = _get_or_create_counter(
+    "db_slow_queries_total",
+    "Total PostgreSQL queries exceeding the application slow-query threshold.",
+    ["method"],
+)
+
+db_query_duration_seconds = _get_or_create_histogram(
+    "db_query_duration_seconds",
+    "Application-observed PostgreSQL slow query duration in seconds.",
+    ["method"],
+    buckets=(0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 15.0),
+)
+
 
 def record_http_request(method: str, endpoint: str, status_code: int, duration_seconds: float):
     """Records an incoming HTTP request execution."""
@@ -401,6 +420,23 @@ def set_pg_stat_statement_latency(query_group: str, mean_seconds: float, max_sec
         pg_stat_statements_mean_exec_seconds.labels(query_group=grp).set(max(0.0, float(mean_seconds)))
     if pg_stat_statements_max_exec_seconds:
         pg_stat_statements_max_exec_seconds.labels(query_group=grp).set(max(0.0, float(max_seconds)))
+
+
+def record_db_deadlock_retry(operation: str, sqlstate: str, outcome: str):
+    if db_deadlock_retries_total:
+        db_deadlock_retries_total.labels(
+            operation=str(operation)[:64],
+            sqlstate=str(sqlstate),
+            outcome=str(outcome),
+        ).inc()
+
+
+def record_db_slow_query(method: str, duration_seconds: float):
+    m = str(method)
+    if db_slow_queries_total:
+        db_slow_queries_total.labels(method=m).inc()
+    if db_query_duration_seconds:
+        db_query_duration_seconds.labels(method=m).observe(max(0.0, float(duration_seconds)))
 
 
 def set_redis_storage_stats(

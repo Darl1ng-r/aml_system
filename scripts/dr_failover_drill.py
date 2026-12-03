@@ -41,7 +41,17 @@ async def run_dr_failover_drill(*, dsn: str | None = None) -> dict[str, Any]:
     conn = await asyncpg.connect(dsn=target_dsn, ssl=get_ssl_context(), timeout=15)
     try:
         wal_level = await conn.fetchval("SHOW wal_level;")
+        archive_mode = await conn.fetchval("SHOW archive_mode;")
+        ssl_enabled = await conn.fetchval("SHOW ssl;")
+        lock_timeout = await conn.fetchval("SHOW lock_timeout;")
         in_recovery = bool(await conn.fetchval("SELECT pg_is_in_recovery();"))
+
+        # Check pg_stat_statements telemetry extension availability
+        pg_stat_statements_installed = bool(
+            await conn.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements');"
+            )
+        )
 
         # Replication slots & streaming standbys
         standbys = await conn.fetch(
@@ -59,7 +69,7 @@ async def run_dr_failover_drill(*, dsn: str | None = None) -> dict[str, Any]:
             SELECT c.relname, c.relkind,
                    (SELECT COUNT(*) FROM pg_inherits ih WHERE ih.inhparent = c.oid) AS child_partitions
             FROM pg_class c
-            WHERE c.relname IN ('transactional_outbox', 'audit_log')
+            WHERE c.relname IN ('transactional_outbox', 'audit_log', 'transactions_archive')
               AND c.relnamespace = 'public'::regnamespace;
             """
         )
@@ -76,28 +86,48 @@ async def run_dr_failover_drill(*, dsn: str | None = None) -> dict[str, Any]:
             """
             SELECT relname, relrowsecurity, relforcerowsecurity
             FROM pg_class
-            WHERE relname IN ('transactions', 'alerts', 'audit_log', 'transactional_outbox', 'async_jobs')
+            WHERE relname IN (
+                'transactions',
+                'transactions_archive',
+                'alerts',
+                'audit_log',
+                'transactional_outbox',
+                'async_jobs'
+            )
               AND relnamespace = 'public'::regnamespace;
             """
         )
         rls_all_forced = all(bool(r["relrowsecurity"]) and bool(r["relforcerowsecurity"]) for r in rls_rows)
 
+        is_hardened = bool(getattr(settings, "is_hardened", settings.is_production))
         wal_ok = str(wal_level or "").lower() in {"replica", "logical"}
+        archive_ok = str(archive_mode or "").lower() in {"on", "always"}
+        ssl_ok = str(ssl_enabled or "").lower() == "on"
         partitions_ok = (
             partitions.get("transactional_outbox", {}).get("is_partitioned", False)
             and partitions.get("audit_log", {}).get("is_partitioned", False)
+            and partitions.get("transactions_archive", {}).get("is_partitioned", False)
             and partitions.get("transactional_outbox", {}).get("child_partitions", 0) >= 3
             and partitions.get("audit_log", {}).get("child_partitions", 0) >= 3
+            and partitions.get("transactions_archive", {}).get("child_partitions", 0) >= 3
         )
         lag_ok = max_lag <= float(getattr(settings, "replica_max_lag_seconds", 2.0))
 
-        passed = wal_ok and partitions_ok and rls_all_forced and lag_ok and (not in_recovery)
+        # In hardened environments, require active WAL archiving and TLS on PostgreSQL.
+        # In local dev/test, report them transparently without falsely failing local Docker drills.
+        hardened_pitr_ok = (archive_ok and ssl_ok) if is_hardened else True
+
+        passed = wal_ok and partitions_ok and rls_all_forced and lag_ok and (not in_recovery) and hardened_pitr_ok
         report = {
             "drill_status": "PASS" if passed else "DEGRADED",
             "checked_at": datetime.now(UTC).isoformat(),
             "cell_id": getattr(settings, "deployment_cell_id", "cell-us-east-1"),
             "region": getattr(settings, "deployment_region", "us-east-1"),
             "primary_wal_level": wal_level,
+            "archive_mode": archive_mode,
+            "ssl": ssl_enabled,
+            "lock_timeout": lock_timeout,
+            "pg_stat_statements_installed": pg_stat_statements_installed,
             "primary_in_recovery": in_recovery,
             "streaming_standbys": len(standbys),
             "max_replica_lag_seconds": round(max_lag, 4),
@@ -105,6 +135,9 @@ async def run_dr_failover_drill(*, dsn: str | None = None) -> dict[str, Any]:
             "rls_all_forced": rls_all_forced,
             "checks": {
                 "wal_pitr_capable": wal_ok,
+                "wal_archiving_active": archive_ok,
+                "postgres_tls_active": ssl_ok,
+                "pg_stat_statements_installed": pg_stat_statements_installed,
                 "time_partitioning_active": partitions_ok,
                 "force_rls_enforced": rls_all_forced,
                 "replica_lag_within_slo": lag_ok,

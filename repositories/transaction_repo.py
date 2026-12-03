@@ -238,6 +238,16 @@ async def fetch_rule_evaluation_snapshot(
                     if resolved_r and _is_valid_uuid(resolved_r):
                         receiver_uuid = uuid.UUID(str(resolved_r))
 
+            tax_id_clean = str(tax_id or "").strip()
+            tax_id_blind = ""
+            if tax_id_clean:
+                from services.encryption import compute_blind_index
+
+                tax_id_blind = compute_blind_index(
+                    tax_id_clean,
+                    context=f"accounts.tax_id:{tenant_id or ''}",
+                )
+
             row = await conn.fetchrow(
                 """
                 WITH sender_meta AS (
@@ -314,6 +324,7 @@ async def fetch_rule_evaluation_snapshot(
                             SELECT a.id FROM accounts a
                             WHERE (a.customer_id IS NOT NULL AND a.customer_id = $12::text)
                                OR (a.tax_id IS NOT NULL AND $13::text != '' AND a.tax_id = $13::text)
+                               OR (a.tax_id_hash IS NOT NULL AND $16::text != '' AND a.tax_id_hash = $16::text)
                                OR ($14::text != '' AND a.owner_name = $14::text)
                         )
                     )
@@ -371,9 +382,10 @@ async def fetch_rule_evaluation_snapshot(
                 ext_thresh,
                 ext_days,
                 str(entity_id),
-                str(tax_id or ""),
+                tax_id_clean,
                 str(sender_name or ""),
                 conduit_hours,
+                tax_id_blind,
             )
 
             if not row:

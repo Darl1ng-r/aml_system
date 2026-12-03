@@ -1,9 +1,12 @@
 import asyncio
 import logging
 import os
+import random
+import re
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, TypeVar
 
 import asyncpg
 
@@ -16,6 +19,146 @@ from services.secrets_manager import (
 from services.tls_manager import get_ssl_context
 
 logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
+_WHITESPACE_RE = re.compile(r"\s+")
+_TRANSIENT_PG_SQLSTATES: frozenset[str] = frozenset({"40P01", "40001"})
+
+
+def _extract_pg_sqlstate(exc: BaseException) -> str:
+    state = getattr(exc, "sqlstate", None)
+    if isinstance(state, str) and state:
+        return state
+    if isinstance(exc, asyncpg.exceptions.DeadlockDetectedError):
+        return "40P01"
+    if isinstance(exc, asyncpg.exceptions.SerializationError):
+        return "40001"
+    return ""
+
+
+async def run_with_deadlock_retry(
+    operation: Callable[[], Awaitable[_T]],
+    *,
+    operation_name: str = "db_tx",
+    max_attempts: int = 3,
+    base_delay_seconds: float = 0.05,
+    max_delay_seconds: float = 0.4,
+) -> _T:
+    """
+    Executes an idempotent transactional coroutine with automatic full-jitter exponential
+    backoff retry on PostgreSQL deadlocks (`40P01`) and serialization failures (`40001`).
+    Never retries constraint violations or application HTTPExceptions.
+    """
+    from observability.middleware import correlation_id_var
+    from observability.prometheus import record_db_deadlock_retry
+
+    attempts = max(1, int(max_attempts))
+    for attempt in range(1, attempts + 1):
+        try:
+            result = await operation()
+            if attempt > 1:
+                record_db_deadlock_retry(operation_name, "recovered", "success")
+            return result
+        except (asyncpg.exceptions.DeadlockDetectedError, asyncpg.exceptions.SerializationError) as exc:
+            sqlstate = _extract_pg_sqlstate(exc) or "40P01"
+            if attempt >= attempts:
+                record_db_deadlock_retry(operation_name, sqlstate, "exhausted")
+                logger.error(
+                    "PostgreSQL %s persisted after %d attempts in '%s' (cid=%s).",
+                    sqlstate,
+                    attempts,
+                    operation_name,
+                    correlation_id_var.get(""),
+                )
+                raise
+            record_db_deadlock_retry(operation_name, sqlstate, "retry")
+            cap = min(max_delay_seconds, base_delay_seconds * (2 ** (attempt - 1)))
+            delay = random.uniform(0.0, cap)  # nosec B311  # non-cryptographic jitter
+            logger.warning(
+                "PostgreSQL %s detected in '%s' (attempt %d/%d, cid=%s); retrying in %.3fs.",
+                sqlstate,
+                operation_name,
+                attempt,
+                attempts,
+                correlation_id_var.get(""),
+                delay,
+            )
+            await asyncio.sleep(delay)
+    raise RuntimeError(f"Unreachable retry state for {operation_name}")
+
+
+class _SlowQueryConnectionProxy:
+    """
+    Lightweight proxy around asyncpg connections that detects slow queries exceeding
+    `settings.db_slow_query_threshold_ms` and records Prometheus latency telemetry
+    without ever logging bind parameter values (zero PII exposure).
+    """
+
+    __slots__ = ("_conn", "_threshold_ms")
+
+    def __init__(self, conn: Any, threshold_ms: float | None = None) -> None:
+        self._conn = conn
+        self._threshold_ms = (
+            float(threshold_ms)
+            if threshold_ms is not None
+            else float(getattr(settings, "db_slow_query_threshold_ms", 250.0))
+        )
+
+    def _observe(self, method: str, sql: str, elapsed_seconds: float) -> None:
+        elapsed_ms = elapsed_seconds * 1000.0
+        if self._threshold_ms <= 0 or elapsed_ms < self._threshold_ms:
+            return
+        from observability.middleware import correlation_id_var
+        from observability.prometheus import record_db_slow_query
+
+        record_db_slow_query(method, elapsed_seconds)
+        sql_preview = _WHITESPACE_RE.sub(" ", str(sql or "").strip())[:140]
+        logger.warning(
+            "Slow PostgreSQL query detected (method=%s duration_ms=%.1f threshold_ms=%.1f cid=%s sql=%s)",
+            method,
+            elapsed_ms,
+            self._threshold_ms,
+            correlation_id_var.get(""),
+            sql_preview,
+        )
+
+    async def fetch(self, query: str, *args: Any, **kwargs: Any) -> Any:
+        t0 = time.monotonic()
+        try:
+            return await self._conn.fetch(query, *args, **kwargs)
+        finally:
+            self._observe("fetch", query, time.monotonic() - t0)
+
+    async def fetchrow(self, query: str, *args: Any, **kwargs: Any) -> Any:
+        t0 = time.monotonic()
+        try:
+            return await self._conn.fetchrow(query, *args, **kwargs)
+        finally:
+            self._observe("fetchrow", query, time.monotonic() - t0)
+
+    async def fetchval(self, query: str, *args: Any, **kwargs: Any) -> Any:
+        t0 = time.monotonic()
+        try:
+            return await self._conn.fetchval(query, *args, **kwargs)
+        finally:
+            self._observe("fetchval", query, time.monotonic() - t0)
+
+    async def execute(self, query: str, *args: Any, **kwargs: Any) -> Any:
+        t0 = time.monotonic()
+        try:
+            return await self._conn.execute(query, *args, **kwargs)
+        finally:
+            self._observe("execute", query, time.monotonic() - t0)
+
+    async def executemany(self, command: str, args: Any, **kwargs: Any) -> Any:
+        t0 = time.monotonic()
+        try:
+            return await self._conn.executemany(command, args, **kwargs)
+        finally:
+            self._observe("executemany", command, time.monotonic() - t0)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
 
 db_pool: asyncpg.Pool | None = None
 db_replica_pool: asyncpg.Pool | None = None
@@ -62,6 +205,8 @@ async def init_db_pool():
                 max_size=max_sz,
                 timeout=acq_timeout,
                 command_timeout=15.0,
+                max_inactive_connection_lifetime=300.0,
+                max_queries=50000,
                 **pool_kwargs,
             )
             logger.info(
@@ -88,6 +233,8 @@ async def init_db_pool():
                         max_size=per_replica_max,
                         timeout=acq_timeout,
                         command_timeout=15.0,
+                        max_inactive_connection_lifetime=300.0,
+                        max_queries=50000,
                         **pool_kwargs,
                     )
                     initialized_replicas.append(r_pool)
@@ -177,7 +324,7 @@ async def _apply_rls_tenant_context(
     tenant_id: str | None,
     auth_lookup: bool = False,
 ) -> None:
-    """Sets transaction-scoped PostgreSQL RLS tenant context, failing closed on missing or invalid UUID."""
+    """Sets transaction-scoped PostgreSQL RLS tenant context & safety lock/statement timeouts."""
     if tenant_id:
         try:
             import uuid
@@ -189,6 +336,15 @@ async def _apply_rls_tenant_context(
         await conn.execute("SELECT set_config('app.current_tenant_id', '00000000-0000-0000-0000-000000000000', true);")
     if auth_lookup:
         await conn.execute("SELECT set_config('app.auth_lookup', 'true', true);")
+
+    # Transaction-scoped lock_timeout & statement_timeout (PgBouncer transaction-mode safe!)
+    lock_ms = max(500, int(getattr(settings, "db_lock_timeout_ms", 5000)))
+    stmt_ms = max(1000, int(getattr(settings, "db_statement_timeout_ms", 15000)))
+    await conn.execute(
+        "SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true);",
+        f"{lock_ms}ms",
+        f"{stmt_ms}ms",
+    )
 
 
 def _emit_pool_metrics(pool_name: str, pool_obj, acquire_elapsed: float) -> None:
@@ -223,7 +379,7 @@ async def get_async_db_conn(tenant_id: str | None = None, auth_lookup: bool = Fa
         _emit_pool_metrics("primary", pool, time.monotonic() - t0)
         async with conn.transaction():
             await _apply_rls_tenant_context(conn, tenant_id, auth_lookup=auth_lookup)
-            yield conn
+            yield _SlowQueryConnectionProxy(conn)
 
 
 def _candidate_replica_pools() -> list:
@@ -317,7 +473,7 @@ async def get_async_db_read_conn(
     try:
         async with conn.transaction(readonly=True):
             await _apply_rls_tenant_context(conn, tenant_id, auth_lookup=auth_lookup)
-            yield conn
+            yield _SlowQueryConnectionProxy(conn)
     finally:
         if conn:
             await target_pool.release(conn)
