@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import HTTPException, status
 
-from database.postgres import get_async_db_conn
+from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.sanitizer import sanitize_text
 from services.audit import record_audit_event_tx
 from services.http_cache import build_entity_etag, check_if_match
@@ -496,34 +496,45 @@ async def list_sar_drafts_repo(
     *,
     tenant_id: str,
     status_filter: str | None = None,
+    limit: int = 50,
+    cursor: str | None = None,
     conn_factory: Any = None,
+    read_conn_factory: Any = None,
 ) -> list[Any]:
-    factory = conn_factory or get_async_db_conn
+    from database.pagination import decode_keyset_cursor
+
+    factory = read_conn_factory or conn_factory or get_async_db_read_conn
     tenant_uuid = uuid.UUID(str(tenant_id))
+    safe_limit = max(1, min(200, int(limit)))
+    clauses = ["s.tenant_id = $1"]
+    params: list[Any] = [tenant_uuid]
+    idx = 2
+
+    if status_filter:
+        clauses.append(f"s.status = ${idx}")
+        params.append(status_filter.upper())
+        idx += 1
+
+    if cursor:
+        c_ts, c_id = decode_keyset_cursor(cursor)
+        clauses.append(f"(s.created_at, s.id) < (${idx}, ${idx + 1})")
+        params.extend([c_ts, c_id])
+        idx += 2
+
+    where_sql = " AND ".join(clauses)
     async with factory(tenant_id=tenant_id) as conn:
-        if status_filter:
-            rows = await conn.fetch(
-                """
-                SELECT s.*, a.fincen_tracking_id, a.fincen_filing_status
-                FROM sar_drafts s
-                LEFT JOIN alerts a ON s.alert_id = a.id
-                WHERE s.tenant_id = $1 AND s.status = $2
-                ORDER BY s.created_at DESC LIMIT 100;
-                """,
-                tenant_uuid,
-                status_filter.upper(),
-            )
-        else:
-            rows = await conn.fetch(
-                """
-                SELECT s.*, a.fincen_tracking_id, a.fincen_filing_status
-                FROM sar_drafts s
-                LEFT JOIN alerts a ON s.alert_id = a.id
-                WHERE s.tenant_id = $1
-                ORDER BY s.created_at DESC LIMIT 100;
-                """,
-                tenant_uuid,
-            )
+        rows = await conn.fetch(
+            f"""
+            SELECT s.*, a.fincen_tracking_id, a.fincen_filing_status
+            FROM sar_drafts s
+            LEFT JOIN alerts a ON s.alert_id = a.id
+            WHERE {where_sql}
+            ORDER BY s.created_at DESC, s.id DESC
+            LIMIT ${idx};
+            """,  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
+            *params,
+            safe_limit + 1,
+        )
     return list(rows or [])
 
 

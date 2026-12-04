@@ -9,7 +9,7 @@ import logging
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import Field, field_validator
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
@@ -66,24 +66,54 @@ async def create_qa_sample(
 
 @router.get("/queue")
 async def get_qa_queue(
+    response: Response,
     status_filter: str | None = Query(default=None, pattern=r"^(PENDING|PASSED|FAILED_REOPENED)$"),
     limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = Query(default=None, max_length=512, description="Opaque keyset pagination cursor"),
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN", "QA_REVIEWER", "AUDITOR", "SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ) -> dict[str, Any]:
-    """Lists QA sampling queue entries along with tenant QA Pass Rate KPI."""
+    """Lists QA sampling queue entries along with tenant QA Pass Rate KPI (keyset cursor paginated)."""
+    from database.pagination import extract_next_cursor
+
     tenant_id = enforce_tenant_data_scope(current_user)
     rows, stats = await fetch_qa_queue_repo(
         tenant_id=str(tenant_id),
         status_filter=status_filter,
         limit=limit,
+        cursor=cursor,
         read_conn_factory=get_async_db_read_conn,
     )
+    has_more = len(rows) > limit
+    rows = rows[:limit]
 
     passed = int((stats["passed_count"] if stats else 0) or 0)
     failed = int((stats["failed_count"] if stats else 0) or 0)
     reviewed_total = passed + failed
     pass_rate = round((passed / reviewed_total) * 100.0, 2) if reviewed_total > 0 else 100.0
+
+    items = [
+        {
+            "review_id": str(r["id"]),
+            "alert_id": str(r["alert_id"]),
+            "case_id": str(r["case_id"]) if r["case_id"] else None,
+            "rule_name": r.get("rule_name", None),
+            "threat_level": r.get("threat_level", None),
+            "original_disposition": r["original_disposition"],
+            "original_analyst_username": r["original_analyst_username"],
+            "qa_reviewer_username": r["qa_reviewer_username"],
+            "status": r["status"],
+            "qa_notes": r["qa_notes"],
+            "sampled_at": r["sampled_at"].isoformat() if r["sampled_at"] else None,
+            "reviewed_at": r["reviewed_at"].isoformat() if r["reviewed_at"] else None,
+        }
+        for r in rows
+    ]
+    next_cursor = extract_next_cursor(items, has_more=has_more, ts_field="sampled_at", id_field="review_id")
+    if response is not None:
+        response.headers["X-Has-More"] = "true" if has_more else "false"
+        if next_cursor:
+            response.headers["X-Next-Cursor"] = next_cursor
 
     return {
         "kpis": {
@@ -92,23 +122,9 @@ async def get_qa_queue(
             "failed_reopened": failed,
             "qa_pass_rate_pct": pass_rate,
         },
-        "items": [
-            {
-                "review_id": str(r["id"]),
-                "alert_id": str(r["alert_id"]),
-                "case_id": str(r["case_id"]) if r["case_id"] else None,
-                "rule_name": r.get("rule_name", None),
-                "threat_level": r.get("threat_level", None),
-                "original_disposition": r["original_disposition"],
-                "original_analyst_username": r["original_analyst_username"],
-                "qa_reviewer_username": r["qa_reviewer_username"],
-                "status": r["status"],
-                "qa_notes": r["qa_notes"],
-                "sampled_at": r["sampled_at"].isoformat() if r["sampled_at"] else None,
-                "reviewed_at": r["reviewed_at"].isoformat() if r["reviewed_at"] else None,
-            }
-            for r in rows
-        ],
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+        "items": items,
     }
 
 

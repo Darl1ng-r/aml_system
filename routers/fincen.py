@@ -13,11 +13,11 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import Field, field_validator
 
-from database.postgres import get_async_db_conn
+from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.sanitizer import sanitize_text
 from repositories.fincen_repo import (
     SAR_DRAFT_NOT_FOUND,
@@ -502,16 +502,25 @@ async def get_sar_statutory_deadlines(
 
 @router.get("/sar/drafts")
 async def list_sar_drafts(
+    response: Response,
     current_user: dict = Depends(RoleChecker(["ANALYST", "L1_ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR"])),
     status_filter: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: str | None = Query(default=None, max_length=512, description="Opaque keyset pagination cursor"),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
+    from database.pagination import extract_next_cursor
+
     tenant_id = enforce_tenant_data_scope(current_user)
     rows = await list_sar_drafts_repo(
         tenant_id=str(tenant_id),
         status_filter=status_filter,
-        conn_factory=get_async_db_conn,
+        limit=limit,
+        cursor=cursor,
+        read_conn_factory=get_async_db_read_conn,
     )
+    has_more = len(rows) > limit
+    rows = rows[:limit]
     now_utc = datetime.now(UTC)
     results = []
     for r in rows:
@@ -538,6 +547,11 @@ async def list_sar_drafts(
                 "created_at": r["created_at"].isoformat() if r["created_at"] else None,
             }
         )
+    next_cursor = extract_next_cursor(results, has_more=has_more, ts_field="created_at", id_field="draft_id")
+    if response is not None:
+        response.headers["X-Has-More"] = "true" if has_more else "false"
+        if next_cursor:
+            response.headers["X-Next-Cursor"] = next_cursor
     return results
 
 

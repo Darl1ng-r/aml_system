@@ -158,54 +158,65 @@ async def list_rules(
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
-    """Lists all detection rules configured for the current tenant with per-rule ETags."""
+    """Lists all detection rules configured for the current tenant with per-rule ETags (Cache Redis + Read Replica)."""
+    from services.cache_aside import cache_aside
+
     tenant_id = enforce_tenant_data_scope(current_user)
 
-    try:
-        rows = await list_rule_configs_repo(
-            tenant_id=str(tenant_id),
-            conn_factory=get_async_db_conn,
-        )
-        if rows:
-            payload = [
-                {
-                    "id": str(r["id"]),
-                    "rule_name": r["rule_name"],
-                    "enabled": r["enabled"],
-                    "mode": r.get("mode", "ACTIVE"),
-                    "config": r["config"] if isinstance(r["config"], dict) else json.loads(r["config"]),
-                    "shadow_config": (
-                        r["shadow_config"]
-                        if isinstance(r.get("shadow_config", None), dict)
-                        else (json.loads(r["shadow_config"]) if (r.get("shadow_config")) else None)
-                    ),
-                    "version": r["version"],
-                    "etag": build_version_etag("rule", r["version"]),
-                    "updated_by_name": r["updated_by_name"] or "SYSTEM",
-                    "updated_at": r["updated_at"].isoformat() if r["updated_at"] else "",
-                    "description": r["description"] or "",
-                }
-                for r in rows
-            ]
-            return build_conditional_json_response(request, payload)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("Failed to query rule_configs from DB: %s. Falling back to default list.", e)
+    async def _load_rules_payload() -> list[dict[str, Any]]:
+        try:
+            rows = await list_rule_configs_repo(
+                tenant_id=str(tenant_id),
+                conn_factory=get_async_db_read_conn,
+            )
+            if rows:
+                return [
+                    {
+                        "id": str(r["id"]),
+                        "rule_name": r["rule_name"],
+                        "enabled": r["enabled"],
+                        "mode": r.get("mode", "ACTIVE"),
+                        "config": r["config"] if isinstance(r["config"], dict) else json.loads(r["config"]),
+                        "shadow_config": (
+                            r["shadow_config"]
+                            if isinstance(r.get("shadow_config", None), dict)
+                            else (json.loads(r["shadow_config"]) if (r.get("shadow_config")) else None)
+                        ),
+                        "version": r["version"],
+                        "etag": build_version_etag("rule", r["version"]),
+                        "updated_by_name": r["updated_by_name"] or "SYSTEM",
+                        "updated_at": r["updated_at"].isoformat() if r["updated_at"] else "",
+                        "description": r["description"] or "",
+                    }
+                    for r in rows
+                ]
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Failed to query rule_configs from DB: %s. Falling back to default list.", e)
 
-    fallback = get_rules_config().get("rules", {})
-    payload = [
-        {
-            "id": f"local-{name}",
-            "rule_name": name,
-            "enabled": conf.get("enabled", True),
-            "config": {k: v for k, v in conf.items() if k != "enabled"},
-            "version": 1,
-            "etag": build_version_etag("rule", 1),
-            "updated_by_name": "LOCAL_CONFIG",
-            "updated_at": "",
-            "description": f"Standard {name} monitoring rule",
-        }
-        for name, conf in fallback.items()
-    ]
+        fallback = get_rules_config().get("rules", {})
+        return [
+            {
+                "id": f"local-{name}",
+                "rule_name": name,
+                "enabled": conf.get("enabled", True),
+                "config": {k: v for k, v in conf.items() if k != "enabled"},
+                "version": 1,
+                "etag": build_version_etag("rule", 1),
+                "updated_by_name": "LOCAL_CONFIG",
+                "updated_at": "",
+                "description": f"Standard {name} monitoring rule",
+            }
+            for name, conf in fallback.items()
+        ]
+
+    payload = await cache_aside.get_or_load(
+        namespace="rules_list",
+        tenant_id=str(tenant_id),
+        key="all",
+        loader=_load_rules_payload,
+        base_ttl=120,
+        enable_per=True,
+    )
     return build_conditional_json_response(request, payload)
 
 
@@ -239,8 +250,15 @@ def _compute_rule_updates(current_row: Any, payload: RulePatchPayload) -> tuple[
     return new_enabled, new_config, new_version
 
 
-async def _broadcast_rule_invalidation(rule_name: str) -> None:
+async def _broadcast_rule_invalidation(rule_name: str, tenant_id: str | None = None) -> None:
     RulesEngine.reload_config()
+    if tenant_id:
+        from services.cache_aside import build_cache_key, invalidate_cache_keys_after_commit
+
+        await invalidate_cache_keys_after_commit(
+            [build_cache_key("rules_list", str(tenant_id), "all")],
+            namespace="rules_list",
+        )
     try:
         redis = await get_async_redis_client()
         if redis:
@@ -279,7 +297,7 @@ async def patch_rule(
                 conn_factory=get_async_db_conn,
             )
 
-            await _broadcast_rule_invalidation(rule_name)
+            await _broadcast_rule_invalidation(rule_name, tenant_id=str(tenant_id))
 
             new_version = result["new_version"]
             new_enabled = result["new_enabled"]
@@ -503,6 +521,13 @@ async def update_legacy_rules_config(
                 )
 
             RulesEngine.reload_config()
+            if tenant_id:
+                from services.cache_aside import build_cache_key, invalidate_cache_keys_after_commit
+
+                await invalidate_cache_keys_after_commit(
+                    [build_cache_key("rules_list", str(tenant_id), "all")],
+                    namespace="rules_list",
+                )
 
             try:
                 from database.redis_db import get_async_redis_client as _get_redis

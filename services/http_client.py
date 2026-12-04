@@ -301,10 +301,18 @@ _shared_client: httpx.AsyncClient | None = None
 _shared_client_loop_id: int | None = None
 
 
+def is_http2_enabled() -> bool:
+    """Returns True when the `h2` HTTP/2 transport library is available for httpx multiplexing."""
+    import importlib.util
+
+    return importlib.util.find_spec("h2") is not None
+
+
 def get_http_client() -> httpx.AsyncClient:
     """
     Returns an application-scoped pooled httpx.AsyncClient bound to the current
-    running event loop, with split timeouts and follow_redirects=False by default.
+    running event loop, with split timeouts, HTTP/2 multiplexing (when `h2` is installed),
+    keep-alive connection pooling, and follow_redirects=False by default.
     """
     global _shared_client, _shared_client_loop_id
     try:
@@ -320,6 +328,7 @@ def get_http_client() -> httpx.AsyncClient:
         _shared_client = httpx.AsyncClient(
             timeout=DEFAULT_HTTP_TIMEOUT,
             limits=DEFAULT_HTTP_LIMITS,
+            http2=is_http2_enabled(),
             follow_redirects=False,
         )
         _shared_client_loop_id = current_loop_id

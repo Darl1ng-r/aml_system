@@ -612,6 +612,32 @@
         bootstrap();
     }
 
+    // Lightweight IntersectionObserver lazy-loading helper for below-the-fold widgets/panels
+    function observeOnce(element, onVisible, options) {
+        if (!element || typeof onVisible !== 'function') return function () {};
+        if (typeof window.IntersectionObserver !== 'function') {
+            onVisible(element);
+            return function () {};
+        }
+        let fired = false;
+        const obs = new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+                if (entry.isIntersecting && !fired) {
+                    fired = true;
+                    obs.disconnect();
+                    onVisible(element);
+                    break;
+                }
+            }
+        }, Object.assign({ rootMargin: '160px 0px', threshold: 0.01 }, options || {}));
+        obs.observe(element);
+        return function () { obs.disconnect(); };
+    }
+
+    window.SentinelLazy = {
+        observeOnce,
+    };
+
     window.SentinelShell = {
         openCommandPalette,
         refreshNotifications,

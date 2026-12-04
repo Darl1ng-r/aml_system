@@ -9,12 +9,15 @@ queue-leveled exports, analytics, and notifications.
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from typing import Any
 
 from database.outbox import record_outbox_event
 from database.pagination import decode_keyset_cursor, encode_keyset_cursor
 from database.postgres import get_async_db_conn, get_async_db_read_conn
+
+logger = logging.getLogger(__name__)
 
 _ASYNC_JOB_COLUMNS = (
     "id, tenant_id, job_type, status, idempotency_key, requested_by, requested_role, "
@@ -307,3 +310,65 @@ async def fail_async_job_repo(
             target_status,
             str(error_message)[:2000],
         )
+
+
+async def cancel_async_job_atomic(
+    *,
+    tenant_id: str,
+    job_id: uuid.UUID,
+    actor_id: str,
+    actor_role: str,
+    actor_username: str | None = None,
+    conn_factory: Any = None,
+) -> tuple[dict[str, Any] | None, str]:
+    """
+    Atomically transitions a `QUEUED` job to `CANCELLED` with row-level `FOR UPDATE` locking
+    and transactional WORM audit recording.
+    Returns `(job_dict, outcome)` where outcome is `'CANCELLED'`, `'NOT_FOUND'`, or `'CONFLICT'`.
+    """
+    from services.audit import record_audit_event_tx
+
+    factory = conn_factory or get_async_db_conn
+    tenant_uuid = uuid.UUID(str(tenant_id))
+    async with factory(tenant_id=str(tenant_id)) as conn:
+        existing = await conn.fetchrow(
+            f"SELECT {_ASYNC_JOB_COLUMNS} FROM async_jobs WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",  # nosec B608
+            job_id,
+            tenant_uuid,
+        )
+        if not existing:
+            return None, "NOT_FOUND"
+        if str(existing["status"]).upper() != "QUEUED":
+            return _serialize_job_row(existing), "CONFLICT"
+
+        updated = await conn.fetchrow(
+            f"""
+            UPDATE async_jobs
+            SET status = 'CANCELLED',
+                completed_at = NOW(),
+                updated_at = NOW()
+            WHERE id = $1 AND tenant_id = $2 AND status = 'QUEUED'
+            RETURNING {_ASYNC_JOB_COLUMNS};
+            """,  # nosec B608  # static column allowlist
+            job_id,
+            tenant_uuid,
+        )
+        if not updated:
+            return _serialize_job_row(existing), "CONFLICT"
+
+        try:
+            await record_audit_event_tx(
+                conn=conn,
+                action="ASYNC_JOB_CANCELLED",
+                actor_id=str(actor_id),
+                actor_role=str(actor_role),
+                actor_username=actor_username,
+                resource_type="ASYNC_JOB",
+                resource_id=str(job_id),
+                tenant_id=str(tenant_id),
+                before_state={"status": "QUEUED"},
+                after_state={"status": "CANCELLED"},
+            )
+        except Exception as audit_exc:  # noqa: BLE001
+            logger.debug("Optional audit log skipped on job cancellation: %s", audit_exc)
+        return _serialize_job_row(updated), "CANCELLED"

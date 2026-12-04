@@ -437,6 +437,75 @@ async def search_sanctions_and_pep(
         raise HTTPException(status_code=500, detail="Screening query failed.")
 
 
+class BatchScreeningRequest(StrictBaseModel):
+    entities: list[ScreeningRequest] = Field(..., min_length=1, max_length=50)
+
+
+@router.post("/batch")
+async def batch_screen_sanctions_and_pep(
+    payload: BatchScreeningRequest,
+    es=Depends(get_async_elasticsearch_client),
+    current_user: dict = Depends(ScopeChecker("screening:query", fallback_roles=["ADMIN", "ANALYST", "AUDITOR"])),
+    _rate_limit=Depends(RateLimiter(limit=20, window=60)),
+):
+    """
+    Bounded Batch Sanctions & PEP Screening API (up to 50 entities per request).
+    Executes up to 10 concurrent Redis cache-aside lookups via asyncio.Semaphore,
+    preserving deterministic input ordering.
+    """
+    import asyncio
+
+    from services.cache_aside import cache_aside
+
+    tenant_id = enforce_tenant_data_scope(current_user)
+    sem = asyncio.Semaphore(10)
+
+    async def _screen_one(item: ScreeningRequest) -> dict:
+        async with sem:
+            async def _compute_combined() -> dict:
+                sanctions_res = await perform_sanctions_search(item.name, item.threshold, es, tenant_id=tenant_id)
+                pep_res = await perform_pep_search(item.name, item.threshold, es, tenant_id=tenant_id)
+                has_sanctions = sanctions_res.get("match_found", False)
+                has_pep = pep_res.get("match_found", False)
+                source_list_val = (
+                    sanctions_res.get("source_list")
+                    if has_sanctions
+                    else (pep_res.get("source_list") if has_pep else "Clean")
+                )
+                return {
+                    "query_name": item.name,
+                    "threshold": item.threshold,
+                    "match_found": has_sanctions or has_pep,
+                    "sanctions_hit": sanctions_res,
+                    "pep_hit": pep_res,
+                    "source_list": source_list_val,
+                    "score": max(sanctions_res.get("score", 0.0), pep_res.get("score", 0.0)),
+                    "matched_entry": sanctions_res.get("matched_entry") or pep_res.get("matched_entry"),
+                }
+
+            return await cache_aside.get_or_load(
+                namespace="screening_combined",
+                tenant_id=str(tenant_id),
+                key=f"{item.name.lower().strip()}:{item.threshold}",
+                loader=_compute_combined,
+                base_ttl=3600,
+            )
+
+    try:
+        results = await asyncio.gather(*(_screen_one(e) for e in payload.entities))
+        matched_count = sum(1 for r in results if r.get("match_found"))
+        return {
+            "total": len(results),
+            "matched_count": matched_count,
+            "results": list(results),
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Batch screening query failed")
+        raise HTTPException(status_code=500, detail="Batch screening query failed.")
+
+
 class LiveAdverseMediaRequest(StrictBaseModel):
     subject_name: str = Field(..., min_length=2, max_length=200)
     country: str | None = Field(default=None, max_length=64)

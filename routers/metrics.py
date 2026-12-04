@@ -181,13 +181,26 @@ async def get_dashboard_metrics(
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
-    """Computes dynamic dashboard KPIs, 7-day trends, category breakdown, and analyst leaderboard."""
+    """Computes dynamic dashboard KPIs, 7-day trends, category breakdown, and analyst leaderboard (Cache Redis + PER)."""
+    from services.cache_aside import cache_aside
+
     tenant_id = enforce_tenant_data_scope(current_user)
-    try:
-        payload = await fetch_dashboard_metrics_repo(
+
+    async def _load_dashboard_payload():
+        return await fetch_dashboard_metrics_repo(
             tenant_id=tenant_id,
             determine_risk_tier_fn=_determine_risk_tier,
             read_conn_factory=get_async_db_read_conn,
+        )
+
+    try:
+        payload = await cache_aside.get_or_load(
+            namespace="metrics_dashboard",
+            tenant_id=str(tenant_id),
+            key="summary",
+            loader=_load_dashboard_payload,
+            base_ttl=20,
+            enable_per=True,
         )
         return build_conditional_json_response(request, payload)
     except Exception:

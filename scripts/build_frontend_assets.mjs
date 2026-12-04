@@ -15,6 +15,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 import * as esbuild from "esbuild";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -302,7 +303,21 @@ async function buildMinifiedDist() {
     const baseStem = relPath.replace(/\//g, "-").replace(/\.min\.(js|css)$/i, "").replace(/\.(js|css)$/i, "");
     const distFilename = `${baseStem}.${shortHash}.min${ext}`;
     const distRelPath = `dist/${distFilename}`;
-    fs.writeFileSync(path.join(DIST_DIR, distFilename), minText, "utf8");
+    const distAbsPath = path.join(DIST_DIR, distFilename);
+    const minBuf = Buffer.from(minText, "utf8");
+    fs.writeFileSync(distAbsPath, minBuf);
+
+    // Precompress static bundles at build time (Brotli quality 11 + GZip level 9)
+    // so origin/CDN serves zero-CPU precompressed bytes with Content-Encoding: br|gzip.
+    const brBuf = zlib.brotliCompressSync(minBuf, {
+      params: {
+        [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+        [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
+      },
+    });
+    const gzBuf = zlib.gzipSync(minBuf, { level: 9 });
+    fs.writeFileSync(`${distAbsPath}.br`, brBuf);
+    fs.writeFileSync(`${distAbsPath}.gz`, gzBuf);
 
     totalRawBytes += rawBytes;
     totalMinBytes += minBytes;
@@ -314,6 +329,8 @@ async function buildMinifiedDist() {
       sha256,
       raw_bytes: rawBytes,
       min_bytes: minBytes,
+      brotli_bytes: brBuf.length,
+      gzip_bytes: gzBuf.length,
     };
   }
 

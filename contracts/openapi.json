@@ -835,6 +835,25 @@
         "title": "AuditorRoomCreateRequest",
         "type": "object"
       },
+      "BatchScreeningRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "entities": {
+            "items": {
+              "$ref": "#/components/schemas/ScreeningRequest"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Entities",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entities"
+        ],
+        "title": "BatchScreeningRequest",
+        "type": "object"
+      },
       "Body_login_api_v1_auth_login_post": {
         "properties": {
           "client_id": {
@@ -3085,6 +3104,25 @@
           }
         },
         "title": "SiemTestRequest",
+        "type": "object"
+      },
+      "TransactionBatchIngestRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "transactions": {
+            "items": {
+              "$ref": "#/components/schemas/TransactionRequest"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Transactions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "transactions"
+        ],
+        "title": "TransactionBatchIngestRequest",
         "type": "object"
       },
       "TransactionRequest": {
@@ -6563,7 +6601,7 @@
     },
     "/api/v1/audit/logs/export": {
       "get": {
-        "description": "Exports audit logs for regulatory submission or forensic archiving with digital checksum.",
+        "description": "Exports audit logs using constant-memory keyset streaming for CSV/NDJSON and signed checksums for JSON.",
         "operationId": "export_audit_logs_api_v1_audit_logs_export_get",
         "parameters": [
           {
@@ -6572,7 +6610,7 @@
             "required": false,
             "schema": {
               "default": "csv",
-              "pattern": "^(csv|json)$",
+              "pattern": "^(csv|json|ndjson)$",
               "title": "Format",
               "type": "string"
             }
@@ -11384,6 +11422,37 @@
           },
           {
             "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque keyset pagination cursor",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque keyset pagination cursor",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
             "name": "token",
             "required": false,
             "schema": {
@@ -12510,6 +12579,158 @@
         ]
       }
     },
+    "/api/v1/jobs/{job_id}/cancel": {
+      "post": {
+        "description": "Cancels a QUEUED async job atomically (owner or supervisory compliance role required).",
+        "operationId": "cancel_async_job_api_v1_jobs__job_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Async Job Api V1 Jobs  Job Id  Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Cancel Async Job",
+        "tags": [
+          "Async Jobs & Exports"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/events": {
+      "get": {
+        "description": "Server-Sent Events (SSE) live status stream for an async background job.\nEliminates aggressive client polling loops; emits `event: status`, periodic\n`event: heartbeat`, and `event: done` once the job reaches a terminal state.",
+        "operationId": "stream_async_job_events_api_v1_jobs__job_id__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "poll_interval_seconds",
+            "required": false,
+            "schema": {
+              "default": 1.0,
+              "maximum": 5.0,
+              "minimum": 0.2,
+              "title": "Poll Interval Seconds",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_seconds",
+            "required": false,
+            "schema": {
+              "default": 55,
+              "maximum": 55,
+              "minimum": 1,
+              "title": "Max Seconds",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Stream Async Job Events",
+        "tags": [
+          "Async Jobs & Exports"
+        ]
+      }
+    },
     "/api/v1/locks/{resource_type}/{resource_id}": {
       "delete": {
         "description": "Explicitly release a resource lock within the caller's tenant.",
@@ -12836,7 +13057,7 @@
     },
     "/api/v1/metrics/dashboard": {
       "get": {
-        "description": "Computes dynamic dashboard KPIs, 7-day trends, category breakdown, and analyst leaderboard.",
+        "description": "Computes dynamic dashboard KPIs, 7-day trends, category breakdown, and analyst leaderboard (Cache Redis + PER).",
         "operationId": "get_dashboard_metrics_api_v1_metrics_dashboard_get",
         "parameters": [
           {
@@ -13708,7 +13929,7 @@
     },
     "/api/v1/notifications": {
       "get": {
-        "description": "Returns tenant-scoped in-app notifications visible to the current user or their role.",
+        "description": "Returns tenant-scoped in-app notifications visible to the current user or their role (keyset cursor paginated).",
         "operationId": "list_notifications_api_v1_notifications_get",
         "parameters": [
           {
@@ -13731,6 +13952,25 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque keyset pagination cursor",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque keyset pagination cursor",
+              "title": "Cursor"
             }
           },
           {
@@ -14733,7 +14973,7 @@
     },
     "/api/v1/qa/queue": {
       "get": {
-        "description": "Lists QA sampling queue entries along with tenant QA Pass Rate KPI.",
+        "description": "Lists QA sampling queue entries along with tenant QA Pass Rate KPI (keyset cursor paginated).",
         "operationId": "get_qa_queue_api_v1_qa_queue_get",
         "parameters": [
           {
@@ -14763,6 +15003,25 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque keyset pagination cursor",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque keyset pagination cursor",
+              "title": "Cursor"
             }
           },
           {
@@ -15477,7 +15736,7 @@
     },
     "/api/v1/rules": {
       "get": {
-        "description": "Lists all detection rules configured for the current tenant with per-rule ETags.",
+        "description": "Lists all detection rules configured for the current tenant with per-rule ETags (Cache Redis + Read Replica).",
         "operationId": "list_rules_api_v1_rules_get",
         "parameters": [
           {
@@ -16103,6 +16362,51 @@
         ]
       }
     },
+    "/api/v1/screening/batch": {
+      "post": {
+        "description": "Bounded Batch Sanctions & PEP Screening API (up to 50 entities per request).\nExecutes up to 10 concurrent Redis cache-aside lookups via asyncio.Semaphore,\npreserving deterministic input ordering.",
+        "operationId": "batch_screen_sanctions_and_pep_api_v1_screening_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchScreeningRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Batch Screen Sanctions And Pep",
+        "tags": [
+          "Screening"
+        ]
+      }
+    },
     "/api/v1/screening/search": {
       "get": {
         "description": "RESTful idempotent identity screening query via GET.",
@@ -16306,7 +16610,7 @@
     },
     "/api/v1/settings/risk-appetite": {
       "get": {
-        "description": "Retrieves current institutional risk appetite parameters for the caller's tenant.",
+        "description": "Retrieves current institutional risk appetite parameters for the caller's tenant (Cache Redis + ETag).",
         "operationId": "get_risk_appetite_settings_api_v1_settings_risk_appetite_get",
         "parameters": [
           {
@@ -16420,7 +16724,7 @@
     },
     "/api/v1/settings/risk-appetite/": {
       "get": {
-        "description": "Retrieves current institutional risk appetite parameters for the caller's tenant.",
+        "description": "Retrieves current institutional risk appetite parameters for the caller's tenant (Cache Redis + ETag).",
         "operationId": "get_risk_appetite_settings_api_v1_settings_risk_appetite__get",
         "parameters": [
           {
@@ -17349,6 +17653,112 @@
         ]
       }
     },
+    "/api/v1/transactions/batch": {
+      "post": {
+        "description": "High-throughput Batch Transaction Ingestion API (up to 100 transactions per request).\nPersists all valid items durably into `transactional_outbox` (`aml.transactions.raw`)\nin a single ACID database transaction to eliminate per-item connection checkout overhead.",
+        "operationId": "ingest_transactions_batch_api_v1_transactions_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransactionBatchIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Ingest Transactions Batch",
+        "tags": [
+          "Transactions"
+        ]
+      }
+    },
+    "/api/v1/transactions/export/ndjson": {
+      "get": {
+        "description": "Streams tenant transactions as constant-memory Newline-Delimited JSON (NDJSON) via keyset pagination.",
+        "operationId": "export_transactions_ndjson_api_v1_transactions_export_ndjson_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "max_rows",
+            "required": false,
+            "schema": {
+              "default": 10000,
+              "maximum": 25000,
+              "minimum": 1,
+              "title": "Max Rows",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "chunk_size",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 50,
+              "title": "Chunk Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Export Transactions Ndjson",
+        "tags": [
+          "Transactions"
+        ]
+      }
+    },
     "/api/v1/transactions/ingest": {
       "post": {
         "description": "Decoupled, high-throughput asynchronous ingestion buffer route (GAP-ASYNC).\nValidates dual-layer idempotency, persists durably to `transactional_outbox`\n(`aml.transactions.raw`) failing closed (503) on DB outage, returning HTTP 202\nfor `workers.scoring_worker` (which runs the identical `TransactionIngestionService`).",
@@ -17495,7 +17905,7 @@
     },
     "/api/v1/watchlist/status": {
       "get": {
-        "description": "Returns live watchlist provider statuses and real dataset record statistics.",
+        "description": "Returns live watchlist provider statuses and real dataset record statistics (Cache Redis).",
         "operationId": "get_watchlist_status_api_v1_watchlist_status_get",
         "parameters": [
           {

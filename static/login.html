@@ -285,13 +285,15 @@
     <!-- =================================================================== -->
     <aside class="auth-visual-pane" aria-label="Sentinel AML Highlights">
       <picture>
-        <source srcset="/static/images/aml_arch_headquarters.webp" type="image/webp" />
+        <source srcset="/static/images/aml_arch_headquarters-640w.avif 640w, /static/images/aml_arch_headquarters.avif 1200w" sizes="(max-width: 960px) 100vw, 50vw" type="image/avif" />
+        <source srcset="/static/images/aml_arch_headquarters-640w.webp 640w, /static/images/aml_arch_headquarters.webp 1200w" sizes="(max-width: 960px) 100vw, 50vw" type="image/webp" />
         <img
           src="/static/images/aml_arch_headquarters.jpg"
           alt="Minimalist European private bank architectural glass atrium at dusk"
           width="1200"
           height="896"
           fetchpriority="high"
+          decoding="async"
         />
       </picture>
       <div class="auth-visual-scrim" aria-hidden="true"></div>

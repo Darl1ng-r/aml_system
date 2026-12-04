@@ -217,6 +217,77 @@ async def fetch_audit_export_rows_repo(
     return list(rows or [])
 
 
+async def iter_audit_export_chunks_repo(
+    *,
+    tenant_id: Any,
+    actor: str | None = None,
+    action: str | None = None,
+    resource_type: str | None = None,
+    chunk_size: int = 500,
+    max_rows: int = 25_000,
+    read_conn_factory: Any = None,
+):
+    """Streams audit log export rows in constant-memory O(log N) keyset-paginated chunks."""
+    base_conditions = ["tenant_id = $1"]
+    base_params: list[Any] = [uuid.UUID(str(tenant_id))]
+    p_idx = 2
+
+    if actor:
+        safe_actor = _escape_ilike(actor)
+        base_conditions.append(f"actor_username ILIKE ${p_idx} ESCAPE '\\'")
+        base_params.append(f"%{safe_actor}%")
+        p_idx += 1
+
+    if action:
+        base_conditions.append(f"action = ${p_idx}")
+        base_params.append(action.upper())
+        p_idx += 1
+
+    if resource_type:
+        base_conditions.append(f"resource_type = ${p_idx}")
+        base_params.append(resource_type.upper())
+        p_idx += 1
+
+    factory = _read_factory(read_conn_factory)
+    safe_chunk = max(1, min(1000, int(chunk_size)))
+    emitted = 0
+    last_ts = None
+    last_id = None
+
+    async with factory(tenant_id=tenant_id) as conn:
+        while emitted < max_rows:
+            remaining = min(safe_chunk, max_rows - emitted)
+            conditions = list(base_conditions)
+            params = list(base_params)
+            idx = p_idx
+            if last_ts is not None:
+                conditions.append(f"(created_at, id) < (${idx}, ${idx + 1})")
+                params.extend([last_ts, last_id])
+                idx += 2
+            where_clause = " AND ".join(conditions)
+            rows = await conn.fetch(
+                f"""
+                SELECT id, created_at, actor_id, actor_username, actor_role,
+                       actor_ip, action, resource_type, resource_id, details
+                FROM audit_log
+                WHERE {where_clause}
+                ORDER BY created_at DESC, id DESC
+                LIMIT ${idx};
+                """,  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
+                *params,
+                remaining,
+            )
+            if not rows:
+                break
+            yield rows
+            emitted += len(rows)
+            if len(rows) < remaining:
+                break
+            tail = rows[-1]
+            last_ts = tail["created_at"]
+            last_id = tail["id"]
+
+
 async def fetch_audit_log_detail_repo(
     *,
     log_id: int | str | uuid.UUID | None = None,

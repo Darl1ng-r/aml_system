@@ -19,6 +19,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi import status as _status
+from fastapi.responses import StreamingResponse
 from pydantic import Field as _Field
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
@@ -31,6 +32,7 @@ from repositories.audit_repo import (
     fetch_audit_export_rows_repo,
     fetch_audit_log_detail_repo,
     fetch_auditor_room_cases_repo,
+    iter_audit_export_chunks_repo,
     list_audit_logs_repo,
     list_auditor_rooms_repo,
     revoke_auditor_room_atomic,
@@ -240,25 +242,26 @@ async def verify_audit_hash_chain(
 
 @router.get("/logs/export")
 async def export_audit_logs(
-    format: str = Query(default="csv", pattern=r"^(csv|json)$"),
+    format: str = Query(default="csv", pattern=r"^(csv|json|ndjson)$"),
     actor: str | None = None,
     action: str | None = None,
     resource_type: str | None = None,
     current_user: dict = Depends(RoleChecker(["AUDITOR", "GLOBAL_AUDITOR", "ADMIN", "MLRO"])),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):
-    """Exports audit logs for regulatory submission or forensic archiving with digital checksum."""
+    """Exports audit logs using constant-memory keyset streaming for CSV/NDJSON and signed checksums for JSON."""
     tenant_id = enforce_tenant_data_scope(current_user)
-    rows = await fetch_audit_export_rows_repo(
-        tenant_id=tenant_id,
-        actor=actor,
-        action=action,
-        resource_type=resource_type,
-        read_conn_factory=get_async_db_read_conn,
-    )
     timestamp_str = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+    fmt = format.lower()
 
-    if format.lower() == "json":
+    if fmt == "json":
+        rows = await fetch_audit_export_rows_repo(
+            tenant_id=tenant_id,
+            actor=actor,
+            action=action,
+            resource_type=resource_type,
+            read_conn_factory=get_async_db_read_conn,
+        )
         items = [
             {
                 "id": str(r["id"]),
@@ -285,40 +288,93 @@ async def export_audit_logs(
             },
         )
 
+    if fmt == "ndjson":
+        async def _ndjson_stream():
+            async for chunk in iter_audit_export_chunks_repo(
+                tenant_id=tenant_id,
+                actor=actor,
+                action=action,
+                resource_type=resource_type,
+                read_conn_factory=get_async_db_read_conn,
+            ):
+                lines = [
+                    json.dumps(
+                        {
+                            "id": str(r["id"]),
+                            "created_at": r["created_at"].isoformat() if r["created_at"] else "",
+                            "actor_id": r["actor_id"],
+                            "actor_username": r["actor_username"],
+                            "actor_role": r["actor_role"],
+                            "actor_ip": r["actor_ip"],
+                            "action": r["action"],
+                            "resource_type": r["resource_type"],
+                            "resource_id": r["resource_id"],
+                            "details": r["details"],
+                        },
+                        separators=(",", ":"),
+                        default=str,
+                    )
+                    + "\n"
+                    for r in chunk
+                ]
+                if lines:
+                    yield "".join(lines)
+
+        return StreamingResponse(
+            _ndjson_stream(),
+            media_type="application/x-ndjson",
+            headers={
+                "Content-Disposition": f"attachment; filename=audit_export_{timestamp_str}.ndjson",
+                "Cache-Control": "no-store",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
     def _csv_safe(val: object) -> str:
         s = "" if val is None else str(val)
         if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
             return f"'{s}"
         return s
 
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(["ID", "Timestamp", "Actor", "Role", "IP", "Action", "ResourceType", "ResourceID", "Details"])
-    for r in rows:
-        ts = r["created_at"].isoformat() if r["created_at"] else ""
-        det = json.dumps(r["details"]) if r["details"] else ""
-        writer.writerow(
-            [
-                _csv_safe(str(r["id"])),
-                _csv_safe(ts),
-                _csv_safe(r["actor_username"] or r["actor_id"]),
-                _csv_safe(r["actor_role"]),
-                _csv_safe(r["actor_ip"]),
-                _csv_safe(r["action"]),
-                _csv_safe(r["resource_type"]),
-                _csv_safe(r["resource_id"]),
-                _csv_safe(det),
-            ]
-        )
+    async def _csv_stream():
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["ID", "Timestamp", "Actor", "Role", "IP", "Action", "ResourceType", "ResourceID", "Details"])
+        yield buf.getvalue()
+        async for chunk in iter_audit_export_chunks_repo(
+            tenant_id=tenant_id,
+            actor=actor,
+            action=action,
+            resource_type=resource_type,
+            read_conn_factory=get_async_db_read_conn,
+        ):
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            for r in chunk:
+                ts = r["created_at"].isoformat() if r["created_at"] else ""
+                det = json.dumps(r["details"]) if r["details"] else ""
+                writer.writerow(
+                    [
+                        _csv_safe(str(r["id"])),
+                        _csv_safe(ts),
+                        _csv_safe(r["actor_username"] or r["actor_id"]),
+                        _csv_safe(r["actor_role"]),
+                        _csv_safe(r["actor_ip"]),
+                        _csv_safe(r["action"]),
+                        _csv_safe(r["resource_type"]),
+                        _csv_safe(r["resource_id"]),
+                        _csv_safe(det),
+                    ]
+                )
+            yield buf.getvalue()
 
-    csv_data = output.getvalue()
-    checksum = hashlib.sha256(csv_data.encode("utf-8")).hexdigest()
-    return Response(
-        content=csv_data,
+    return StreamingResponse(
+        _csv_stream(),
         media_type="text/csv",
         headers={
             "Content-Disposition": f"attachment; filename=audit_export_{timestamp_str}.csv",
-            "X-Audit-Checksum-SHA256": checksum,
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
         },
     )
 

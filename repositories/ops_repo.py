@@ -237,34 +237,41 @@ async def fetch_qa_queue_repo(
     tenant_id: str,
     status_filter: str | None,
     limit: int,
+    cursor: str | None = None,
     read_conn_factory: Any = None,
 ) -> tuple[list[Any], Any]:
+    from database.pagination import decode_keyset_cursor
+
     factory = _read_factory(read_conn_factory)
+    clauses: list[str] = []
+    params: list[Any] = []
+    idx = 1
+
+    if status_filter:
+        clauses.append(f"q.status = ${idx}")
+        params.append(status_filter)
+        idx += 1
+
+    if cursor:
+        c_ts, c_id = decode_keyset_cursor(cursor)
+        clauses.append(f"(q.sampled_at, q.id) < (${idx}, ${idx + 1})")
+        params.extend([c_ts, c_id])
+        idx += 2
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     async with factory(tenant_id=tenant_id) as conn:
-        if status_filter:
-            rows = await conn.fetch(
-                """
-                SELECT q.*, a.rule_name, a.threat_level, a.ai_risk_score
-                FROM qa_reviews q
-                LEFT JOIN alerts a ON q.alert_id = a.id
-                WHERE q.status = $1
-                ORDER BY q.sampled_at DESC
-                LIMIT $2;
-                """,
-                status_filter,
-                limit,
-            )
-        else:
-            rows = await conn.fetch(
-                """
-                SELECT q.*, a.rule_name, a.threat_level, a.ai_risk_score
-                FROM qa_reviews q
-                LEFT JOIN alerts a ON q.alert_id = a.id
-                ORDER BY q.sampled_at DESC
-                LIMIT $1;
-                """,
-                limit,
-            )
+        rows = await conn.fetch(
+            f"""
+            SELECT q.*, a.rule_name, a.threat_level, a.ai_risk_score
+            FROM qa_reviews q
+            LEFT JOIN alerts a ON q.alert_id = a.id
+            {where_sql}
+            ORDER BY q.sampled_at DESC, q.id DESC
+            LIMIT ${idx};
+            """,  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
+            *params,
+            int(limit) + 1,
+        )
 
         stats = await conn.fetchrow(
             """
@@ -380,12 +387,24 @@ async def list_notifications_repo(
     user_role: str,
     unread_only: bool,
     limit: int,
+    cursor: str | None = None,
     read_conn_factory: Any = None,
 ) -> tuple[list[Any], int]:
+    from database.pagination import decode_keyset_cursor
+
     factory = _read_factory(read_conn_factory)
+    cursor_clause = ""
+    params: list[Any] = [user_uuid, user_role, unread_only]
+    limit_idx = 4
+    if cursor:
+        c_ts, c_id = decode_keyset_cursor(cursor)
+        cursor_clause = " AND (n.created_at, n.id) < ($4, $5)"
+        params.extend([c_ts, c_id])
+        limit_idx = 6
+
     async with factory(tenant_id=tenant_id) as conn:
         rows = await conn.fetch(
-            """
+            f"""
             SELECT n.id, n.category, n.severity, n.title, n.body, n.link_url,
                    n.resource_type, n.resource_id,
                    CASE
@@ -407,14 +426,12 @@ async def list_notifications_repo(
                           ELSE n.is_read = FALSE
                       END
                   )
-              )
-            ORDER BY n.created_at DESC
-            LIMIT $4;
-            """,
-            user_uuid,
-            user_role,
-            unread_only,
-            limit,
+              ){cursor_clause}
+            ORDER BY n.created_at DESC, n.id DESC
+            LIMIT ${limit_idx};
+            """,  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
+            *params,
+            int(limit) + 1,
         )
         unread_count = await conn.fetchval(
             """

@@ -11,8 +11,16 @@
   <link rel="preload" as="font" href="/static/fonts/inter-var-latin.woff2" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/static/fonts/fonts.css?v=20261129" />
 
-  <!-- Preload Hero LCP Asset -->
-  <link rel="preload" as="image" href="/static/images/aml_hero_editorial.webp" type="image/webp" fetchpriority="high" />
+  <!-- Preload Hero LCP Asset (AVIF preferred with responsive srcset) -->
+  <link
+    rel="preload"
+    as="image"
+    href="/static/images/aml_hero_editorial.avif"
+    imagesrcset="/static/images/aml_hero_editorial-640w.avif 640w, /static/images/aml_hero_editorial.avif 1280w"
+    imagesizes="100vw"
+    type="image/avif"
+    fetchpriority="high"
+  />
 
   <!-- Refined Minimalist Design System (cache-busted) -->
   <link rel="stylesheet" href="/static/landing.css?v=20261119-v4" />
@@ -32,7 +40,18 @@
     <section class="ns-hero-frame" aria-label="Sentinel AML Hero">
       <div class="ns-hero-bg">
         <picture>
-          <source id="ns-hero-bg-webp" srcset="/static/images/aml_hero_editorial.webp" type="image/webp" />
+          <source
+            id="ns-hero-bg-avif"
+            srcset="/static/images/aml_hero_editorial-640w.avif 640w, /static/images/aml_hero_editorial.avif 1280w"
+            sizes="100vw"
+            type="image/avif"
+          />
+          <source
+            id="ns-hero-bg-webp"
+            srcset="/static/images/aml_hero_editorial-640w.webp 640w, /static/images/aml_hero_editorial.webp 1280w"
+            sizes="100vw"
+            type="image/webp"
+          />
           <img
             id="ns-hero-bg-img"
             src="/static/images/aml_hero_editorial.jpg"
@@ -167,7 +186,8 @@
           <div class="ms-chamfer-wrap">
             <div class="ms-chamfer-frame">
               <picture>
-                <source srcset="/static/images/aml_feature_briefing.webp" type="image/webp" />
+                <source srcset="/static/images/aml_feature_briefing-640w.avif 640w, /static/images/aml_feature_briefing.avif 1200w" sizes="(max-width: 768px) 100vw, 50vw" type="image/avif" />
+                <source srcset="/static/images/aml_feature_briefing-640w.webp 640w, /static/images/aml_feature_briefing.webp 1200w" sizes="(max-width: 768px) 100vw, 50vw" type="image/webp" />
                 <img
                   src="/static/images/aml_feature_briefing.jpg"
                   alt="Compliance strategists reviewing KYC and AML risk workflows in a minimalist private bank boardroom"
@@ -253,7 +273,8 @@
           <div class="ms-bento-grid">
             <div class="ms-bento-tall">
               <picture>
-                <source srcset="/static/images/aml_arch_headquarters.webp" type="image/webp" />
+                <source srcset="/static/images/aml_arch_headquarters-640w.avif 640w, /static/images/aml_arch_headquarters.avif 1200w" sizes="(max-width: 768px) 100vw, 40vw" type="image/avif" />
+                <source srcset="/static/images/aml_arch_headquarters-640w.webp 640w, /static/images/aml_arch_headquarters.webp 1200w" sizes="(max-width: 768px) 100vw, 40vw" type="image/webp" />
                 <img
                   src="/static/images/aml_arch_headquarters.jpg"
                   alt="Minimalist European private bank architectural glass atrium overlooking a calm river at dusk"
@@ -272,7 +293,8 @@
             <div class="ms-bento-stack">
               <div class="ms-bento-small">
                 <picture>
-                  <source srcset="/static/images/aml_bento_terminal.webp" type="image/webp" />
+                  <source srcset="/static/images/aml_bento_terminal-640w.avif 640w, /static/images/aml_bento_terminal.avif 1200w" sizes="(max-width: 768px) 100vw, 33vw" type="image/avif" />
+                  <source srcset="/static/images/aml_bento_terminal-640w.webp 640w, /static/images/aml_bento_terminal.webp 1200w" sizes="(max-width: 768px) 100vw, 33vw" type="image/webp" />
                   <img
                     src="/static/images/aml_bento_terminal.jpg"
                     alt="Cryptographic SHA-256 audit ledger and SWIFT wire telemetry terminal"
@@ -290,7 +312,8 @@
 
               <div class="ms-bento-small">
                 <picture>
-                  <source srcset="/static/images/aml_bento_investigator.webp" type="image/webp" />
+                  <source srcset="/static/images/aml_bento_investigator-640w.avif 640w, /static/images/aml_bento_investigator.avif 1200w" sizes="(max-width: 768px) 100vw, 33vw" type="image/avif" />
+                  <source srcset="/static/images/aml_bento_investigator-640w.webp 640w, /static/images/aml_bento_investigator.webp 1200w" sizes="(max-width: 768px) 100vw, 33vw" type="image/webp" />
                   <img
                     src="/static/images/aml_bento_investigator.jpg"
                     alt="Financial crime analyst inspecting entity networks and risk attribution"
@@ -333,8 +356,9 @@
             </div>
             <div class="ms-feature-media">
               <picture>
-                <source srcset="/static/images/aml_bento_terminal.webp" type="image/webp" />
-                <img src="/static/images/aml_bento_terminal.jpg" alt="Real-time wire surveillance" width="600" height="448" loading="lazy" />
+                <source srcset="/static/images/aml_bento_terminal-640w.avif 640w, /static/images/aml_bento_terminal.avif 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/avif" />
+                <source srcset="/static/images/aml_bento_terminal-640w.webp 640w, /static/images/aml_bento_terminal.webp 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/webp" />
+                <img src="/static/images/aml_bento_terminal.jpg" alt="Real-time wire surveillance" width="600" height="448" loading="lazy" decoding="async" />
               </picture>
               <a href="/triage" class="ms-feature-arrow" aria-label="Open Real-time Triage">↗</a>
             </div>
@@ -349,8 +373,9 @@
             </div>
             <div class="ms-feature-media">
               <picture>
-                <source srcset="/static/images/aml_bento_investigator.webp" type="image/webp" />
-                <img src="/static/images/aml_bento_investigator.jpg" alt="Audit-ready risk scoring workstation" width="600" height="448" loading="lazy" />
+                <source srcset="/static/images/aml_bento_investigator-640w.avif 640w, /static/images/aml_bento_investigator.avif 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/avif" />
+                <source srcset="/static/images/aml_bento_investigator-640w.webp 640w, /static/images/aml_bento_investigator.webp 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/webp" />
+                <img src="/static/images/aml_bento_investigator.jpg" alt="Audit-ready risk scoring workstation" width="600" height="448" loading="lazy" decoding="async" />
               </picture>
               <a href="/ml/governance" class="ms-feature-arrow" aria-label="Open ML Governance">↗</a>
             </div>
@@ -365,8 +390,9 @@
             </div>
             <div class="ms-feature-media">
               <picture>
-                <source srcset="/static/images/aml_arch_headquarters.webp" type="image/webp" />
-                <img src="/static/images/aml_arch_headquarters.jpg" alt="Private banking network infrastructure" width="600" height="448" loading="lazy" />
+                <source srcset="/static/images/aml_arch_headquarters-640w.avif 640w, /static/images/aml_arch_headquarters.avif 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/avif" />
+                <source srcset="/static/images/aml_arch_headquarters-640w.webp 640w, /static/images/aml_arch_headquarters.webp 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/webp" />
+                <img src="/static/images/aml_arch_headquarters.jpg" alt="Private banking network infrastructure" width="600" height="448" loading="lazy" decoding="async" />
               </picture>
               <a href="/network" class="ms-feature-arrow" aria-label="Open UBO Network Graph">↗</a>
             </div>
@@ -381,8 +407,9 @@
             </div>
             <div class="ms-feature-media">
               <picture>
-                <source srcset="/static/images/aml_feature_briefing.webp" type="image/webp" />
-                <img src="/static/images/aml_feature_briefing.jpg" alt="Regulatory SAR filing review" width="600" height="448" loading="lazy" />
+                <source srcset="/static/images/aml_feature_briefing-640w.avif 640w, /static/images/aml_feature_briefing.avif 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/avif" />
+                <source srcset="/static/images/aml_feature_briefing-640w.webp 640w, /static/images/aml_feature_briefing.webp 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/webp" />
+                <img src="/static/images/aml_feature_briefing.jpg" alt="Regulatory SAR filing review" width="600" height="448" loading="lazy" decoding="async" />
               </picture>
               <a href="/sar/queue" class="ms-feature-arrow" aria-label="Open SAR Queue">↗</a>
             </div>
@@ -526,13 +553,15 @@
       </div>
       <div class="ms-modal-body">
         <picture>
-          <source srcset="/static/images/aml_bento_investigator.webp" type="image/webp" />
+          <source srcset="/static/images/aml_bento_investigator-640w.avif 640w, /static/images/aml_bento_investigator.avif 1200w" sizes="(max-width: 768px) 92vw, 680px" type="image/avif" />
+          <source srcset="/static/images/aml_bento_investigator-640w.webp 640w, /static/images/aml_bento_investigator.webp 1200w" sizes="(max-width: 768px) 92vw, 680px" type="image/webp" />
           <img
             src="/static/images/aml_bento_investigator.jpg"
             alt="Sentinel AML investigator workspace preview"
             width="1200"
             height="896"
             loading="lazy"
+            decoding="async"
             style="width:100%;height:260px;object-fit:cover;border-radius:16px;"
           />
         </picture>

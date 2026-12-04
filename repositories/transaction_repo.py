@@ -1034,3 +1034,95 @@ async def buffer_async_transaction_outbox_repo(
             tenant_id=str(tenant_id),
             headers={"topic": "aml.transactions.raw"},
         )
+
+
+async def buffer_async_transaction_batch_outbox_repo(
+    *,
+    tenant_id: Any,
+    items: list[tuple[str, dict[str, Any]]],
+    record_outbox_fn: Any = None,
+    write_conn_factory: Any = None,
+) -> int:
+    """Persists a bounded batch of async-ingested transactions inside ONE ACID DB connection."""
+    if not items:
+        return 0
+    from database.outbox import record_outbox_event
+
+    writer = record_outbox_fn or record_outbox_event
+    conn_factory = write_conn_factory or get_async_db_conn
+    async with conn_factory(tenant_id=tenant_id) as conn:
+        for tx_id, buffer_payload in items:
+            await writer(
+                conn=conn,
+                aggregate_type="TRANSACTION_BUFFER",
+                aggregate_id=tx_id,
+                event_type="aml.core.transaction.buffered.v1",
+                payload=buffer_payload,
+                tenant_id=str(tenant_id),
+                headers={"topic": "aml.transactions.raw"},
+            )
+    return len(items)
+
+
+async def iter_transactions_ndjson_chunks_repo(
+    *,
+    tenant_id: Any,
+    chunk_size: int = 500,
+    max_rows: int = 25_000,
+    read_conn_factory: Any = None,
+):
+    """Streams tenant transactions in O(log N) keyset-paginated chunks from the read replica."""
+    factory = read_conn_factory or get_async_db_read_conn
+    safe_chunk = max(1, min(1000, int(chunk_size)))
+    emitted = 0
+    last_ts = None
+    last_id = None
+
+    async with factory(tenant_id=tenant_id) as conn:
+        while emitted < max_rows:
+            remaining = min(safe_chunk, max_rows - emitted)
+            if last_ts is None:
+                rows = await conn.fetch(
+                    """
+                    SELECT t.id, t.amount, t.currency, t.amount_base_usd, t.fx_rate_applied,
+                           t.status, t.timestamp, t.country, t.channel,
+                           s.account_number AS sender_account, s.owner_name AS sender_name,
+                           r.account_number AS receiver_account, r.owner_name AS receiver_name
+                    FROM transactions t
+                    JOIN accounts s ON t.sender_account_id = s.id
+                    JOIN accounts r ON t.receiver_account_id = r.id
+                    WHERE t.tenant_id = $1
+                    ORDER BY t.timestamp DESC, t.id DESC
+                    LIMIT $2;
+                    """,
+                    tenant_id,
+                    remaining,
+                )
+            else:
+                rows = await conn.fetch(
+                    """
+                    SELECT t.id, t.amount, t.currency, t.amount_base_usd, t.fx_rate_applied,
+                           t.status, t.timestamp, t.country, t.channel,
+                           s.account_number AS sender_account, s.owner_name AS sender_name,
+                           r.account_number AS receiver_account, r.owner_name AS receiver_name
+                    FROM transactions t
+                    JOIN accounts s ON t.sender_account_id = s.id
+                    JOIN accounts r ON t.receiver_account_id = r.id
+                    WHERE t.tenant_id = $1 AND (t.timestamp, t.id) < ($2, $3)
+                    ORDER BY t.timestamp DESC, t.id DESC
+                    LIMIT $4;
+                    """,
+                    tenant_id,
+                    last_ts,
+                    last_id,
+                    remaining,
+                )
+            if not rows:
+                break
+            yield rows
+            emitted += len(rows)
+            if len(rows) < remaining:
+                break
+            tail = rows[-1]
+            last_ts = tail["timestamp"]
+            last_id = tail["id"]

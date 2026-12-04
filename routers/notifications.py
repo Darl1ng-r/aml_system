@@ -44,12 +44,15 @@ async def list_notifications(
     request: Request = _DEFAULT_REQUEST,
     unread_only: bool = Query(default=False),
     limit: int = Query(default=30, ge=1, le=100),
+    cursor: str | None = Query(default=None, max_length=512, description="Opaque keyset pagination cursor"),
     current_user: dict = Depends(
         RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])
     ),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ) -> Any:
-    """Returns tenant-scoped in-app notifications visible to the current user or their role."""
+    """Returns tenant-scoped in-app notifications visible to the current user or their role (keyset cursor paginated)."""
+    from database.pagination import extract_next_cursor
+
     tenant_id = enforce_tenant_data_scope(current_user)
     user_role = str(current_user.get("role") or "L1_ANALYST").upper()
     user_uuid = _parse_user_uuid(current_user)
@@ -60,28 +63,38 @@ async def list_notifications(
         user_role=user_role,
         unread_only=unread_only,
         limit=limit,
+        cursor=cursor,
         read_conn_factory=get_async_db_read_conn,
     )
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    items = [
+        {
+            "id": str(r["id"]),
+            "category": r["category"],
+            "severity": r["severity"],
+            "title": r["title"],
+            "body": r["body"],
+            "link_url": r["link_url"],
+            "resource_type": r["resource_type"],
+            "resource_id": r["resource_id"],
+            "is_read": bool(r["is_read"]),
+            "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+        }
+        for r in rows
+    ]
+    next_cursor = extract_next_cursor(items, has_more=has_more, ts_field="created_at", id_field="id")
+    extra_headers = {"X-Has-More": "true" if has_more else "false"}
+    if next_cursor:
+        extra_headers["X-Next-Cursor"] = next_cursor
 
     payload = {
         "unread_count": unread_count,
-        "items": [
-            {
-                "id": str(r["id"]),
-                "category": r["category"],
-                "severity": r["severity"],
-                "title": r["title"],
-                "body": r["body"],
-                "link_url": r["link_url"],
-                "resource_type": r["resource_type"],
-                "resource_id": r["resource_id"],
-                "is_read": bool(r["is_read"]),
-                "created_at": r["created_at"].isoformat() if r["created_at"] else None,
-            }
-            for r in rows
-        ],
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+        "items": items,
     }
-    return build_conditional_json_response(request, payload)
+    return build_conditional_json_response(request, payload, extra_headers=extra_headers)
 
 
 @router.patch("/{notification_id}/read")

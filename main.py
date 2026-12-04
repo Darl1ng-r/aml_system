@@ -462,10 +462,10 @@ from services.masking import PIIMaskingMiddleware
 
 app.add_middleware(PIIMaskingMiddleware)
 
-# 8. Response GZip compression for API JSON and static assets
-from starlette.middleware.gzip import GZipMiddleware
+# 8. Pure-ASGI Brotli + GZip response compression for API JSON and static assets
+from services.compression import CompressionMiddleware
 
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+app.add_middleware(CompressionMiddleware, minimum_size=1000)
 
 # 7. Anti-CSRF protection middleware (includes Login-CSRF Origin check)
 app.add_middleware(CSRFProtectionMiddleware)
@@ -686,11 +686,16 @@ def _rewrite_html_asset_urls(html_content: str, *, exclude_assets: frozenset[str
 class VersionedStaticFiles(StaticFiles):
     """
     Serves content-hashed (`/static/dist/*`), WOFF2 font (`/static/fonts/*.woff2`),
-    and versioned (`?v=...`) static assets with 1-year immutable CDN/browser caching,
-    and transparently serves minified bundles from `static/dist/` when available.
+    optimized image (`/static/images/*`), and versioned (`?v=...`) static assets with
+    long-lived immutable/SWR browser & CDN caching, and transparently serves
+    precompressed `.br` / `.gz` sidecars from `static/dist/` when negotiated.
     """
 
     async def get_response(self, path: str, scope):
+        import mimetypes
+
+        from services.compression import _select_encoding
+
         normalized = path.lstrip("/")
         resolved_path = normalized
         assets = _load_asset_manifest().get("assets") or {}
@@ -700,7 +705,35 @@ class VersionedStaticFiles(StaticFiles):
             if self.directory is not None and os.path.exists(os.path.join(str(self.directory), candidate)):
                 resolved_path = candidate
 
-        response = await super().get_response(resolved_path, scope)
+        # Negotiate build-time precompressed `.br` / `.gz` sidecar when available
+        precompressed_encoding: str | None = None
+        precompressed_abs: str | None = None
+        if self.directory is not None and resolved_path.startswith("dist/"):
+            raw_accept = ""
+            for h_name, h_val in scope.get("headers") or []:
+                if h_name.lower() == b"accept-encoding":
+                    raw_accept = h_val.decode("latin-1")
+                    break
+            chosen = _select_encoding(raw_accept)
+            for enc, ext in (("br", ".br"), ("gzip", ".gz")):
+                if chosen == enc or (chosen == "br" and enc == "gzip"):
+                    sidecar = os.path.join(str(self.directory), f"{resolved_path}{ext}")
+                    if os.path.exists(sidecar):
+                        precompressed_encoding = enc
+                        precompressed_abs = sidecar
+                        break
+
+        if precompressed_encoding and precompressed_abs:
+            guessed_mime, _ = mimetypes.guess_type(resolved_path)
+            response: Response = FileResponse(
+                precompressed_abs,
+                media_type=guessed_mime or "application/octet-stream",
+            )
+            response.headers["Content-Encoding"] = precompressed_encoding
+            response.headers["Vary"] = "Accept-Encoding"
+        else:
+            response = await super().get_response(resolved_path, scope)
+
         if response.status_code == 200:
             qs = (scope.get("query_string") or b"").decode("latin-1")
             is_immutable = (
@@ -708,9 +741,13 @@ class VersionedStaticFiles(StaticFiles):
                 or (normalized.startswith("fonts/") and normalized.endswith(".woff2"))
                 or "v=" in qs
             )
+            is_image = normalized.startswith("images/")
             if is_immutable:
                 response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
                 response.headers["CDN-Cache-Control"] = "public, max-age=31536000, immutable"
+            elif is_image:
+                response.headers["Cache-Control"] = "public, max-age=604800, stale-while-revalidate=86400"
+                response.headers["CDN-Cache-Control"] = "public, max-age=604800, stale-while-revalidate=86400"
             else:
                 response.headers["Cache-Control"] = "public, max-age=300"
                 response.headers["CDN-Cache-Control"] = "public, max-age=300, stale-while-revalidate=60"
@@ -857,11 +894,25 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 @app.get("/robots.txt", response_class=FileResponse)
 def read_robots():
-    return FileResponse("static/robots.txt", media_type="text/plain")
+    return FileResponse(
+        "static/robots.txt",
+        media_type="text/plain",
+        headers={
+            "Cache-Control": "public, max-age=3600",
+            "CDN-Cache-Control": "public, max-age=86400",
+        },
+    )
 
 @app.get("/sitemap.xml", response_class=FileResponse)
 def read_sitemap():
-    return FileResponse("static/sitemap.xml", media_type="application/xml")
+    return FileResponse(
+        "static/sitemap.xml",
+        media_type="application/xml",
+        headers={
+            "Cache-Control": "public, max-age=3600",
+            "CDN-Cache-Control": "public, max-age=86400",
+        },
+    )
 
 @app.get("/.well-known/security.txt")
 def read_security_txt(request: Request):

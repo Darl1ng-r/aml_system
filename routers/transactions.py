@@ -11,6 +11,7 @@ orchestration lives in `services/transaction_ingestion.py` (shared with
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 import uuid
@@ -19,7 +20,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import Field, field_validator, model_validator
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
@@ -455,6 +456,147 @@ async def ingest_transaction_async(
         response.headers["Location"] = f"/api/v1/transactions/{tx_id}"
 
     return accepted_body
+
+
+class TransactionBatchIngestRequest(StrictBaseModel):
+    transactions: list[TransactionRequest] = Field(..., min_length=1, max_length=100)
+
+
+@router.post("/batch", status_code=status.HTTP_202_ACCEPTED)
+async def ingest_transactions_batch(
+    payload: TransactionBatchIngestRequest,
+    current_user: dict = Depends(ScopeChecker("transactions:ingest", fallback_roles=["ADMIN", "ANALYST"])),
+    _rate_limit=Depends(RateLimiter(limit=60, window=60)),
+):
+    """
+    High-throughput Batch Transaction Ingestion API (up to 100 transactions per request).
+    Persists all valid items durably into `transactional_outbox` (`aml.transactions.raw`)
+    in a single ACID database transaction to eliminate per-item connection checkout overhead.
+    """
+    from database.outbox import record_outbox_event
+    from repositories.transaction_repo import buffer_async_transaction_batch_outbox_repo
+
+    user_tenant_id = enforce_tenant_data_scope(current_user)
+    tenant_str = str(user_tenant_id) if user_tenant_id else None
+    batch_id = str(uuid.uuid4())
+    ingested_by = current_user.get("username", "api_batch_ingest")
+    ingested_at = datetime.now(UTC).isoformat()
+
+    outbox_items: list[tuple[str, dict[str, Any]]] = []
+    results: list[dict[str, Any]] = []
+    for idx, item in enumerate(payload.transactions):
+        tx_id = str(uuid.uuid4())
+        dt_utc = (
+            item.timestamp.replace(tzinfo=UTC)
+            if item.timestamp.tzinfo is None
+            else item.timestamp.astimezone(UTC)
+        )
+        buf = {
+            "transaction_id": tx_id,
+            "batch_id": batch_id,
+            "tenant_id": tenant_str,
+            "sender_account": item.sender_account,
+            "receiver_account": item.receiver_account,
+            "amount": str(item.amount),
+            "currency": item.currency,
+            "timestamp": dt_utc.isoformat(),
+            "country": item.country,
+            "merchant": item.merchant,
+            "device": item.device,
+            "channel": item.channel,
+            "idempotency_key": item.idempotency_key,
+            "ingested_by": ingested_by,
+            "ingested_at": ingested_at,
+        }
+        outbox_items.append((tx_id, buf))
+        results.append(
+            {
+                "index": idx,
+                "transaction_id": tx_id,
+                "status": "ACCEPTED",
+            }
+        )
+
+    try:
+        accepted_count = await buffer_async_transaction_batch_outbox_repo(
+            tenant_id=user_tenant_id,
+            items=outbox_items,
+            record_outbox_fn=record_outbox_event,
+            write_conn_factory=get_async_db_conn,
+        )
+    except Exception as exc:
+        logger.exception("Batch transaction outbox persistence failed for batch %s", batch_id)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Durable async ingestion buffer is temporarily unavailable; batch was not accepted.",
+        ) from exc
+
+    return {
+        "batch_id": batch_id,
+        "status": "ACCEPTED",
+        "accepted_count": accepted_count,
+        "rejected_count": len(payload.transactions) - accepted_count,
+        "ingestion_mode": "ASYNC_BATCH_BUFFERED",
+        "results": results,
+    }
+
+
+@router.get("/export/ndjson")
+async def export_transactions_ndjson(
+    max_rows: int = Query(default=10_000, ge=1, le=25_000),
+    chunk_size: int = Query(default=500, ge=50, le=1000),
+    current_user: dict = Depends(ScopeChecker("transactions:read", fallback_roles=["ADMIN", "ANALYST", "AUDITOR", "MLRO"])),
+    _rate_limit=Depends(RateLimiter(limit=10, window=60)),
+):
+    """Streams tenant transactions as constant-memory Newline-Delimited JSON (NDJSON) via keyset pagination."""
+    from repositories.transaction_repo import iter_transactions_ndjson_chunks_repo
+
+    user_tenant_id = enforce_tenant_data_scope(current_user)
+    stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+
+    async def _ndjson_stream():
+        async for chunk in iter_transactions_ndjson_chunks_repo(
+            tenant_id=user_tenant_id,
+            chunk_size=chunk_size,
+            max_rows=max_rows,
+            read_conn_factory=get_async_db_read_conn,
+        ):
+            lines: list[str] = []
+            for r in chunk:
+                ts_val = r["timestamp"]
+                lines.append(
+                    json.dumps(
+                        {
+                            "id": str(r["id"]),
+                            "amount": str(r["amount"]),
+                            "currency": r["currency"],
+                            "amount_base_usd": str(r["amount_base_usd"]) if r["amount_base_usd"] is not None else None,
+                            "fx_rate_applied": str(r["fx_rate_applied"]) if r["fx_rate_applied"] is not None else None,
+                            "status": r["status"],
+                            "timestamp": ts_val.isoformat() if hasattr(ts_val, "isoformat") else str(ts_val),
+                            "country": r["country"],
+                            "channel": r["channel"],
+                            "sender_account": r["sender_account"],
+                            "sender_name": r["sender_name"],
+                            "receiver_account": r["receiver_account"],
+                            "receiver_name": r["receiver_name"],
+                        },
+                        separators=(",", ":"),
+                    )
+                    + "\n"
+                )
+            if lines:
+                yield "".join(lines)
+
+    return StreamingResponse(
+        _ndjson_stream(),
+        media_type="application/x-ndjson",
+        headers={
+            "Content-Disposition": f"attachment; filename=transactions_export_{stamp}.ndjson",
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/{id}")

@@ -96,35 +96,46 @@ async def get_risk_appetite_settings(
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN", "AUDITOR", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
-    """Retrieves current institutional risk appetite parameters for the caller's tenant."""
+    """Retrieves current institutional risk appetite parameters for the caller's tenant (Cache Redis + ETag)."""
+    from services.cache_aside import cache_aside
+
     tenant_id = enforce_tenant_data_scope(current_user)
     t_key = str(tenant_id)
 
-    try:
-        row = await fetch_risk_appetite_repo(
-            uuid.UUID(t_key),
-            read_conn_factory=get_async_db_read_conn,
-        )
-        if row:
-            cfg = row["config"]
-            if isinstance(cfg, str):
-                cfg = json.loads(cfg)
-            result = dict(_DEFAULT_APPETITE)
-            result.update(cfg or {})
-            result["updated_by"] = row["updated_by"] or result["updated_by"]
-            result["updated_at"] = row["updated_at"].isoformat() if row["updated_at"] else result["updated_at"]
-            result["tenant_id"] = t_key
-            if len(_tenant_appetite_cache) >= 500:
-                _tenant_appetite_cache.clear()
-            _tenant_appetite_cache[t_key] = result
-            return build_conditional_json_response(request, result)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("PostgreSQL risk_appetite read fallback to cache: %s", e)
+    async def _load_appetite() -> dict[str, Any]:
+        try:
+            row = await fetch_risk_appetite_repo(
+                uuid.UUID(t_key),
+                read_conn_factory=get_async_db_read_conn,
+            )
+            if row:
+                cfg = row["config"]
+                if isinstance(cfg, str):
+                    cfg = json.loads(cfg)
+                result = dict(_DEFAULT_APPETITE)
+                result.update(cfg or {})
+                result["updated_by"] = row["updated_by"] or result["updated_by"]
+                result["updated_at"] = row["updated_at"].isoformat() if row["updated_at"] else result["updated_at"]
+                result["tenant_id"] = t_key
+                if len(_tenant_appetite_cache) >= 500:
+                    _tenant_appetite_cache.clear()
+                _tenant_appetite_cache[t_key] = result
+                return result
+        except Exception as e:  # noqa: BLE001
+            logger.warning("PostgreSQL risk_appetite read fallback to cache: %s", e)
 
-    if t_key in _tenant_appetite_cache:
-        return build_conditional_json_response(request, _tenant_appetite_cache[t_key])
+        if t_key in _tenant_appetite_cache:
+            return _tenant_appetite_cache[t_key]
+        return dict(_DEFAULT_APPETITE, tenant_id=t_key)
 
-    return build_conditional_json_response(request, dict(_DEFAULT_APPETITE, tenant_id=t_key))
+    result = await cache_aside.get_or_load(
+        namespace="risk_appetite",
+        tenant_id=t_key,
+        key="config",
+        loader=_load_appetite,
+        base_ttl=300,
+    )
+    return build_conditional_json_response(request, result)
 
 
 @router.put("")
@@ -177,6 +188,12 @@ async def update_risk_appetite_settings(
             )
 
         _tenant_appetite_cache[t_key] = updated_data
+        from services.cache_aside import build_cache_key, invalidate_cache_keys_after_commit
+
+        await invalidate_cache_keys_after_commit(
+            [build_cache_key("risk_appetite", t_key, "config")],
+            namespace="risk_appetite",
+        )
         logger.info("Risk appetite updated for tenant %s by %s", t_key, updated_by)
         return {"status": "UPDATED", "settings": updated_data}
 

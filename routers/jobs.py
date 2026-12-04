@@ -9,19 +9,23 @@ All PostgreSQL SQL lives in `repositories/jobs_repo.py`.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
+import time
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 from pydantic import Field, model_validator
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.logging import log_audit_event
 from observability.middleware import correlation_id_var
 from repositories.jobs_repo import (
+    cancel_async_job_atomic,
     enqueue_async_job_atomic,
     get_async_job_repo,
     list_async_jobs_repo,
@@ -270,4 +274,136 @@ async def get_async_job_status(
     return {
         **job,
         "download_url": download_url,
+    }
+
+
+_TERMINAL_JOB_STATUSES: frozenset[str] = frozenset({"COMPLETED", "FAILED", "CANCELLED", "DEAD_LETTERED"})
+
+
+@router.get("/{job_id}/events")
+async def stream_async_job_events(
+    job_id: str,
+    request: Request,
+    poll_interval_seconds: float = Query(default=1.0, ge=0.2, le=5.0),
+    max_seconds: int = Query(default=55, ge=1, le=55),
+    current_user: dict = Depends(RoleChecker(["L1_ANALYST", "ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR", "SUPER_ADMIN"])),
+    _rate_limit=Depends(RateLimiter(limit=30, window=60)),
+):
+    """
+    Server-Sent Events (SSE) live status stream for an async background job.
+    Eliminates aggressive client polling loops; emits `event: status`, periodic
+    `event: heartbeat`, and `event: done` once the job reaches a terminal state.
+    """
+    from services.auth import COMPLIANCE_SUPERVISORY_ROLES
+
+    try:
+        job_uuid = uuid.UUID(job_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid job ID format.")
+
+    tenant_id = enforce_tenant_data_scope(current_user)
+    initial_job = await get_async_job_repo(
+        tenant_id=str(tenant_id),
+        job_id=job_uuid,
+        read_conn_factory=get_async_db_read_conn,
+    )
+    if not initial_job:
+        raise HTTPException(status_code=404, detail="Async job not found.")
+
+    caller_role = str(current_user.get("role") or "")
+    caller_ids = _actor_job_identifiers(current_user)
+    owner_val = str(initial_job.get("requested_by") or "").strip()
+    if not (owner_val and owner_val in caller_ids) and caller_role not in COMPLIANCE_SUPERVISORY_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Ownership violation: You can only stream events for async jobs that you requested.",
+        )
+
+    async def _sse_generator():
+        deadline = time.monotonic() + float(max_seconds)
+        last_sig: tuple[Any, ...] | None = None
+        current = initial_job
+        while True:
+            sig = (current.get("status"), current.get("retry_count"), current.get("updated_at"))
+            if sig != last_sig:
+                last_sig = sig
+                yield f"event: status\ndata: {json.dumps(current, default=str)}\n\n"
+            if str(current.get("status") or "").upper() in _TERMINAL_JOB_STATUSES:
+                yield f"event: done\ndata: {json.dumps({'job_id': job_id, 'status': current.get('status')})}\n\n"
+                return
+            if time.monotonic() >= deadline or await request.is_disconnected():
+                yield f"event: heartbeat\ndata: {json.dumps({'job_id': job_id, 'status': current.get('status')})}\n\n"
+                return
+            await asyncio.sleep(poll_interval_seconds)
+            refreshed = await get_async_job_repo(
+                tenant_id=str(tenant_id),
+                job_id=job_uuid,
+                read_conn_factory=get_async_db_read_conn,
+            )
+            if not refreshed:
+                return
+            current = refreshed
+
+    return StreamingResponse(
+        _sse_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-store",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/{job_id}/cancel")
+async def cancel_async_job(
+    job_id: str,
+    current_user: dict = Depends(RoleChecker(["L1_ANALYST", "ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "SUPER_ADMIN"])),
+    _rate_limit=Depends(RateLimiter(limit=30, window=60)),
+) -> dict[str, Any]:
+    """Cancels a QUEUED async job atomically (owner or supervisory compliance role required)."""
+    from services.auth import COMPLIANCE_SUPERVISORY_ROLES
+
+    try:
+        job_uuid = uuid.UUID(job_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid job ID format.")
+
+    tenant_id = enforce_tenant_data_scope(current_user)
+    existing = await get_async_job_repo(
+        tenant_id=str(tenant_id),
+        job_id=job_uuid,
+        read_conn_factory=get_async_db_read_conn,
+    )
+    if not existing:
+        raise HTTPException(status_code=404, detail="Async job not found.")
+
+    caller_role = str(current_user.get("role") or "")
+    caller_ids = _actor_job_identifiers(current_user)
+    owner_val = str(existing.get("requested_by") or "").strip()
+    if not (owner_val and owner_val in caller_ids) and caller_role not in COMPLIANCE_SUPERVISORY_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Ownership violation: You can only cancel async jobs that you requested.",
+        )
+
+    job, outcome = await cancel_async_job_atomic(
+        tenant_id=str(tenant_id),
+        job_id=job_uuid,
+        actor_id=str(current_user.get("id") or current_user.get("username") or "unknown"),
+        actor_role=caller_role,
+        actor_username=current_user.get("username"),
+        conn_factory=get_async_db_conn,
+    )
+    if outcome == "NOT_FOUND" or job is None:
+        raise HTTPException(status_code=404, detail="Async job not found.")
+    if outcome == "CONFLICT":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Job cannot be cancelled from status '{job.get('status')}'. Only QUEUED jobs can be cancelled.",
+        )
+    return {
+        "job_id": job["job_id"],
+        "status": job["status"],
+        "message": "Queued async job cancelled.",
     }

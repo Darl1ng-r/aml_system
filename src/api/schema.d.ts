@@ -132,6 +132,9 @@ export interface Schemas {
     expires_in_hours?: number;
     room_name: string;
   };
+  BatchScreeningRequest: {
+    entities: Schemas['ScreeningRequest'][];
+  };
   Body_login_api_v1_auth_login_post: {
     client_id?: string | null;
     client_secret?: string | null;
@@ -442,6 +445,9 @@ export interface Schemas {
     auth_token?: string | null;
     destination_url?: string | null;
   };
+  TransactionBatchIngestRequest: {
+    transactions: Schemas['TransactionRequest'][];
+  };
   TransactionRequest: {
     amount: number | string;
     channel?: string | null;
@@ -675,6 +681,8 @@ export type ApiEndpoints = {
   "/api/v1/health/system": "GET";
   "/api/v1/jobs": "GET" | "POST";
   "/api/v1/jobs/{job_id}": "GET";
+  "/api/v1/jobs/{job_id}/cancel": "POST";
+  "/api/v1/jobs/{job_id}/events": "GET";
   "/api/v1/locks/{resource_type}/{resource_id}": "DELETE" | "GET" | "POST" | "PUT";
   "/api/v1/metrics/dashboard": "GET";
   "/api/v1/metrics/executive": "GET";
@@ -724,6 +732,7 @@ export type ApiEndpoints = {
   "/api/v1/rules/{rule_name}/shadow-hits": "GET";
   "/api/v1/screening": "GET";
   "/api/v1/screening/adverse-media/live": "POST";
+  "/api/v1/screening/batch": "POST";
   "/api/v1/screening/search": "GET" | "POST";
   "/api/v1/search/global": "GET";
   "/api/v1/settings/risk-appetite": "GET" | "PUT";
@@ -737,6 +746,8 @@ export type ApiEndpoints = {
   "/api/v1/str/batch/{batch_id}/download": "GET";
   "/api/v1/str/batch/{batch_id}/transmit": "POST";
   "/api/v1/transactions": "GET" | "POST";
+  "/api/v1/transactions/batch": "POST";
+  "/api/v1/transactions/export/ndjson": "GET";
   "/api/v1/transactions/ingest": "POST";
   "/api/v1/transactions/{id}": "GET";
   "/api/v1/watchlist/rescreen": "POST";
