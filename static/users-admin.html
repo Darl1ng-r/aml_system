@@ -305,7 +305,15 @@
       } catch (e) {
         console.error('Error fetching users', e);
         const tbody = document.getElementById('users-table-body');
-        if (tbody) tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:30px; color:var(--risk-high);">Failed to load users: ${e.message || 'Unauthorized'}</td></tr>`;
+        if (tbody) {
+          const td = document.createElement('td');
+          td.colSpan = 6;
+          td.style.cssText = 'text-align:center; padding:30px; color:var(--risk-high);';
+          td.textContent = `Failed to load users: ${e?.message || 'Unauthorized'}`;
+          const tr = document.createElement('tr');
+          tr.appendChild(td);
+          tbody.replaceChildren(tr);
+        }
       }
     }
 

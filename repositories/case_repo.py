@@ -306,7 +306,7 @@ async def add_case_note_atomic(
 
     async with factory(tenant_id=tenant_id) as conn:
         case_row = await conn.fetchrow(
-            "SELECT id, status FROM cases WHERE id = $1 AND tenant_id = $2;",
+            "SELECT id, status, subject_account_id FROM cases WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
             case_uuid,
             tenant_uuid,
         )
@@ -317,6 +317,18 @@ async def add_case_note_atomic(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Deterministic state guard violation: Case is already CLOSED and cannot be modified.",
+            )
+
+        subj_acc = case_row.get("subject_account_id") if hasattr(case_row, "get") else None
+        if subj_acc is not None:
+            from services.abac import enforce_ethical_wall
+
+            await enforce_ethical_wall(
+                conn,
+                current_user,
+                [subj_acc],
+                resource_type="CASE",
+                resource_id=str(case_uuid),
             )
 
         note_id = await conn.fetchval(
@@ -588,6 +600,32 @@ async def close_case_atomic(
         )
         if not case_row:
             raise HTTPException(status_code=404, detail=CASE_NOT_FOUND)
+
+        # Audit F-03: Enforce assignee ownership + ABAC ethical wall on case closure
+        caller_id = str(current_user.get("id") or "")
+        caller_role = str(current_user.get("role") or "")
+        existing_assignee = str(case_row.get("assigned_to") or "") if hasattr(case_row, "get") else ""
+        if (
+            existing_assignee
+            and caller_id
+            and existing_assignee != caller_id
+            and caller_role not in COMPLIANCE_SUPERVISORY_ROLES
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Ownership violation: Only the assigned investigator or an MLRO/SUPER_ADMIN can close this case.",
+            )
+        subj_acc = case_row.get("subject_account_id") if hasattr(case_row, "get") else None
+        if subj_acc is not None:
+            from services.abac import enforce_ethical_wall
+
+            await enforce_ethical_wall(
+                conn,
+                current_user,
+                [subj_acc],
+                resource_type="CASE",
+                resource_id=str(case_uuid),
+            )
 
         validate_case_transition(case_row["status"], "CLOSED")
 
@@ -868,11 +906,21 @@ async def delete_case_evidence_atomic(
         caller_id = str(current_user.get("id") or "")
         caller_role = str(current_user.get("role") or "")
         uploader_id = str(row.get("uploaded_by") or "") if hasattr(row, "get") else ""
+        # Audit F-10: External/system RFI evidence (`uploaded_by IS NULL`) may ONLY be deleted by MLRO/SUPER_ADMIN
+        if not uploader_id and caller_role not in COMPLIANCE_SUPERVISORY_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Externally submitted forensic evidence can only be deleted by an MLRO or SUPER_ADMIN.",
+            )
         if uploader_id and caller_id and uploader_id != caller_id and caller_role not in COMPLIANCE_SUPERVISORY_ROLES:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Ownership violation: Only the original uploader or an MLRO/SUPER_ADMIN can delete forensic evidence.",
             )
+
+        # Audit M-8: Execute DB DELETE + WORM audit record BEFORE destroying storage blob
+        # (any storage PermissionError raises & rolls back the DB DELETE transaction cleanly).
+        await conn.execute("DELETE FROM case_evidence WHERE id = $1;", ev_uuid)
 
         storage_key = row["storage_key"]
         if storage_key:
@@ -887,8 +935,6 @@ async def delete_case_evidence_atomic(
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(perm_err))
             except ValueError as val_err:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(val_err))
-
-        await conn.execute("DELETE FROM case_evidence WHERE id = $1;", ev_uuid)
 
         await record_audit_event_tx(
             conn=conn,

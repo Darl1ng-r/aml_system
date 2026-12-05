@@ -77,19 +77,28 @@ async def export_data_subject_dossier(
     else:
         has_more = (offset + len(txs)) < total_tx
 
+    # Audit H11: Sanitize internal AML compliance/hold statuses to prevent tipping-off (31 U.S.C. § 5318(g)(2))
+    _DSAR_SAFE_TX_STATUS = {"HELD": "PENDING", "UNDER_REVIEW": "PENDING", "BLOCKED": "DECLINED"}
+    _DSAR_SAFE_ACC_STATUS = {
+        "EDD_REQUIRED": "ACTIVE",
+        "HELD_FOR_REVIEW": "RESTRICTED",
+        "FROZEN": "RESTRICTED",
+        "CIP_PENDING": "PENDING_VERIFICATION",
+    }
     tx_items = [
         {
             "tx_id": str(t["id"]),
             "amount": float(t["amount"]),
             "amount_str": str(t["amount"]),
             "currency": t["currency"],
-            "status": t["status"],
+            "status": _DSAR_SAFE_TX_STATUS.get(str(t["status"] or "").upper(), t["status"]),
             "timestamp": t["timestamp"].isoformat() if t["timestamp"] else None,
         }
         for t in txs
     ]
     next_cursor = extract_next_cursor(tx_items, has_more=has_more, ts_field="timestamp", id_field="tx_id")
 
+    raw_acc_status = str(acc["status"] or "").upper()
     return {
         "dossier_type": "GDPR_ARTICLE_15_DSAR_EXPORT",
         "tipping_off_sanitized": True,
@@ -97,7 +106,7 @@ async def export_data_subject_dossier(
             "account_number": acc["account_number"],
             "owner_name": acc["owner_name"],
             "swift_bic": acc["swift_bic"],
-            "status": acc["status"],
+            "status": _DSAR_SAFE_ACC_STATUS.get(raw_acc_status, acc["status"]),
             "created_at": acc["created_at"].isoformat() if acc["created_at"] else None,
         },
         "pagination": {

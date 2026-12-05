@@ -586,7 +586,16 @@ async def create_legal_hold_repo(
     conn_factory: Any = None,
 ) -> uuid.UUID:
     factory = _write_factory(conn_factory)
+    tenant_uuid = uuid.UUID(str(tenant_id))
     async with factory(tenant_id=tenant_id) as conn:
+        # Audit H-11: Lock parent account row FOR UPDATE to serialize against concurrent GDPR erasure
+        acc_locked = await conn.fetchrow(
+            "SELECT id, erased_at FROM accounts WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
+            acc_uuid,
+            tenant_uuid,
+        )
+        if acc_locked is None:
+            raise HTTPException(status_code=404, detail="Account not found.")
         return await conn.fetchval(
             """
             INSERT INTO legal_holds (
@@ -595,7 +604,7 @@ async def create_legal_hold_repo(
             ) VALUES ($1, $2, $3, $4, $5, true, $6)
             RETURNING id;
             """,
-            uuid.UUID(str(tenant_id)),
+            tenant_uuid,
             acc_uuid,
             case_uuid,
             reference_number,
@@ -616,7 +625,7 @@ async def release_legal_hold_repo(
             """
             UPDATE legal_holds
             SET is_active = false, released_at = NOW()
-            WHERE id = $1 AND tenant_id = $2;
+            WHERE id = $1 AND tenant_id = $2 AND is_active = TRUE;
             """,
             hold_uuid,
             uuid.UUID(str(tenant_id)),
@@ -675,10 +684,13 @@ async def execute_gdpr_erasure_atomic(
                  FROM alerts a
                  JOIN transactions t ON a.transaction_id = t.id
                  WHERE (t.sender_account_id = $1 OR t.receiver_account_id = $1)
-                   AND a.fincen_submitted_at IS NOT NULL)
+                   AND a.fincen_submitted_at IS NOT NULL),
+                (SELECT MAX(COALESCE(filed_at, created_at)) FROM ctr_filings WHERE account_id = $1 AND tenant_id = $2),
+                (SELECT MAX(created_at) FROM cases WHERE subject_account_id = $1 AND tenant_id = $2 AND status <> 'CLOSED')
             );
             """,
             acc_id,
+            tenant_uuid,
         )
         anchor_ts = latest_retention_ts or acc["created_at"]
         if anchor_ts is not None:
@@ -691,17 +703,25 @@ async def execute_gdpr_erasure_atomic(
                 )
 
         pseudonym = "ERASED-" + hashlib.sha256(f"{tenant_id}:{acc_id}".encode()).hexdigest()[:10].upper()
+        # Audit H-06 / H11: Clear ALL plaintext & encrypted PII columns on accounts and transition status to CLOSED
         await conn.execute(
             """
             UPDATE accounts
             SET owner_name = $1,
+                date_of_birth = NULL,
+                date_of_birth_enc = NULL,
+                tax_id = NULL,
+                tax_id_enc = NULL,
+                tax_id_hash = NULL,
+                status = 'CLOSED',
                 erased_at = NOW(),
                 erasure_reason = $2
-            WHERE id = $3;
+            WHERE id = $3 AND tenant_id = $4;
             """,
             pseudonym,
             safe_reason,
             acc_id,
+            tenant_uuid,
         )
     return {
         "already_erased": False,

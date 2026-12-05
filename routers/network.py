@@ -242,11 +242,16 @@ async def expand_graph_node(
 
 # ── P2-4: Multi-Layer Corporate UBO Ownership Tree (>25%) & Cross-Entity MDM ──
 
-class UBOEdgeCreateRequest(_BaseModel):
+from decimal import Decimal as _Decimal
+
+from schemas.base import StrictBaseModel as _StrictBaseModel
+
+
+class UBOEdgeCreateRequest(_StrictBaseModel):
     parent_entity_name: str = _Field(..., min_length=2, max_length=200)
     parent_entity_type: str = _Field(default="PERSON", pattern=r"^(PERSON|COMPANY)$")
     child_company_name: str = _Field(..., min_length=2, max_length=200)
-    ownership_pct: float = _Field(..., gt=0.0, le=100.0)
+    ownership_pct: _Decimal = _Field(..., gt=_Decimal("0"), le=_Decimal("100"))
     jurisdiction: str = _Field(default="US", min_length=2, max_length=16)
     tax_id: str | None = _Field(default=None, max_length=80)
     verified_source: str = _Field(default="CORPORATE_REGISTRY", max_length=120)

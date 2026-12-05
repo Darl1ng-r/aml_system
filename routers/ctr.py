@@ -84,6 +84,9 @@ async def submit_ctr_filing(
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
+    from services.abac import enforce_step_up_auth
+
+    await enforce_step_up_auth(current_user)
     try:
         ctr_uuid = uuid.UUID(id)
     except ValueError:

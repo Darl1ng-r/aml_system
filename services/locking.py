@@ -345,11 +345,13 @@ async def _refresh_db_lease(
                     SET expires_at = $1
                     WHERE resource_type = $2 AND resource_id = $3
                       AND locked_by = $4 AND tenant_id = $5
-                      AND (released_at IS NULL OR expires_at > NOW())
+                      AND released_at IS NULL AND expires_at > NOW()
+                      AND ($6::text IS NULL OR lock_token IS NULL OR lock_token::text = $6)
                     RETURNING resource_type, resource_id, locked_by, locked_by_name, expires_at, lock_token;
                     """,
                     new_expires_at, res_type, uuid.UUID(str(resource_id)),
-                    uuid.UUID(str(user_id)), uuid.UUID(str(tenant_id))
+                    uuid.UUID(str(user_id)), uuid.UUID(str(tenant_id)),
+                    str(lock_token) if lock_token else None,
                 )
             else:
                 row = await conn.fetchrow(
@@ -357,10 +359,13 @@ async def _refresh_db_lease(
                     UPDATE resource_locks
                     SET expires_at = $1
                     WHERE resource_type = $2 AND resource_id = $3
-                      AND locked_by = $4 AND (released_at IS NULL OR expires_at > NOW())
+                      AND locked_by = $4
+                      AND released_at IS NULL AND expires_at > NOW()
+                      AND ($5::text IS NULL OR lock_token IS NULL OR lock_token::text = $5)
                     RETURNING resource_type, resource_id, locked_by, locked_by_name, expires_at, lock_token;
                     """,
-                    new_expires_at, res_type, uuid.UUID(str(resource_id)), uuid.UUID(str(user_id))
+                    new_expires_at, res_type, uuid.UUID(str(resource_id)), uuid.UUID(str(user_id)),
+                    str(lock_token) if lock_token else None,
                 )
             if row:
                 if lock_token and row["lock_token"] and str(row["lock_token"]) != str(lock_token):

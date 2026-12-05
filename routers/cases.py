@@ -294,10 +294,16 @@ def _build_case_updates(payload: CaseUpdateRequest) -> tuple[list[str], list[Any
         params.append(payload.status)
         p_idx += 1
     if payload.assigned_to is not None:
-        try:
-            assigned_uuid = uuid.UUID(payload.assigned_to) if payload.assigned_to else None
-        except ValueError:
+        if payload.assigned_to == "":
             assigned_uuid = None
+        else:
+            try:
+                assigned_uuid = uuid.UUID(payload.assigned_to)
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Invalid 'assigned_to' user UUID format.",
+                )
         updates.append(f"assigned_to = ${p_idx}")
         params.append(assigned_uuid)
         p_idx += 1

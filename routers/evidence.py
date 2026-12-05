@@ -191,6 +191,8 @@ async def list_case_evidence(
             )
             for r in rows
         ]
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("Failed to query case evidence")
         raise HTTPException(status_code=500, detail="Failed to query case evidence.")
@@ -323,6 +325,12 @@ async def upload_case_evidence(
             "scan_status": scan_status,
             "uploaded_by": username,
         }
+    except HTTPException:
+        try:
+            await backend.delete_object(str(tenant_id), stored_key)
+        except Exception as cleanup_err:  # noqa: BLE001
+            logger.warning("Failed to clean up orphaned evidence object %s: %s", stored_key, cleanup_err)
+        raise
     except Exception:
         try:
             await backend.delete_object(str(tenant_id), stored_key)

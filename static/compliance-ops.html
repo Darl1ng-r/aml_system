@@ -442,7 +442,13 @@
         _casesCache = Array.isArray(data) ? data : (data.items || []);
         renderCasesTable();
       } catch (e) {
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--accent-crimson);">${e.message}</td></tr>`;
+        const td = document.createElement('td');
+        td.colSpan = 6;
+        td.style.cssText = 'text-align:center; color:var(--accent-crimson);';
+        td.textContent = e?.message || 'Error loading cases';
+        const tr = document.createElement('tr');
+        tr.appendChild(td);
+        tbody.replaceChildren(tr);
       }
     }
 
@@ -504,18 +510,25 @@
           tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-dim);">No transactions recorded.</td></tr>';
           return;
         }
+        const _escOps = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
         tbody.innerHTML = items.map(t => `
           <tr>
-            <td class="mono">${String(t.id || t.transaction_id || '').slice(0,8)}</td>
-            <td class="mono">${t.sender_account || '—'}</td>
-            <td class="mono">${t.receiver_account || '—'}</td>
-            <td class="mono">${Number(t.amount || 0).toLocaleString()} ${t.currency || 'USD'}</td>
-            <td>${t.status || 'INGESTED'}</td>
-            <td class="mono">${(t.timestamp || '').slice(0,19).replace('T',' ')}</td>
+            <td class="mono">${_escOps(String(t.id || t.transaction_id || '').slice(0,8))}</td>
+            <td class="mono">${_escOps(t.sender_account || '—')}</td>
+            <td class="mono">${_escOps(t.receiver_account || '—')}</td>
+            <td class="mono">${Number(t.amount || 0).toLocaleString()} ${_escOps(t.currency || 'USD')}</td>
+            <td>${_escOps(t.status || 'INGESTED')}</td>
+            <td class="mono">${_escOps(String(t.timestamp || '').slice(0,19).replace('T',' '))}</td>
           </tr>
         `).join('');
       } catch (e) {
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--accent-crimson);">${e.message}</td></tr>`;
+        const td = document.createElement('td');
+        td.colSpan = 6;
+        td.style.cssText = 'text-align:center; color:var(--accent-crimson);';
+        td.textContent = e?.message || 'Error loading transactions';
+        const tr = document.createElement('tr');
+        tr.appendChild(td);
+        tbody.replaceChildren(tr);
       }
     }
 
@@ -549,17 +562,24 @@
           tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-dim);">No onboarded accounts found.</td></tr>';
           return;
         }
+        const _escAcc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
         tbody.innerHTML = items.map(a => `
           <tr>
-            <td class="mono">${a.account_number}</td>
-            <td style="font-weight:600; color:var(--text-main);">${a.owner_name || '—'}</td>
-            <td class="mono">${a.swift_bic || 'N/A'}</td>
+            <td class="mono">${_escAcc(a.account_number)}</td>
+            <td style="font-weight:600; color:var(--text-main);">${_escAcc(a.owner_name || '—')}</td>
+            <td class="mono">${_escAcc(a.swift_bic || 'N/A')}</td>
             <td class="mono">${a.risk_score != null ? Math.round(Number(a.risk_score) * 100) + '%' : '—'}</td>
-            <td>${a.status || 'ACTIVE'}</td>
+            <td>${_escAcc(a.status || 'ACTIVE')}</td>
           </tr>
         `).join('');
       } catch (e) {
-        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--accent-crimson);">${e.message}</td></tr>`;
+        const td = document.createElement('td');
+        td.colSpan = 5;
+        td.style.cssText = 'text-align:center; color:var(--accent-crimson);';
+        td.textContent = e?.message || 'Error loading accounts';
+        const tr = document.createElement('tr');
+        tr.appendChild(td);
+        tbody.replaceChildren(tr);
       }
     }
 
@@ -612,18 +632,28 @@
           tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-dim);">No CTR filings found.</td></tr>';
           return;
         }
+        const _escCtr = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
         tbody.innerHTML = items.map(f => `
           <tr>
-            <td class="mono">${String(f.id).slice(0,8)}</td>
-            <td class="mono">${f.account_number || f.account_id || '—'}</td>
+            <td class="mono">${_escCtr(String(f.id || '').slice(0,8))}</td>
+            <td class="mono">${_escCtr(f.account_number || f.account_id || '—')}</td>
             <td class="mono">$${Number(f.total_amount || 0).toLocaleString()}</td>
-            <td>${f.status}</td>
-            <td class="mono">${(f.filing_date || f.created_at || '').slice(0,10)}</td>
-            <td>${f.status !== 'FILED' ? `<button class="btn btn-emerald" style="padding:6px 12px; font-size:0.75rem;" onclick="submitCtr('${f.id}')">Submit CTR</button>` : 'Filed'}</td>
+            <td>${_escCtr(f.status)}</td>
+            <td class="mono">${_escCtr(String(f.filing_date || f.created_at || '').slice(0,10))}</td>
+            <td>${f.status !== 'FILED' ? `<button class="btn btn-emerald ctr-submit-btn" style="padding:6px 12px; font-size:0.75rem;" data-ctr-id="${_escCtr(f.id)}">Submit CTR</button>` : 'Filed'}</td>
           </tr>
         `).join('');
+        tbody.querySelectorAll('.ctr-submit-btn').forEach(btn => {
+          btn.addEventListener('click', () => submitCtr(btn.dataset.ctrId || ''));
+        });
       } catch (e) {
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--accent-crimson);">${e.message}</td></tr>`;
+        const td = document.createElement('td');
+        td.colSpan = 6;
+        td.style.cssText = 'text-align:center; color:var(--accent-crimson);';
+        td.textContent = e?.message || 'Error loading CTR filings';
+        const tr = document.createElement('tr');
+        tr.appendChild(td);
+        tbody.replaceChildren(tr);
       }
     }
 

@@ -709,10 +709,10 @@ function renderLeaderboard(analysts) {
         }
 
         tr.innerHTML = `
-            <td><strong>${item.username.replaceAll('_', ' ')}</strong></td>
-            <td><span class="badge ${badgeClass}">${item.active_cases} Active</span></td>
-            <td>${item.resolution_rate}</td>
-            <td><span class="badge ${tierBadgeClass}">${item.risk_tier}</span></td>
+            <td><strong>${_esc(String(item.username || '').replaceAll('_', ' '))}</strong></td>
+            <td><span class="badge ${badgeClass}">${Number(item.active_cases || 0)} Active</span></td>
+            <td>${_esc(item.resolution_rate)}</td>
+            <td><span class="badge ${tierBadgeClass}">${_esc(item.risk_tier)}</span></td>
         `;
         tbody.appendChild(tr);
     });
@@ -944,22 +944,23 @@ function renderInbox(alertsList) {
         }
         tr.onclick = () => selectCase(alert.alert_id);
 
-        const idStr = `<code>${alert.alert_id.substring(0, 8)}...</code>`;
+        const safeAlertId = _esc(alert.alert_id || '');
+        const idStr = `<code>${_esc(String(alert.alert_id || '').substring(0, 8))}...</code>`;
         const threatClass = alert.threat_level === 'CRITICAL' ? 'badge-red' : 'badge-orange';
-        const threatBadge = `<span class="badge ${threatClass}">${alert.threat_level}</span>`;
-        const ruleBadge = `<strong>${alert.rule_name.replaceAll('_', ' ')}</strong>`;
-        const senderBrief = alert.transaction.sender.substring(0, 10) + "...";
-        const receiverBrief = alert.transaction.receiver.substring(0, 10) + "...";
+        const threatBadge = `<span class="badge ${threatClass}">${_esc(alert.threat_level || '')}</span>`;
+        const ruleBadge = `<strong>${_esc(String(alert.rule_name || '').replaceAll('_', ' '))}</strong>`;
+        const senderBrief = _esc(String(alert.transaction?.sender || '').substring(0, 10)) + '...';
+        const receiverBrief = _esc(String(alert.transaction?.receiver || '').substring(0, 10)) + '...';
 
         tr.innerHTML = `
-            <td style="text-align: center;"><input type="checkbox" class="alert-row-checkbox" value="${alert.alert_id}" onclick="event.stopPropagation(); updateBulkActionBar();"></td>
+            <td style="text-align: center;"><input type="checkbox" class="alert-row-checkbox" value="${safeAlertId}" onclick="event.stopPropagation(); updateBulkActionBar();"></td>
             <td>${idStr}</td>
             <td>${threatBadge}</td>
-            <td><strong>${Math.round(alert.ai_risk_score * 100)}%</strong></td>
+            <td><strong>${Math.round(Number(alert.ai_risk_score || 0) * 100)}%</strong></td>
             <td>${ruleBadge}</td>
             <td><code>${senderBrief}</code> → <code>${receiverBrief}</code></td>
-            <td>${new Date(alert.created_at).toLocaleTimeString()}</td>
-            <td><span class="badge badge-blue">${alert.assignee || 'Unassigned'}</span></td>
+            <td>${_esc(new Date(alert.created_at).toLocaleTimeString())}</td>
+            <td><span class="badge badge-blue">${_esc(alert.assignee || 'Unassigned')}</span></td>
         `;
         tbody.appendChild(tr);
     });
@@ -2292,24 +2293,24 @@ function renderSandboxVerdict(res, threshold) {
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
-            <td><strong style="color: var(--accent-red); display: inline-flex; align-items: center;"><i data-lucide="ban" style="width:14px;height:14px;stroke-width:2.2;margin-right:5px;"></i> ${sanctionsHit.matched_entry.name}</strong></td>
-            <td><span class="badge badge-red">${sanctionsHit.source_list || 'OFAC SDN List'}</span></td>
-            <td><strong style="color: var(--accent-red);">${Math.round(sanctionsHit.score * 100)}%</strong></td>
+            <td><strong style="color: var(--accent-red); display: inline-flex; align-items: center;"><i data-lucide="ban" style="width:14px;height:14px;stroke-width:2.2;margin-right:5px;"></i> ${_esc(sanctionsHit.matched_entry?.name || '')}</strong></td>
+            <td><span class="badge badge-red">${_esc(sanctionsHit.source_list || 'OFAC SDN List')}</span></td>
+            <td><strong style="color: var(--accent-red);">${Math.round(Number(sanctionsHit.score || 0) * 100)}%</strong></td>
         `;
         tbody.appendChild(tr);
-        log(`SANCTIONS BLOCKLIST HIT: ${sanctionsHit.matched_entry.name} matched ${sanctionsHit.source_list}`, 'err');
+        log(`SANCTIONS BLOCKLIST HIT: ${sanctionsHit.matched_entry?.name || ''} matched ${sanctionsHit.source_list || ''}`, 'err');
 
     } else if (pepHit) {
         badge.innerText = 'PEP TIER MATCH (EDD REQUIRED)';
         badge.className = 'badge badge-orange';
-        verdictTitle.innerText = `PEP TIER MATCH IDENTIFIED (${pepHit.pep_tier.replaceAll('_', ' ')})`;
+        verdictTitle.innerText = `PEP TIER MATCH IDENTIFIED (${String(pepHit.pep_tier || '').replaceAll('_', ' ')})`;
         verdictTitle.style.color = 'var(--accent-orange)';
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
-            <td><strong style="display: inline-flex; align-items: center;"><i data-lucide="crown" style="width:14px;height:14px;stroke:var(--high);stroke-width:2;margin-right:5px;"></i> ${pepHit.matched_entry.name}</strong><br><small style="color: var(--text-secondary);">${pepHit.position} (${pepHit.country})</small></td>
-            <td><span class="badge badge-orange">${pepHit.pep_tier}</span></td>
-            <td><strong style="color: var(--accent-orange);">${Math.round(pepHit.score * 100)}%</strong></td>
+            <td><strong style="display: inline-flex; align-items: center;"><i data-lucide="crown" style="width:14px;height:14px;stroke:var(--high);stroke-width:2;margin-right:5px;"></i> ${_esc(pepHit.matched_entry?.name || '')}</strong><br><small style="color: var(--text-secondary);">${_esc(pepHit.position || '')} (${_esc(pepHit.country || '')})</small></td>
+            <td><span class="badge badge-orange">${_esc(pepHit.pep_tier || '')}</span></td>
+            <td><strong style="color: var(--accent-orange);">${Math.round(Number(pepHit.score || 0) * 100)}%</strong></td>
         `;
         tbody.appendChild(tr);
         log(`PEP TIER MATCH: ${pepHit.matched_entry.name} (${pepHit.position}) requires Enhanced Due Diligence (EDD).`, 'warn');
@@ -2368,17 +2369,19 @@ function renderSTRBatches(batches) {
         const statusBadge = getStrBatchStatusBadge(b.status);
         const shortChecksum = b.checksum ? b.checksum.substring(0, 10) + '...' : '-';
 
+        const safeBatchId = _esc(b.batch_id || '');
+        const encBatchId = encodeURIComponent(String(b.batch_id || ''));
         tr.innerHTML = `
-            <td><code>${b.batch_id}</code></td>
-            <td><strong>${b.record_count} Records</strong></td>
-            <td><strong>$${b.total_amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></td>
-            <td><code>${shortChecksum}</code></td>
-            <td><span class="badge ${statusBadge}">${b.status}</span></td>
-            <td>${new Date(b.created_at).toLocaleString()}</td>
+            <td><code>${safeBatchId}</code></td>
+            <td><strong>${Number(b.record_count || 0)} Records</strong></td>
+            <td><strong>$${Number(b.total_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></td>
+            <td><code>${_esc(shortChecksum)}</code></td>
+            <td><span class="badge ${statusBadge}">${_esc(b.status || '')}</span></td>
+            <td>${_esc(new Date(b.created_at).toLocaleString())}</td>
             <td>
                 <div style="display: flex; gap: 0.35rem;">
-                    <a href="${BASE_URL}/api/v1/str/batch/${b.batch_id}/download" target="_blank" class="btn btn-outline" style="padding: 0.2rem 0.5rem; font-size: 0.75rem;"><i data-lucide="download" class="btn-icon"></i> XML</a>
-                    <button onclick="transmitSTRBatchPackage('${b.batch_id}')" class="btn btn-primary" style="padding: 0.2rem 0.5rem; font-size: 0.75rem;"><i data-lucide="send" class="btn-icon"></i> Transmit</button>
+                    <a href="${BASE_URL}/api/v1/str/batch/${encBatchId}/download" target="_blank" rel="noopener noreferrer" class="btn btn-outline" style="padding: 0.2rem 0.5rem; font-size: 0.75rem;"><i data-lucide="download" class="btn-icon"></i> XML</a>
+                    <button type="button" data-batch-id="${safeBatchId}" class="btn btn-primary str-transmit-btn" style="padding: 0.2rem 0.5rem; font-size: 0.75rem;"><i data-lucide="send" class="btn-icon"></i> Transmit</button>
                 </div>
             </td>
         `;

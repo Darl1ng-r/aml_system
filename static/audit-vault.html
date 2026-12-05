@@ -455,20 +455,26 @@
         return;
       }
 
-      tbody.innerHTML = auditRecords.map(r => `
+      const _escAudit = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      tbody.innerHTML = auditRecords.map(r => {
+        const safeId = encodeURIComponent(String(r.id ?? ''));
+        return `
         <tr>
-          <td class="mono" style="font-size:0.725rem; color:var(--text-dim);">${r.created_at.slice(0,19).replace('T', ' ')}</td>
-          <td style="font-weight:600; color:var(--text-main);">${r.actor_username || r.actor_id}</td>
-          <td class="mono" style="font-size:0.7rem; color:var(--text-muted);">${r.actor_role}</td>
-          <td><span class="action-tag">${r.action}</span></td>
-          <td class="mono" style="font-size:0.7rem;">${r.resource_type}</td>
-          <td class="mono" style="font-size:0.7rem; color:var(--accent-blue);">${r.resource_id ? String(r.resource_id).slice(0,12) : '—'}</td>
-          <td class="mono" style="font-size:0.725rem; color:var(--text-dim);">${r.actor_ip || 'Internal'}</td>
+          <td class="mono" style="font-size:0.725rem; color:var(--text-dim);">${_escAudit(String(r.created_at || '').slice(0,19).replace('T', ' '))}</td>
+          <td style="font-weight:600; color:var(--text-main);">${_escAudit(r.actor_username || r.actor_id)}</td>
+          <td class="mono" style="font-size:0.7rem; color:var(--text-muted);">${_escAudit(r.actor_role)}</td>
+          <td><span class="action-tag">${_escAudit(r.action)}</span></td>
+          <td class="mono" style="font-size:0.7rem;">${_escAudit(r.resource_type)}</td>
+          <td class="mono" style="font-size:0.7rem; color:var(--accent-blue);">${r.resource_id ? _escAudit(String(r.resource_id).slice(0,12)) : '—'}</td>
+          <td class="mono" style="font-size:0.725rem; color:var(--text-dim);">${_escAudit(r.actor_ip || 'Internal')}</td>
           <td style="text-align:right;">
-            <button class="btn" style="padding:2px 8px; font-size:0.7rem;" onclick="viewDiff('${r.id}')">Inspect Diff ➔</button>
+            <button class="btn audit-diff-btn" style="padding:2px 8px; font-size:0.7rem;" data-log-id="${_escAudit(safeId)}">Inspect Diff ➔</button>
           </td>
-        </tr>
-      `).join('');
+        </tr>`;
+      }).join('');
+      tbody.querySelectorAll('.audit-diff-btn').forEach(btn => {
+        btn.addEventListener('click', () => viewDiff(decodeURIComponent(btn.dataset.logId || '')));
+      });
     }
 
     async function viewDiff(logId) {

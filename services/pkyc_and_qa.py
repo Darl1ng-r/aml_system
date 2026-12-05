@@ -281,7 +281,7 @@ async def sample_closed_false_positives_for_qa(
                    COALESCE(u.username, '') AS analyst_username,
                    ca.case_id
             FROM alerts a
-            LEFT JOIN users u ON a.assigned_officer_id = u.id
+            LEFT JOIN users u ON COALESCE(a.resolved_by, a.assigned_officer_id) = u.id
             LEFT JOIN case_alerts ca ON ca.alert_id = a.id
             WHERE a.status = 'CLOSED_FALSE_POSITIVE'
               AND NOT EXISTS (

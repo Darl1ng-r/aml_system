@@ -318,7 +318,7 @@ async def execute_alert_resolution_atomic(
         update_result = await conn.execute(
             """
             UPDATE alerts
-            SET status = $1, assigned_officer_id = $2
+            SET status = $1, assigned_officer_id = $2, resolved_by = $2
             WHERE id = $3 AND (status = $4 OR (status IS NULL AND $4 = 'OPEN'));
             """,
             target_status,
@@ -375,14 +375,30 @@ async def assign_alert_atomic(
     factory = conn_factory or get_async_db_conn
     async with factory(tenant_id=tenant_id) as conn:
         alert_row = await conn.fetchrow(
-            "SELECT id, assigned_officer_id, status FROM alerts WHERE id = $1 AND tenant_id = $2::uuid FOR UPDATE;",
+            """
+            SELECT a.id, a.assigned_officer_id, a.status,
+                   t.sender_account_id, t.receiver_account_id
+            FROM alerts a
+            LEFT JOIN transactions t ON a.transaction_id = t.id
+            WHERE a.id = $1 AND a.tenant_id = $2::uuid
+            FOR UPDATE OF a;
+            """,
             alert_uuid,
             str(tenant_id),
         )
         if not alert_row:
             raise HTTPException(status_code=404, detail=ALERT_NOT_FOUND)
 
+        cur_status = str(get_row_field(alert_row, "status") or "").upper()
+        if cur_status in ("CLOSED_SAR", "CLOSED_FALSE_POSITIVE", "CLOSED"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot reassign terminal alert in '{cur_status}' state.",
+            )
+
         if current_user is not None:
+            from services.abac import enforce_ethical_wall
+
             caller_id = str(current_user.get("id") or "")
             caller_role = str(current_user.get("role") or "")
             existing_assignee = str(get_row_field(alert_row, "assigned_officer_id") or "")
@@ -390,12 +406,22 @@ async def assign_alert_atomic(
                 existing_assignee
                 and caller_id
                 and existing_assignee != caller_id
-                and caller_role not in (COMPLIANCE_SUPERVISORY_ROLES | {"L2_INVESTIGATOR"})
+                and caller_role not in COMPLIANCE_SUPERVISORY_ROLES
             ):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Ownership violation: Cannot reassign an alert owned by another officer.",
                 )
+            await enforce_ethical_wall(
+                conn,
+                current_user,
+                [
+                    get_row_field(alert_row, "sender_account_id"),
+                    get_row_field(alert_row, "receiver_account_id"),
+                ],
+                resource_type="ALERT",
+                resource_id=str(alert_uuid),
+            )
 
         officer = await conn.fetchrow(
             "SELECT id, role, is_active FROM users WHERE username = $1 AND tenant_id = $2::uuid;",
@@ -708,12 +734,19 @@ _ALERT_DETAIL_SQL = """
            s.id as sender_id, s.account_number as sender_account, s.owner_name as sender_name,
            s.swift_bic as sender_bic, s.risk_score as sender_risk_score,
            s.risk_category as sender_risk_tier, s.created_at as sender_created_at,
+           s.sensitivity_tier as sender_sensitivity_tier,
            r.id as receiver_id, r.account_number as receiver_account, r.owner_name as receiver_name,
-           r.swift_bic as receiver_bic
+           r.swift_bic as receiver_bic,
+           r.sensitivity_tier as receiver_sensitivity_tier,
+           cp.kyc_risk_tier as cp_kyc_risk_tier,
+           cp.jurisdiction_risk_score as cp_jurisdiction_risk_score,
+           cp.avg_amount as cp_avg_amount,
+           cp.monthly_frequency as cp_monthly_frequency
     FROM alerts a
-    JOIN transactions t ON a.transaction_id = t.id
-    JOIN accounts s ON t.sender_account_id = s.id
-    JOIN accounts r ON t.receiver_account_id = r.id
+    LEFT JOIN transactions t ON a.transaction_id = t.id
+    LEFT JOIN accounts s ON t.sender_account_id = s.id
+    LEFT JOIN accounts r ON t.receiver_account_id = r.id
+    LEFT JOIN customer_profiles cp ON cp.account_id = s.id
     LEFT JOIN users u ON a.assigned_officer_id = u.id
     WHERE a.id = $1;
 """
@@ -737,30 +770,61 @@ async def fetch_alert_workbench_bundle_repo(
         if not row:
             raise HTTPException(status_code=404, detail=ALERT_NOT_FOUND)
 
-        sender_id = row["sender_id"]
+        sender_id = get_row_field(row, "sender_id")
         receiver_id = get_row_field(row, "receiver_id")
-        if current_user is not None:
+        if current_user is not None and (sender_id is not None or receiver_id is not None):
             from services.abac import enforce_ethical_wall
 
+            preloaded_tiers: dict[str, str] = {}
+            s_tier = get_row_field(row, "sender_sensitivity_tier")
+            r_tier = get_row_field(row, "receiver_sensitivity_tier")
+            if sender_id is not None and s_tier is not None:
+                preloaded_tiers[str(sender_id)] = str(s_tier)
+            if receiver_id is not None and r_tier is not None:
+                preloaded_tiers[str(receiver_id)] = str(r_tier)
             await enforce_ethical_wall(
                 conn,
                 current_user,
                 [sender_id, receiver_id],
                 resource_type="ALERT",
                 resource_id=str(alert_uuid),
+                preloaded_account_tiers=preloaded_tiers or None,
             )
-        profile = await conn.fetchrow(
-            """
-            SELECT kyc_risk_tier, jurisdiction_risk_score, avg_amount, monthly_frequency
-            FROM customer_profiles
-            WHERE account_id = $1;
-            """,
-            sender_id,
-        )
-        history, prior_alerts = await tl_fn(
-            conn, sender_id, alert_uuid, row["txn_time"], row["created_at"], row["txn_id"]
-        )
-        linked_entities = await cp_fn(conn, sender_id)
+
+        has_inline_profile = "cp_kyc_risk_tier" in row if (isinstance(row, Mapping) or hasattr(row, "keys")) else False
+        if has_inline_profile:
+            if (
+                get_row_field(row, "cp_kyc_risk_tier") is not None
+                or get_row_field(row, "cp_jurisdiction_risk_score") is not None
+                or get_row_field(row, "cp_avg_amount") is not None
+                or get_row_field(row, "cp_monthly_frequency") is not None
+            ):
+                profile: Any = {
+                    "kyc_risk_tier": get_row_field(row, "cp_kyc_risk_tier"),
+                    "jurisdiction_risk_score": get_row_field(row, "cp_jurisdiction_risk_score"),
+                    "avg_amount": get_row_field(row, "cp_avg_amount"),
+                    "monthly_frequency": get_row_field(row, "cp_monthly_frequency"),
+                }
+            else:
+                profile = None
+        elif sender_id is not None:
+            profile = await conn.fetchrow(
+                """
+                SELECT kyc_risk_tier, jurisdiction_risk_score, avg_amount, monthly_frequency
+                FROM customer_profiles
+                WHERE account_id = $1;
+                """,
+                sender_id,
+            )
+        else:
+            profile = None
+        if sender_id is not None:
+            history, prior_alerts = await tl_fn(
+                conn, sender_id, alert_uuid, row["txn_time"], row["created_at"], row["txn_id"]
+            )
+            linked_entities = await cp_fn(conn, sender_id)
+        else:
+            history, prior_alerts, linked_entities = [], [], []
 
         esc_rows: list[Any] = []
         evidence_count = 0
@@ -833,41 +897,114 @@ async def bulk_claim_or_assign_alerts_atomic(
     current_user: Mapping[str, Any],
     conn_factory: Any = None,
 ) -> int:
+    from services.abac import enforce_ethical_wall
+    from services.auth import COMPLIANCE_SUPERVISORY_ROLES
+
     factory = conn_factory or get_async_db_conn
+    caller_id_str = str(current_user.get("id") or "")
+    caller_role = str(current_user.get("role") or "")
+    is_supervisor = caller_role in COMPLIANCE_SUPERVISORY_ROLES
+    try:
+        caller_uuid: uuid.UUID | None = uuid.UUID(caller_id_str) if caller_id_str else None
+    except ValueError:
+        caller_uuid = None
+
     async with factory(tenant_id=tenant_id) as conn:
         target_user_id = None
         if action == "ASSIGN" and assignee_username:
-            target_user_id = await conn.fetchval(
-                "SELECT id FROM users WHERE username = $1 AND tenant_id = $2::uuid;",
+            officer = await conn.fetchrow(
+                "SELECT id, role, is_active FROM users WHERE username = $1 AND tenant_id = $2::uuid;",
                 assignee_username.strip(),
                 str(tenant_id),
             )
-            if not target_user_id:
-                raise HTTPException(status_code=404, detail=f"Assignee '{assignee_username}' not found.")
+            if not officer or (hasattr(officer, "get") and officer.get("is_active") is False):
+                raise HTTPException(status_code=404, detail=f"Assignee '{assignee_username}' not found or inactive.")
+            target_role = str(officer.get("role") or "") if hasattr(officer, "get") else ""
+            if target_role in ("AUDITOR", "GLOBAL_AUDITOR", "QA_REVIEWER"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Cannot assign alerts to read-only/QA role '{target_role}'.",
+                )
+            target_user_id = officer["id"]
         else:
-            try:
-                target_user_id = uuid.UUID(str(current_user["id"]))
-            except (ValueError, KeyError):
-                target_user_id = None
+            target_user_id = caller_uuid
+
+        # Lock candidate rows and verify ethical wall + ownership before mutating (Audit F-02 / H6)
+        candidate_rows = await conn.fetch(
+            """
+            SELECT a.id, a.assigned_officer_id, t.sender_account_id, t.receiver_account_id
+            FROM alerts a
+            LEFT JOIN transactions t ON a.transaction_id = t.id
+            WHERE a.id = ANY($1::uuid[])
+              AND a.status NOT IN ('CLOSED_SAR', 'CLOSED_FALSE_POSITIVE', 'CLOSED')
+            ORDER BY a.id ASC
+            FOR UPDATE OF a;
+            """,
+            alert_uuids,
+        )
+        if not candidate_rows:
+            return 0
+
+        account_ids: list[Any] = []
+        eligible_ids: list[Any] = []
+        for r in candidate_rows:
+            existing = str(get_row_field(r, "assigned_officer_id") or "")
+            if action == "CLAIM":
+                # CLAIM cannot steal alerts already assigned to another officer
+                if existing and caller_id_str and existing != caller_id_str:
+                    continue
+            elif not is_supervisor and existing and caller_id_str and existing != caller_id_str:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Ownership violation: Cannot bulk-reassign alerts owned by another officer.",
+                )
+            account_ids.append(get_row_field(r, "sender_account_id"))
+            account_ids.append(get_row_field(r, "receiver_account_id"))
+            eligible_ids.append(r["id"])
+
+        if not eligible_ids:
+            return 0
+
+        await enforce_ethical_wall(
+            conn,
+            current_user,
+            account_ids,
+            resource_type="ALERT_BATCH",
+            resource_id=f"bulk_{action.lower()}_{len(eligible_ids)}",
+        )
 
         updated_rows = await conn.fetch(
             """
-            WITH locked AS (
-                SELECT id FROM alerts
-                WHERE id = ANY($2::uuid[])
-                  AND status NOT IN ('CLOSED_SAR', 'CLOSED_FALSE_POSITIVE', 'CLOSED')
-                ORDER BY id ASC
-                FOR UPDATE
-            )
             UPDATE alerts
             SET assigned_officer_id = $1,
-                status = CASE WHEN status = 'OPEN' THEN 'IN_REVIEW' ELSE status END
-            WHERE id IN (SELECT id FROM locked)
+                status = CASE WHEN status IN ('OPEN', 'NEW') THEN 'IN_REVIEW' ELSE status END
+            WHERE id = ANY($2::uuid[])
+              AND status NOT IN ('CLOSED_SAR', 'CLOSED_FALSE_POSITIVE', 'CLOSED')
             RETURNING id;
             """,
             target_user_id,
-            alert_uuids,
+            eligible_ids,
         )
+        if updated_rows:
+            try:
+                async with conn.transaction():
+                    await record_audit_event_tx(
+                        conn=conn,
+                        action=f"BULK_{action}",
+                        actor_id=caller_id_str or "unknown",
+                        actor_role=caller_role or "ANALYST",
+                        actor_username=current_user.get("username"),
+                        resource_type="ALERT_BATCH",
+                        resource_id=f"batch_{len(updated_rows)}",
+                        tenant_id=tenant_id,
+                        details={
+                            "count": len(updated_rows),
+                            "alert_ids": [str(r["id"]) for r in updated_rows],
+                            "assignee_id": str(target_user_id) if target_user_id else None,
+                        },
+                    )
+            except Exception as audit_err:  # noqa: BLE001
+                logger.debug("Bulk claim/assign audit log skipped on mock DB: %s", audit_err)
     return len(updated_rows or [])
 
 
@@ -906,10 +1043,48 @@ async def bulk_resolve_alerts_atomic(
 
     async def _attempt_bulk_resolve() -> list[Any]:
         async with factory(tenant_id=tenant_id) as conn:
+            from services.abac import enforce_ethical_wall
+            from services.auth import COMPLIANCE_SUPERVISORY_ROLES
+
             rows = await conn.fetch(
-                "SELECT id, status, transaction_id FROM alerts WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR UPDATE;",
+                """
+                SELECT a.id, a.status, a.transaction_id, a.assigned_officer_id,
+                       t.sender_account_id, t.receiver_account_id
+                FROM alerts a
+                LEFT JOIN transactions t ON a.transaction_id = t.id
+                WHERE a.id = ANY($1::uuid[])
+                ORDER BY a.id ASC
+                FOR UPDATE OF a;
+                """,
                 alert_uuids,
             )
+            caller_id = str(current_user.get("id") or "")
+            caller_role = str(current_user.get("role") or "")
+            acc_ids: list[Any] = []
+            for r in (rows or []):
+                existing_assignee = str(get_row_field(r, "assigned_officer_id") or "")
+                if (
+                    existing_assignee
+                    and caller_id
+                    and existing_assignee != caller_id
+                    and caller_role not in COMPLIANCE_SUPERVISORY_ROLES
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Ownership violation: Cannot bulk-resolve an alert assigned to another officer.",
+                    )
+                acc_ids.append(get_row_field(r, "sender_account_id"))
+                acc_ids.append(get_row_field(r, "receiver_account_id"))
+
+            if acc_ids:
+                await enforce_ethical_wall(
+                    conn,
+                    current_user,
+                    acc_ids,
+                    resource_type="ALERT_BATCH",
+                    resource_id=f"bulk_resolve_{len(rows)}",
+                )
+
             valid_ids, held_tx_ids = filter_transitions_fn(rows, next_status)
             if not valid_ids:
                 return []
@@ -918,7 +1093,7 @@ async def bulk_resolve_alerts_atomic(
                 await target_conn.execute(
                     """
                     UPDATE alerts
-                    SET status = $1, assigned_officer_id = $2
+                    SET status = $1, assigned_officer_id = $2, resolved_by = $2
                     WHERE id = ANY($3::uuid[])
                       AND (status NOT IN ('CLOSED_SAR', 'CLOSED_FALSE_POSITIVE', 'CLOSED') OR status IS NULL);
                     """,
@@ -965,40 +1140,44 @@ async def iter_alert_export_chunks_repo(
     *,
     tenant_id: Any,
     chunk_size: int = 1000,
+    max_rows: int = 25_000,
     read_conn_factory: Any = None,
 ):
-    """Streams alert exports using O(log N) deterministic keyset pagination (zero deep OFFSET)."""
+    """Streams alert exports using bounded O(log N) keyset pagination (includes transaction_id & pKYC alerts)."""
     factory = read_conn_factory or get_async_db_read_conn
+    safe_cap = max(1, int(max_rows))
+    emitted = 0
     async with factory(tenant_id=tenant_id) as conn:
         last_ts = None
         last_id = None
-        while True:
+        while emitted < safe_cap:
+            fetch_limit = min(int(chunk_size), safe_cap - emitted)
             if last_ts is None:
                 rows = await conn.fetch(
                     """
-                    SELECT a.id, a.threat_level, a.ai_risk_score, a.rule_name, a.status, a.created_at,
+                    SELECT a.id, a.transaction_id, a.threat_level, a.ai_risk_score, a.rule_name, a.status, a.created_at,
                            t.amount, t.currency, s.account_number AS sender, r.account_number AS receiver,
                            COALESCE(u.username, 'Unassigned') AS assignee
                     FROM alerts a
-                    JOIN transactions t ON a.transaction_id = t.id
-                    JOIN accounts s ON t.sender_account_id = s.id
-                    JOIN accounts r ON t.receiver_account_id = r.id
+                    LEFT JOIN transactions t ON a.transaction_id = t.id
+                    LEFT JOIN accounts s ON t.sender_account_id = s.id
+                    LEFT JOIN accounts r ON t.receiver_account_id = r.id
                     LEFT JOIN users u ON a.assigned_officer_id = u.id
                     ORDER BY a.created_at DESC, a.id DESC
                     LIMIT $1;
                     """,
-                    chunk_size,
+                    fetch_limit,
                 )
             else:
                 rows = await conn.fetch(
                     """
-                    SELECT a.id, a.threat_level, a.ai_risk_score, a.rule_name, a.status, a.created_at,
+                    SELECT a.id, a.transaction_id, a.threat_level, a.ai_risk_score, a.rule_name, a.status, a.created_at,
                            t.amount, t.currency, s.account_number AS sender, r.account_number AS receiver,
                            COALESCE(u.username, 'Unassigned') AS assignee
                     FROM alerts a
-                    JOIN transactions t ON a.transaction_id = t.id
-                    JOIN accounts s ON t.sender_account_id = s.id
-                    JOIN accounts r ON t.receiver_account_id = r.id
+                    LEFT JOIN transactions t ON a.transaction_id = t.id
+                    LEFT JOIN accounts s ON t.sender_account_id = s.id
+                    LEFT JOIN accounts r ON t.receiver_account_id = r.id
                     LEFT JOIN users u ON a.assigned_officer_id = u.id
                     WHERE (a.created_at, a.id) < ($1, $2)
                     ORDER BY a.created_at DESC, a.id DESC
@@ -1006,12 +1185,13 @@ async def iter_alert_export_chunks_repo(
                     """,
                     last_ts,
                     last_id,
-                    chunk_size,
+                    fetch_limit,
                 )
             if not rows:
                 break
+            emitted += len(rows)
             yield rows
-            if len(rows) < chunk_size:
+            if len(rows) < fetch_limit:
                 break
             tail = rows[-1]
             last_ts = tail["created_at"]

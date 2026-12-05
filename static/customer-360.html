@@ -594,15 +594,24 @@
         return;
       }
 
+      const _escC = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
       listEl.innerHTML = customerListCache.map(c => {
         const isActive = c.id === activeCustomerId;
+        const safeId = _escC(String(c.id ?? ''));
         return `
-          <div class="customer-item ${isActive ? 'active' : ''}" tabindex="0" role="button" onclick="selectCustomer('${c.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectCustomer('${c.id}');}">
-            <div class="customer-name">${c.owner_name || 'Anonymous Account'}</div>
-            <div class="customer-sub">${c.account_number} &bull; ${Math.round(c.risk_score * 100)}% Risk</div>
+          <div class="customer-item ${isActive ? 'active' : ''}" tabindex="0" role="button" data-customer-id="${safeId}">
+            <div class="customer-name">${_escC(c.owner_name || 'Anonymous Account')}</div>
+            <div class="customer-sub">${_escC(c.account_number)} &bull; ${Math.round(Number(c.risk_score || 0) * 100)}% Risk</div>
           </div>
         `;
       }).join('');
+      listEl.querySelectorAll('.customer-item').forEach(el => {
+        const cid = el.dataset.customerId || '';
+        el.addEventListener('click', () => selectCustomer(cid));
+        el.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectCustomer(cid); }
+        });
+      });
     }
 
     function handleSearch() {
@@ -661,13 +670,14 @@
         uboContainer.innerHTML = '<div style="font-size:0.8rem; color:var(--text-dim); padding:0.5rem 0;">No corporate UBO tree recorded for this individual account.</div>';
         return;
       }
+      const _escU = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
       uboContainer.innerHTML = ubos.map(u => `
         <div class="ubo-tree-node">
           <div>
-            <strong style="color:var(--text-main);">${u.name}</strong>
-            <div style="font-size:0.7rem; color:var(--text-dim); font-family:'JetBrains Mono',monospace;">TAX-ID: ${u.tax_id} &bull; Beneficial Owner</div>
+            <strong style="color:var(--text-main);">${_escU(u.name)}</strong>
+            <div style="font-size:0.7rem; color:var(--text-dim); font-family:'JetBrains Mono',monospace;">TAX-ID: ${_escU(u.tax_id)} &bull; Beneficial Owner</div>
           </div>
-          <span class="status-pill pill-amber">${u.percentage}% UBO</span>
+          <span class="status-pill pill-amber">${_escU(u.percentage)}% UBO</span>
         </div>
       `).join('');
     }
@@ -678,13 +688,14 @@
         alertHistoryList.innerHTML = '<div style="font-size:0.8rem; color:var(--text-dim); padding:0.5rem 0;">No active alerts on this account.</div>';
         return;
       }
+      const _escA = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
       alertHistoryList.innerHTML = alerts.map(a => `
         <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid rgba(20,21,23,0.08); font-size:0.75rem;">
           <div>
-            <span class="status-pill ${a.threat_level === 'CRITICAL' ? 'pill-red' : 'pill-amber'}">${a.threat_level}</span>
-            <span style="color:var(--text-main); font-weight:600; margin-left:6px;">${a.rule_name}</span>
+            <span class="status-pill ${a.threat_level === 'CRITICAL' ? 'pill-red' : 'pill-amber'}">${_escA(a.threat_level)}</span>
+            <span style="color:var(--text-main); font-weight:600; margin-left:6px;">${_escA(a.rule_name)}</span>
           </div>
-          <span style="font-family:'JetBrains Mono',monospace; color:var(--text-dim);">${a.created_at.slice(0,10)}</span>
+          <span style="font-family:'JetBrains Mono',monospace; color:var(--text-dim);">${_escA(String(a.created_at || '').slice(0,10))}</span>
         </div>
       `).join('');
     }
@@ -695,12 +706,13 @@
         txHistoryBody.innerHTML = '<tr><td colspan="4" style="padding:1rem 0; color:var(--text-dim);">No recent transaction history recorded.</td></tr>';
         return;
       }
+      const _escT = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
       txHistoryBody.innerHTML = transactions.map(t => `
         <tr style="border-bottom:1px solid rgba(20,21,23,0.08);">
-          <td style="padding:6px 0;"><span class="status-pill ${t.type === 'INBOUND' ? 'pill-green' : 'pill-amber'}">${t.type}</span></td>
-          <td class="mono" style="font-size:0.75rem;">${t.counterparty}</td>
-          <td class="mono" style="font-weight:600; color:var(--text-main);">$${t.amount.toLocaleString()} ${t.currency}</td>
-          <td class="mono" style="font-size:0.7rem; color:var(--text-dim);">${t.timestamp.slice(0,16).replace('T', ' ')}</td>
+          <td style="padding:6px 0;"><span class="status-pill ${t.type === 'INBOUND' ? 'pill-green' : 'pill-amber'}">${_escT(t.type)}</span></td>
+          <td class="mono" style="font-size:0.75rem;">${_escT(t.counterparty)}</td>
+          <td class="mono" style="font-weight:600; color:var(--text-main);">$${Number(t.amount || 0).toLocaleString()} ${_escT(t.currency)}</td>
+          <td class="mono" style="font-size:0.7rem; color:var(--text-dim);">${_escT(String(t.timestamp || '').slice(0,16).replace('T', ' '))}</td>
         </tr>
       `).join('');
     }
@@ -753,11 +765,12 @@
     function renderEddHistory(eddList) {
       const container = document.getElementById('alertHistoryList');
       if (!container || !Array.isArray(eddList) || !eddList.length) return;
+      const _escE = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
       const eddHtml = eddList.map(e => `
         <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--border-subtle);">
           <div>
-            <div style="font-size:0.75rem; font-weight:600; color:#f59e0b;">EDD: ${e.trigger_reason || 'REVIEW'}</div>
-            <div style="font-size:0.7rem; color:var(--text-dim); font-family:'JetBrains Mono',monospace;">${e.status || 'OPEN'} &bull; ${e.created_at ? e.created_at.slice(0, 10) : ''}</div>
+            <div style="font-size:0.75rem; font-weight:600; color:#f59e0b;">EDD: ${_escE(e.trigger_reason || 'REVIEW')}</div>
+            <div style="font-size:0.7rem; color:var(--text-dim); font-family:'JetBrains Mono',monospace;">${_escE(e.status || 'OPEN')} &bull; ${e.created_at ? _escE(String(e.created_at).slice(0, 10)) : ''}</div>
           </div>
           <span class="status-pill pill-amber">EDD</span>
         </div>

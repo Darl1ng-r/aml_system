@@ -837,9 +837,9 @@ async def get_alert_escalations(
 
 
 class AlertPatch(StrictBaseModel):
-    status: str | None = Field(None, pattern=r"^(CLOSE_SAR|CLOSE_FALSE_POSITIVE|ESCALATED|OPEN)$")
+    status: str | None = Field(None, pattern=r"^(CLOSE_SAR|CLOSE_FALSE_POSITIVE|ESCALATED)$")
     officer_username: str | None = Field(None, max_length=100)
-    justification: str | None = Field(None, max_length=2000)
+    justification: str | None = Field(None, min_length=3, max_length=2000)
     sar_xml_generate: bool | None = False
 
     @field_validator("officer_username", "justification", mode="before")
@@ -853,10 +853,11 @@ async def patch_alert(
     id: str,
     payload: AlertPatch,
     background_tasks: BackgroundTasks,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
-    """Canonical RESTful partial update for an alert resource."""
+    """Canonical RESTful partial update for an alert resource (forwards Request for mandatory Idempotency-Key)."""
     try:
         uuid.UUID(id)
     except ValueError:
@@ -880,6 +881,7 @@ async def patch_alert(
                 sar_xml_generate=payload.sar_xml_generate or False,
             ),
             background_tasks=background_tasks,
+            request=request,
             current_user=current_user,
         )
         return {"alert_id": id, "status": payload.status, "detail": res}
@@ -887,6 +889,7 @@ async def patch_alert(
         res = await escalate_alert(
             id=id,
             payload=AlertEscalate(justification=payload.justification or "Escalated via REST PATCH"),
+            request=request,
             current_user=current_user,
         )
         return {"alert_id": id, "status": "ESCALATED", "detail": res}

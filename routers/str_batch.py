@@ -104,9 +104,6 @@ async def list_str_batches(
     """Lists all compiled regulatory STR batches with status and record counts (tenant-scoped)."""
     from database.pagination import extract_next_cursor
 
-    from services.abac import enforce_step_up_auth
-
-    await enforce_step_up_auth(current_user)
     tenant_id = enforce_tenant_data_scope(current_user)
     try:
         rows = await list_str_batches_repo(
@@ -155,9 +152,6 @@ async def download_str_batch(
     _rate_limit=Depends(RateLimiter(limit=15, window=60)),
 ):
     """Streams the XML batch container for filing upload (tenant-scoped)."""
-    from services.abac import enforce_step_up_auth
-
-    await enforce_step_up_auth(current_user)
     tenant_id = enforce_tenant_data_scope(current_user)
     try:
         xml_payload = await fetch_str_batch_xml_repo(
