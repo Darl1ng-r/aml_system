@@ -272,7 +272,8 @@ async def complete_async_job_repo(
                 error_message = NULL,
                 completed_at = NOW(),
                 updated_at = NOW()
-            WHERE id = $1 AND tenant_id = $2;
+            WHERE id = $1 AND tenant_id = $2
+              AND status IN ('PROCESSING', 'QUEUED');
             """,
             job_id,
             tenant_uuid,
@@ -290,25 +291,29 @@ async def fail_async_job_repo(
     job_id: uuid.UUID,
     error_message: str,
     dead_lettered: bool = False,
+    increment_retry: bool = True,
     conn_factory: Any = None,
 ) -> None:
     factory = conn_factory or get_async_db_conn
     tenant_uuid = uuid.UUID(str(tenant_id))
     target_status = "DEAD_LETTERED" if dead_lettered else "FAILED"
+    retry_delta = 1 if increment_retry else 0
     async with factory(tenant_id=str(tenant_id)) as conn:
         await conn.execute(
             """
             UPDATE async_jobs
             SET status = $3,
-                retry_count = retry_count + 1,
+                retry_count = retry_count + $5,
                 error_message = $4,
                 updated_at = NOW()
-            WHERE id = $1 AND tenant_id = $2;
+            WHERE id = $1 AND tenant_id = $2
+              AND status NOT IN ('COMPLETED', 'CANCELLED');
             """,
             job_id,
             tenant_uuid,
             target_status,
             str(error_message)[:2000],
+            retry_delta,
         )
 
 

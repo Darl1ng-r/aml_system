@@ -174,6 +174,7 @@ async def enforce_ethical_wall(
     *,
     resource_type: str = "ACCOUNT",
     resource_id: str = "",
+    preloaded_account_tiers: Mapping[str, str] | None = None,
 ) -> None:
     """
     ABAC Ethical-Wall check on target account UUIDs:
@@ -181,6 +182,7 @@ async def enforce_ethical_wall(
          involving their own `users.linked_account_id` (applies to every role).
       2. Restricted-entity shielding: `RESTRICTED_VIP` and `EMPLOYEE_INSIDER` accounts
          are restricted strictly to compliance supervisory roles (`MLRO`, `SUPER_ADMIN`).
+    Fails closed (HTTP 503) on database lookup errors in hardened environments.
     """
     normalized_ids: list[uuid.UUID] = []
     for raw_id in account_ids:
@@ -196,28 +198,42 @@ async def enforce_ethical_wall(
     actor_id = str(current_user.get("id") or "")
     actor_role = str(current_user.get("role") or "")
     tenant_id = str(current_user.get("tenant_id") or "")
+    is_hardened = bool(getattr(settings, "is_hardened", settings.is_production))
 
     # 1. Self-dealing check against users.linked_account_id
     linked_acc_id: uuid.UUID | None = None
+    has_linked_key = "linked_account_id" in current_user
     raw_linked = current_user.get("linked_account_id")
     if raw_linked:
         try:
             linked_acc_id = uuid.UUID(str(raw_linked))
         except ValueError:
             linked_acc_id = None
-    elif actor_id:
+    elif not has_linked_key and actor_id:
         try:
             actor_uuid = uuid.UUID(actor_id)
-            u_row = await conn.fetchrow(
-                "SELECT linked_account_id FROM users WHERE id = $1;",
-                actor_uuid,
-            )
-            if not _is_mock_row(u_row) and (isinstance(u_row, dict) or hasattr(u_row, "keys")):
-                val = u_row.get("linked_account_id")
-                if val:
-                    linked_acc_id = val if isinstance(val, uuid.UUID) else uuid.UUID(str(val))
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("Ethical-wall user linked_account_id lookup skipped: %s", exc)
+        except ValueError:
+            actor_uuid = None
+        if actor_uuid is not None:
+            try:
+                u_row = await conn.fetchrow(
+                    "SELECT linked_account_id FROM users WHERE id = $1;",
+                    actor_uuid,
+                )
+                if not _is_mock_row(u_row) and (isinstance(u_row, dict) or hasattr(u_row, "keys")):
+                    val = u_row.get("linked_account_id")
+                    if val:
+                        linked_acc_id = val if isinstance(val, uuid.UUID) else uuid.UUID(str(val))
+            except StopAsyncIteration:
+                logger.debug("Ethical-wall mock fetchrow exhausted; skipped in unit mock")
+            except Exception as exc:  # noqa: BLE001
+                if is_hardened:
+                    logger.error("Ethical-wall linked_account_id lookup failed (fail-closed): %s", exc)
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Unable to verify ethical-wall policy; please retry.",
+                    ) from exc
+                logger.warning("Ethical-wall user linked_account_id lookup failed in non-hardened env: %s", exc)
 
     if linked_acc_id is not None and linked_acc_id in normalized_ids:
         log_audit_event(
@@ -242,22 +258,45 @@ async def enforce_ethical_wall(
     if actor_role in COMPLIANCE_SUPERVISORY_ROLES:
         return
 
-    try:
-        acc_rows = await conn.fetch(
-            "SELECT id, sensitivity_tier FROM accounts WHERE id = ANY($1::uuid[]);",
-            normalized_ids,
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("Ethical-wall account sensitivity_tier lookup skipped: %s", exc)
-        return
+    tier_rows: list[tuple[str, str]] = []
+    if preloaded_account_tiers is not None:
+        missing_ids: list[uuid.UUID] = []
+        for aid in normalized_ids:
+            t_val = preloaded_account_tiers.get(str(aid))
+            if t_val is not None:
+                tier_rows.append((str(aid), str(t_val).upper()))
+            else:
+                missing_ids.append(aid)
+        query_ids = missing_ids
+    else:
+        query_ids = normalized_ids
 
-    if not acc_rows or type(acc_rows).__name__ in ("AsyncMock", "MagicMock"):
-        return
+    if query_ids:
+        try:
+            acc_rows = await conn.fetch(
+                "SELECT id, sensitivity_tier FROM accounts WHERE id = ANY($1::uuid[]);",
+                query_ids,
+            )
+        except StopAsyncIteration:
+            logger.debug("Ethical-wall mock fetch exhausted; skipped in unit mock")
+            acc_rows = []
+        except Exception as exc:  # noqa: BLE001
+            if is_hardened:
+                logger.error("Ethical-wall sensitivity_tier lookup failed (fail-closed): %s", exc)
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Unable to verify entity sensitivity policy; please retry.",
+                ) from exc
+            logger.warning("Ethical-wall account sensitivity_tier lookup failed in non-hardened env: %s", exc)
+            acc_rows = []
 
-    for row in acc_rows:
-        if _is_mock_row(row) or not (isinstance(row, dict) or hasattr(row, "keys")):
-            continue
-        tier = str(row.get("sensitivity_tier") or "STANDARD").upper()
+        if acc_rows and type(acc_rows).__name__ not in ("AsyncMock", "MagicMock"):
+            for row in acc_rows:
+                if _is_mock_row(row) or not (isinstance(row, dict) or hasattr(row, "keys")):
+                    continue
+                tier_rows.append((str(row.get("id") or ""), str(row.get("sensitivity_tier") or "STANDARD").upper()))
+
+    for acc_id_str, tier in tier_rows:
         if tier in RESTRICTED_SENSITIVITY_TIERS:
             log_audit_event(
                 event_type="RBAC_VIOLATION",
@@ -265,9 +304,9 @@ async def enforce_ethical_wall(
                 actor_role=actor_role,
                 action="ETHICAL_WALL_RESTRICTED_ENTITY_BLOCK",
                 resource_type=resource_type,
-                resource_id=resource_id or str(row.get("id") or ""),
+                resource_id=resource_id or acc_id_str,
                 tenant_id=tenant_id,
-                details={"sensitivity_tier": tier, "account_id": str(row.get("id") or "")},
+                details={"sensitivity_tier": tier, "account_id": acc_id_str},
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

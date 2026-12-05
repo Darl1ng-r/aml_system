@@ -260,7 +260,7 @@ async def test_get_current_user_does_not_execute_database_writes():
     token = make_token("ANALYST", user_id=user_uuid)
 
     with patch("database.postgres.get_async_db_conn") as mock_db_conn:
-        user_context = await get_current_user(token=token)
+        user_context = await get_current_user(bearer_token=token)
 
         assert user_context["id"] == str(user_uuid)
         assert user_context["role"] == "ANALYST"

@@ -206,12 +206,55 @@ def compute_kafka_partition_key(tenant_id: str | None, entity_id: str | None = N
     return tid.encode()
 
 
+def check_tenant_cell_residency(tenant_id: str | None) -> None:
+    """
+    Raises HTTP 421 Misdirected Request if `tenant_id` is explicitly pinned to a different
+    deployment cell in `TENANT_CELL_ROUTING_JSON` (authoritative post-auth check so omitting
+    or stripping `X-Tenant-ID` behind Envoy cannot bypass cross-region data residency).
+    """
+    tid = str(tenant_id or "").strip()
+    if not tid:
+        return
+    routing_map = _get_cell_routing_map()
+    if not routing_map:
+        return
+    local_cell, local_region = get_local_cell_identity()
+    route = resolve_tenant_cell(tid)
+    if route.pinned and route.cell_id != local_cell:
+        from fastapi import HTTPException
+
+        headers = {
+            "X-Deployment-Cell": local_cell,
+            "X-Deployment-Region": local_region,
+            "X-Target-Cell": route.cell_id,
+            "X-Target-Region": route.region,
+        }
+        if route.endpoint:
+            headers["X-Target-Endpoint"] = route.endpoint
+        raise HTTPException(
+            status_code=421,
+            detail={
+                "detail": (
+                    f"Tenant '{route.tenant_id}' is pinned to cell '{route.cell_id}' "
+                    f"(region '{route.region}'); retry request against target cell endpoint."
+                ),
+                "error_code": "TENANT_CELL_MISMATCH",
+                "current_cell": local_cell,
+                "target_cell": route.cell_id,
+                "target_region": route.region,
+                "target_endpoint": route.endpoint or None,
+            },
+            headers=headers,
+        )
+
+
 class TenantCellRoutingMiddleware:
     """
     Pure-ASGI cell telemetry & cross-region data-residency guard (zero BaseHTTPMiddleware).
     Always stamps `X-Deployment-Cell` and `X-Deployment-Region`. If `TENANT_CELL_ROUTING_JSON`
     explicitly pins the request's tenant to a different cell, fails closed with HTTP `421
-    Misdirected Request` carrying `X-Target-Cell`, `X-Target-Region`, and `X-Target-Endpoint`.
+    Misdirected Request` carrying `X-Target-Cell`, `X-Target-Region`, and `X-Target-Endpoint`
+    (suppressing `target_endpoint` on unauthenticated probes to avoid topology disclosure).
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -233,7 +276,14 @@ class TenantCellRoutingMiddleware:
             if hinted_tenant:
                 route = resolve_tenant_cell(hinted_tenant)
                 if route.pinned and route.cell_id != local_cell:
-                    await self._send_misdirected(send, local_cell, local_region, route)
+                    has_auth = bool(
+                        req_headers.get("authorization")
+                        or req_headers.get("x-api-key")
+                        or "access_token=" in (req_headers.get("cookie") or "")
+                    )
+                    await self._send_misdirected(
+                        send, local_cell, local_region, route, include_endpoint=has_auth
+                    )
                     return
 
         async def _send_wrapper(message: Message) -> None:
@@ -251,7 +301,10 @@ class TenantCellRoutingMiddleware:
         local_cell: str,
         local_region: str,
         route: TenantCellRoute,
+        *,
+        include_endpoint: bool = True,
     ) -> None:
+        exposed_endpoint = route.endpoint if (include_endpoint and route.endpoint) else ""
         payload = json.dumps(
             {
                 "detail": (
@@ -262,7 +315,7 @@ class TenantCellRoutingMiddleware:
                 "current_cell": local_cell,
                 "target_cell": route.cell_id,
                 "target_region": route.region,
-                "target_endpoint": route.endpoint or None,
+                "target_endpoint": exposed_endpoint or None,
             },
             separators=(",", ":"),
         ).encode("utf-8")
@@ -275,7 +328,7 @@ class TenantCellRoutingMiddleware:
             (b"x-target-cell", route.cell_id.encode("latin-1")),
             (b"x-target-region", route.region.encode("latin-1")),
         ]
-        if route.endpoint:
-            resp_headers.append((b"x-target-endpoint", route.endpoint.encode("latin-1")))
+        if exposed_endpoint:
+            resp_headers.append((b"x-target-endpoint", exposed_endpoint.encode("latin-1")))
         await send({"type": "http.response.start", "status": 421, "headers": resp_headers})
         await send({"type": "http.response.body", "body": payload, "more_body": False})

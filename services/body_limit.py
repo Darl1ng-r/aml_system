@@ -37,6 +37,7 @@ _FORM_ALLOWED_PATH_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^/api/v1/auth/token/?$"),
     re.compile(r"^/api/v1/auth/login/?$"),
     re.compile(r"^/api/v1/auth/sso/"),
+    re.compile(r"^/api/v1/rfi/public/[^/]+/submit/?$"),
 )
 _RFI_SUBMIT_PATTERN = re.compile(r"^/api/v1/rfi/public/([^/]+)/submit/?$")
 _DISALLOWED_CONTENT_ENCODINGS: frozenset[str] = frozenset({"gzip", "x-gzip", "deflate", "br", "zstd", "compress"})

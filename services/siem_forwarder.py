@@ -36,9 +36,17 @@ _BLOCKED_EXACT_HOSTS = {
 }
 
 
+_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+
+
 def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _CGNAT_NETWORK:
+        return True
     return bool(
-        ip_obj.is_private
+        (not ip_obj.is_global)
+        or ip_obj.is_private
         or ip_obj.is_loopback
         or ip_obj.is_link_local
         or ip_obj.is_multicast
@@ -49,10 +57,12 @@ def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> b
 
 def validate_siem_destination_url(raw_url: str) -> str:
     """
-    Validates an external SIEM webhook URL against SSRF (Security S-7):
-    - Requires HTTPS scheme exclusively.
-    - Rejects localhost, internal cluster hostnames, cloud metadata hosts,
-      and any IP literal or resolved DNS address in private/loopback/link-local ranges.
+    Validates an external SIEM/webhook/SSO URL against SSRF (Security S-7 / Audit F-07):
+    - Requires HTTPS scheme exclusively and rejects embedded userinfo (`user:pass@`).
+    - Rejects privileged non-443 ports (< 1024).
+    - Rejects localhost, internal cluster hostnames, cloud metadata hosts, RFC 6598 CGNAT
+      (`100.64.0.0/10`), IPv4-mapped IPv6 addresses, and any non-global IP literal or DNS target.
+    - Fails closed on DNS resolution failure (`socket.gaierror`) in hardened environments.
     """
     if not raw_url or not isinstance(raw_url, str):
         raise ValueError("SIEM destination URL must be a non-empty HTTPS URL.")
@@ -61,9 +71,16 @@ def validate_siem_destination_url(raw_url: str) -> str:
     if parsed.scheme.lower() != "https":
         raise ValueError("SIEM destination URL must use the 'https://' scheme.")
 
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("SSRF blocked: embedded credentials (userinfo) are forbidden in outbound URLs.")
+
     hostname = (parsed.hostname or "").strip().lower().rstrip(".")
     if not hostname:
         raise ValueError("SIEM destination URL is missing a valid hostname.")
+
+    port = parsed.port or 443
+    if port < 1024 and port != 443:
+        raise ValueError(f"SSRF blocked: destination port {port} is restricted; use HTTPS port 443.")
 
     if hostname in _BLOCKED_EXACT_HOSTS or any(hostname.endswith(sfx) for sfx in _BLOCKED_HOST_SUFFIXES):
         raise ValueError(f"SSRF blocked: destination host '{hostname}' is an internal/reserved hostname.")
@@ -80,7 +97,6 @@ def validate_siem_destination_url(raw_url: str) -> str:
 
     # Resolve DNS and verify every returned IP is publicly routable
     try:
-        port = parsed.port or 443
         addr_infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
         for info in addr_infos:
             ip_str = info[4][0]
@@ -92,9 +108,13 @@ def validate_siem_destination_url(raw_url: str) -> str:
                 )
     except ValueError:
         raise
-    except socket.gaierror:
-        # Unresolvable external host in isolated sandbox/test environments is safe from SSRF
-        pass
+    except socket.gaierror as dns_err:
+        from config import settings as _cfg
+
+        if getattr(_cfg, "is_hardened", _cfg.is_production):
+            raise ValueError(
+                f"SSRF blocked: destination host '{hostname}' failed DNS resolution in hardened environment."
+            ) from dns_err
 
     return raw_url.strip()
 

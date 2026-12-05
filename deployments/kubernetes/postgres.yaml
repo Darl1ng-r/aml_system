@@ -266,17 +266,20 @@ spec:
           until pg_isready -h aml-postgres-primary.aml-system.svc.cluster.local -p 5432 -U postgres; do
             sleep 2
           done
-          PGPASSWORD="$POSTGRES_PASSWORD" pg_basebackup \
+          PGSSLMODE=verify-full PGSSLROOTCERT=/etc/postgresql/certs/ca.crt PGPASSWORD="$POSTGRES_PASSWORD" pg_basebackup \
             -h aml-postgres-primary.aml-system.svc.cluster.local \
             -p 5432 -U postgres -D "$PGDATA" -Fp -Xs -P -R
           touch "$PGDATA/standby.signal"
           cat >> "$PGDATA/postgresql.auto.conf" <<EOF
-          primary_conninfo = 'host=aml-postgres-primary.aml-system.svc.cluster.local port=5432 user=postgres password=$POSTGRES_PASSWORD sslmode=require application_name=$POD_NAME'
+          primary_conninfo = 'host=aml-postgres-primary.aml-system.svc.cluster.local port=5432 user=postgres password=$POSTGRES_PASSWORD sslmode=verify-full sslrootcert=/etc/postgresql/certs/ca.crt application_name=$POD_NAME'
           EOF
           echo "Replica $POD_NAME bootstrap complete."
         volumeMounts:
         - name: postgres-data
           mountPath: /var/lib/postgresql/data
+        - name: tls-certs
+          mountPath: /etc/postgresql/certs
+          readOnly: true
       containers:
       - name: postgres-replica
         image: postgres:15-alpine

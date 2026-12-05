@@ -715,22 +715,39 @@ class VersionedStaticFiles(StaticFiles):
             if self.directory is not None and os.path.exists(os.path.join(str(self.directory), candidate)):
                 resolved_path = candidate
 
-        # Negotiate build-time precompressed `.br` / `.gz` sidecar when available
+        # Negotiate build-time precompressed `.br` / `.gz` sidecar when available (strictly confined to static/dist/)
         precompressed_encoding: str | None = None
         precompressed_abs: str | None = None
-        if self.directory is not None and resolved_path.startswith("dist/"):
+        if (
+            self.directory is not None
+            and resolved_path.startswith("dist/")
+            and "\x00" not in resolved_path
+            and "\\" not in resolved_path
+            and ".." not in resolved_path.split("/")
+        ):
             raw_accept = ""
             for h_name, h_val in scope.get("headers") or []:
                 if h_name.lower() == b"accept-encoding":
                     raw_accept = h_val.decode("latin-1")
                     break
             chosen = _select_encoding(raw_accept)
+            real_dist_base = os.path.realpath(os.path.join(str(self.directory), "dist"))
             for enc, ext in (("br", ".br"), ("gzip", ".gz")):
                 if chosen == enc or (chosen == "br" and enc == "gzip"):
-                    sidecar = os.path.join(str(self.directory), f"{resolved_path}{ext}")
-                    if os.path.exists(sidecar):
+                    candidate_sidecar = os.path.join(str(self.directory), f"{resolved_path}{ext}")
+                    if os.path.islink(candidate_sidecar):
+                        continue
+                    real_sidecar = os.path.realpath(candidate_sidecar)
+                    try:
+                        within_dist = (
+                            os.path.commonpath([real_dist_base, real_sidecar]) == real_dist_base
+                            and real_sidecar != real_dist_base
+                        )
+                    except ValueError:
+                        within_dist = False
+                    if within_dist and os.path.isfile(real_sidecar):
                         precompressed_encoding = enc
-                        precompressed_abs = sidecar
+                        precompressed_abs = real_sidecar
                         break
 
         if precompressed_encoding and precompressed_abs:

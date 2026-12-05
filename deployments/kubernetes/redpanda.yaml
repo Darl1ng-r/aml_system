@@ -77,7 +77,10 @@ spec:
             --set redpanda.kafka_enable_authorization=true \
             --set redpanda.authentication_method=sasl \
             --set redpanda.sasl_mechanisms='["SCRAM-SHA-512"]' \
-            --set redpanda.kafka_api_tls='[{"name":"external","enabled":true,"cert_file":"/etc/redpanda/certs/tls.crt","key_file":"/etc/redpanda/certs/tls.key","truststore_file":"/etc/redpanda/certs/ca.crt"}]'
+            --set redpanda.kafka_api_tls='[{"name":"internal","enabled":true,"require_client_auth":true,"cert_file":"/etc/redpanda/certs/tls.crt","key_file":"/etc/redpanda/certs/tls.key","truststore_file":"/etc/redpanda/certs/ca.crt"},{"name":"external","enabled":true,"require_client_auth":true,"cert_file":"/etc/redpanda/certs/tls.crt","key_file":"/etc/redpanda/certs/tls.key","truststore_file":"/etc/redpanda/certs/ca.crt"}]' \
+            --set redpanda.rpc_server_tls='{"enabled":true,"require_client_auth":true,"cert_file":"/etc/redpanda/certs/tls.crt","key_file":"/etc/redpanda/certs/tls.key","truststore_file":"/etc/redpanda/certs/ca.crt"}' \
+            --set redpanda.admin_api_tls='[{"enabled":true,"require_client_auth":true,"cert_file":"/etc/redpanda/certs/tls.crt","key_file":"/etc/redpanda/certs/tls.key","truststore_file":"/etc/redpanda/certs/ca.crt"}]' \
+            --set pandaproxy.pandaproxy_api_tls='[{"enabled":true,"require_client_auth":true,"cert_file":"/etc/redpanda/certs/tls.crt","key_file":"/etc/redpanda/certs/tls.key","truststore_file":"/etc/redpanda/certs/ca.crt"}]'
         env:
         - name: POD_NAME
           valueFrom:
@@ -134,7 +137,7 @@ spec:
       - name: tls-certs
         secret:
           secretName: aml-internal-services-tls-secret
-          optional: true
+          optional: false
   volumeClaimTemplates:
   - metadata:
       name: redpanda-data
@@ -176,14 +179,8 @@ metadata:
 spec:
   type: ClusterIP
   ports:
-  - port: 9092
-    targetPort: 9092
-    name: kafka-internal
   - port: 9093
     targetPort: 9093
     name: kafka-tls
-  - port: 8082
-    targetPort: 8082
-    name: proxy
   selector:
     app: aml-redpanda

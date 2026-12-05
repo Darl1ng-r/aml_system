@@ -887,6 +887,8 @@ async def touch_and_validate_user_session_repo(
         return None
 
     factory = _write_factory(conn_factory)
+    rejection_detail: str | None = None
+    result_row: dict[str, Any] | None = None
     async with factory(tenant_id=tenant_id, auth_lookup=True) as conn:
         if session_id:
             row = await conn.fetchrow(
@@ -921,46 +923,54 @@ async def touch_and_validate_user_session_repo(
             return None
 
         if row.get("revoked_at") is not None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Session has been revoked. Please log in again.",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+            rejection_detail = "Session has been revoked. Please log in again."
+        else:
+            now = datetime.now(UTC)
+            expires_at = row.get("expires_at")
+            auth_time = row.get("auth_time")
+            last_active = row.get("last_active_at")
+            if isinstance(expires_at, datetime):
+                exp_utc = expires_at.replace(tzinfo=UTC) if expires_at.tzinfo is None else expires_at.astimezone(UTC)
+                if exp_utc <= now:
+                    await conn.execute(
+                        "UPDATE user_sessions SET revoked_at = NOW(), revoke_reason = 'expired' WHERE id = $1;",
+                        row["id"],
+                    )
+                    rejection_detail = "Session has expired. Please log in again."
 
-        now = datetime.now(UTC)
-        auth_time = row.get("auth_time")
-        last_active = row.get("last_active_at")
-        if isinstance(auth_time, datetime):
-            auth_utc = auth_time.replace(tzinfo=UTC) if auth_time.tzinfo is None else auth_time.astimezone(UTC)
-            if (now - auth_utc).total_seconds() > absolute_max_seconds:
+            if rejection_detail is None and isinstance(auth_time, datetime):
+                auth_utc = auth_time.replace(tzinfo=UTC) if auth_time.tzinfo is None else auth_time.astimezone(UTC)
+                if (now - auth_utc).total_seconds() > absolute_max_seconds:
+                    await conn.execute(
+                        "UPDATE user_sessions SET revoked_at = NOW(), revoke_reason = 'absolute_timeout' WHERE id = $1;",
+                        row["id"],
+                    )
+                    rejection_detail = "Session exceeded maximum absolute lifetime. Please re-authenticate."
+
+            if rejection_detail is None and isinstance(last_active, datetime):
+                idle_utc = last_active.replace(tzinfo=UTC) if last_active.tzinfo is None else last_active.astimezone(UTC)
+                if (now - idle_utc).total_seconds() > idle_timeout_seconds:
+                    await conn.execute(
+                        "UPDATE user_sessions SET revoked_at = NOW(), revoke_reason = 'idle_timeout' WHERE id = $1;",
+                        row["id"],
+                    )
+                    rejection_detail = "Session expired due to inactivity. Please log in again."
+
+            if rejection_detail is None:
                 await conn.execute(
-                    "UPDATE user_sessions SET revoked_at = NOW(), revoke_reason = 'absolute_timeout' WHERE id = $1;",
+                    "UPDATE user_sessions SET last_active_at = NOW() WHERE id = $1;",
                     row["id"],
                 )
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Session exceeded maximum absolute lifetime. Please re-authenticate.",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
+                result_row = dict(row)
 
-        if isinstance(last_active, datetime):
-            idle_utc = last_active.replace(tzinfo=UTC) if last_active.tzinfo is None else last_active.astimezone(UTC)
-            if (now - idle_utc).total_seconds() > idle_timeout_seconds:
-                await conn.execute(
-                    "UPDATE user_sessions SET revoked_at = NOW(), revoke_reason = 'idle_timeout' WHERE id = $1;",
-                    row["id"],
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Session expired due to inactivity. Please log in again.",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-
-        await conn.execute(
-            "UPDATE user_sessions SET last_active_at = NOW() WHERE id = $1;",
-            row["id"],
+    # Raise AFTER exiting `async with factory(...)` so timeout revocation UPDATEs commit (Audit H-7)
+    if rejection_detail is not None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=rejection_detail,
+            headers={"WWW-Authenticate": "Bearer"},
         )
-        return dict(row)
+    return result_row
 
 
 async def revoke_single_user_session_repo(
@@ -986,6 +996,7 @@ async def revoke_single_user_session_repo(
             reason[:64],
         )
     return dict(row) if row and (isinstance(row, Mapping) or hasattr(row, "keys")) else None
+
 
 
 async def revoke_all_user_sessions_repo(
@@ -1075,6 +1086,7 @@ async def fetch_user_email_status_repo(
     return dict(row) if row and (isinstance(row, Mapping) or hasattr(row, "keys")) else None
 
 
+
 async def create_auth_action_token_repo(
     *,
     user_id: str,
@@ -1145,6 +1157,119 @@ async def consume_auth_action_token_atomic(
             purpose,
         )
     return dict(row) if row and (isinstance(row, Mapping) or hasattr(row, "keys")) else None
+
+
+async def consume_reset_token_and_update_password_atomic(
+    *,
+    token_hash: str,
+    new_password_hash: str,
+    conn_factory: Any = None,
+) -> dict[str, Any] | None:
+    """
+    Single-transaction password reset confirmation (Audit H-17):
+    Atomically consumes the single-use `PASSWORD_RESET` token, updates `users.password_hash`,
+    bumps `token_version` + `sessions_revoked_before`, and revokes all active `user_sessions`.
+    If updating `users` fails, the token consumption rolls back so it is never burned.
+    """
+    factory = _write_factory(conn_factory)
+    async with factory(auth_lookup=True) as conn:
+        consumed = await conn.fetchrow(
+            """
+            UPDATE auth_action_tokens
+            SET consumed_at = NOW()
+            WHERE token_hash = $1
+              AND purpose = 'PASSWORD_RESET'
+              AND consumed_at IS NULL
+              AND expires_at > NOW()
+            RETURNING id, user_id, tenant_id, target_email;
+            """,
+            token_hash,
+        )
+        if not consumed or not (isinstance(consumed, Mapping) or hasattr(consumed, "keys")):
+            return None
+        user_id = str(consumed["user_id"])
+        tenant_id = str(consumed["tenant_id"])
+        u_row = await conn.fetchrow(
+            """
+            UPDATE users
+            SET password_hash = $1,
+                password_changed_at = NOW(),
+                must_change_password = FALSE,
+                token_version = COALESCE(token_version, 1) + 1,
+                sessions_revoked_before = NOW()
+            WHERE id = $2::uuid
+            RETURNING token_version, username, email;
+            """,
+            new_password_hash,
+            user_id,
+        )
+        if not u_row:
+            raise HTTPException(status_code=404, detail="User account not found.")
+        await conn.execute(
+            """
+            UPDATE user_sessions
+            SET revoked_at = NOW(), revoke_reason = 'password_changed'
+            WHERE user_id = $1::uuid AND revoked_at IS NULL;
+            """,
+            user_id,
+        )
+        return {
+            "user_id": user_id,
+            "tenant_id": tenant_id,
+            "token_version": int(u_row.get("token_version") or 2),
+            "username": str(u_row.get("username") or ""),
+            "email": str(u_row.get("email") or ""),
+        }
+
+
+async def consume_email_token_and_verify_atomic(
+    *,
+    token_hash: str,
+    conn_factory: Any = None,
+) -> dict[str, Any] | None:
+    """
+    Single-transaction email verification confirmation (Audit H-17):
+    Atomically consumes the `EMAIL_VERIFY` token and marks `users.email_verified = TRUE`.
+    """
+    factory = _write_factory(conn_factory)
+    async with factory(auth_lookup=True) as conn:
+        consumed = await conn.fetchrow(
+            """
+            UPDATE auth_action_tokens
+            SET consumed_at = NOW()
+            WHERE token_hash = $1
+              AND purpose = 'EMAIL_VERIFY'
+              AND consumed_at IS NULL
+              AND expires_at > NOW()
+            RETURNING id, user_id, tenant_id, target_email;
+            """,
+            token_hash,
+        )
+        if not consumed or not (isinstance(consumed, Mapping) or hasattr(consumed, "keys")):
+            return None
+        user_id = str(consumed["user_id"])
+        tenant_id = str(consumed["tenant_id"])
+        verified_email = str(consumed.get("target_email") or "") or None
+        if verified_email:
+            await conn.execute(
+                """
+                UPDATE users
+                SET email = $1, email_verified = TRUE, email_verified_at = NOW()
+                WHERE id = $2::uuid;
+                """,
+                verified_email,
+                user_id,
+            )
+        else:
+            await conn.execute(
+                """
+                UPDATE users
+                SET email_verified = TRUE, email_verified_at = NOW()
+                WHERE id = $1::uuid;
+                """,
+                user_id,
+            )
+        return {"user_id": user_id, "tenant_id": tenant_id, "target_email": verified_email}
 
 
 async def update_user_password_atomic(

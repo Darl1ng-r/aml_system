@@ -558,17 +558,17 @@ async def _verify_token_version(
                         logger.debug("Failed to cache user token_version in Redis: %s", cache_err)
                 return
 
-            # User row absent from DB: strictly reject in production
-            if settings.is_production:
+            # User row absent from DB: strictly reject in hardened environments (prod & staging)
+            if settings.is_hardened:
                 raise credentials_exception
     except HTTPException:
         raise
     except ValueError:
-        if settings.is_production:
+        if settings.is_hardened:
             raise credentials_exception
     except Exception as db_err:  # noqa: BLE001
         logger.error(f"Token version verification failed in both Redis and PostgreSQL: {db_err}")
-        if settings.is_production:
+        if settings.is_hardened:
             raise credentials_exception
 
 
@@ -627,33 +627,45 @@ async def _verify_supabase_user(resolved_token: str, credentials_exception: HTTP
             raise credentials_exception
         user_id = user_data.get("id")
         if user_id:
-            # Verify account active state & DB token_version without hardcoding token_version=1
-            # (which permanently locked out Supabase users after a single session revocation).
-            sb_token_ver: int | None = None
+            # Verify account active state & JWT `iat` against `sessions_revoked_before`
+            # (fixes F-09: previously comparing freshly fetched DB token_version to itself was a no-op).
+            token_iat: int | None = None
+            try:
+                unverified_claims = jwt.decode(
+                    resolved_token,
+                    options={"verify_signature": False, "verify_exp": False, "verify_aud": False},
+                )
+                raw_iat = unverified_claims.get("iat")
+                if isinstance(raw_iat, (int, float)):
+                    token_iat = int(raw_iat)
+            except Exception:  # noqa: BLE001
+                token_iat = None
             try:
                 import uuid as _uuid
                 u_uuid = _uuid.UUID(str(user_id))
                 async with get_async_db_conn(tenant_id=str(tenant_id), auth_lookup=True) as conn:
                     u_row = await conn.fetchrow(
-                        "SELECT token_version, is_active FROM users WHERE id = $1;",
+                        "SELECT token_version, is_active, sessions_revoked_before FROM users WHERE id = $1;",
                         u_uuid,
                     )
                     if u_row is not None and (isinstance(u_row, dict) or hasattr(u_row, "keys")):
                         u_map = dict(u_row)
                         if u_map.get("is_active") is False:
                             raise credentials_exception
-                        raw_v = u_map.get("token_version")
-                        if isinstance(raw_v, (int, float, str)):
-                            sb_token_ver = int(raw_v)
+                        revoked_before = u_map.get("sessions_revoked_before")
+                        if isinstance(revoked_before, datetime):
+                            rev_epoch = int(
+                                (revoked_before.replace(tzinfo=UTC) if revoked_before.tzinfo is None else revoked_before.astimezone(UTC)).timestamp()
+                            )
+                            if token_iat is None or token_iat < rev_epoch:
+                                raise credentials_exception
             except HTTPException:
                 raise
             except Exception as sb_db_err:  # noqa: BLE001
+                if settings.is_hardened:
+                    logger.error("Supabase DB revocation check failed (fail-closed): %s", sb_db_err)
+                    raise credentials_exception from sb_db_err
                 logger.debug("Optional Supabase DB user lookup skipped: %s", sb_db_err)
-            await _verify_token_version(
-                str(user_id),
-                token_version=sb_token_ver if sb_token_ver is not None else 1,
-                tenant_id=str(tenant_id),
-            )
         from observability.middleware import tenant_id_var, user_id_var, user_role_var
         user_id_var.set(str(user_id))
         tenant_id_var.set(str(tenant_id))
@@ -678,7 +690,6 @@ _DEFAULT_REQUEST: Request = cast(Request, None)
 async def get_current_user(
     request: Request = _DEFAULT_REQUEST,
     bearer_token: str | None = Depends(oauth2_scheme),
-    token: str | None = None
 ) -> dict:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -686,7 +697,7 @@ async def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
     
-    resolved_token = _resolve_auth_token(request, bearer_token, token)
+    resolved_token = _resolve_auth_token(request, bearer_token, None)
     if not resolved_token:
         raise credentials_exception
     
@@ -774,7 +785,8 @@ async def revoke_user_sessions(user_id: str, tenant_id: str | None = None) -> in
             row = await conn.fetchrow(
                 """
                 UPDATE users 
-                SET token_version = COALESCE(token_version, 1) + 1 
+                SET token_version = COALESCE(token_version, 1) + 1,
+                    sessions_revoked_before = NOW()
                 WHERE id = $1 
                 RETURNING token_version;
                 """,
@@ -860,7 +872,8 @@ ROLE_ALIASES = {
     "QA_REVIEWER": ["QA_REVIEWER", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"],
     "L1_ANALYST": ["L1_ANALYST", "ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"],
     "L2_INVESTIGATOR": ["L2_INVESTIGATOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"],
-    "MLRO": ["MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"],
+    # Strict BSA/FinCEN Separation of Duties (F-11): IT ADMIN / TENANT_ADMIN do NOT inherit MLRO.
+    "MLRO": ["MLRO", "SUPER_ADMIN"],
     "SUPER_ADMIN": ["SUPER_ADMIN"],
     "GLOBAL_AUDITOR": ["GLOBAL_AUDITOR", "SUPER_ADMIN"],
 }
@@ -975,10 +988,13 @@ class ScopeChecker:
                     key_id=str(identity.get("id", "")),
                 )
 
-            from observability.middleware import tenant_id_var, user_id_var
+            from observability.middleware import tenant_id_var, user_id_var, user_role_var
 
             user_id_var.set(str(identity.get("id", "")))
             tenant_id_var.set(str(identity.get("tenant_id", "")))
+            user_role_var.set("API_CONSUMER")
+            if request is not None and hasattr(request, "state"):
+                request.state.verified_api_key_id = str(identity.get("id", ""))
             return identity
 
         current_user = await get_current_user(request=request, bearer_token=bearer_token)
@@ -1019,9 +1035,13 @@ def enforce_tenant_data_scope(current_user: dict, target_tenant_id: str | None =
     user_role = current_user.get("role", "ANALYST")
     user_tenant_id = str(current_user.get("tenant_id", ""))
 
+    from services.sharding import check_tenant_cell_residency
+
     # Super Admin and Global Auditor bypass single-tenant scoping
     if user_role in ["SUPER_ADMIN", "GLOBAL_AUDITOR"]:
-        return target_tenant_id or user_tenant_id
+        effective = target_tenant_id or user_tenant_id
+        check_tenant_cell_residency(effective)
+        return effective
 
     # If target_tenant_id is explicitly requested, verify it matches user's tenant
     if target_tenant_id and str(target_tenant_id) != user_tenant_id:
@@ -1044,6 +1064,7 @@ def enforce_tenant_data_scope(current_user: dict, target_tenant_id: str | None =
             detail="Forbidden: Data access is restricted to your assigned tenant."
         )
 
+    check_tenant_cell_residency(user_tenant_id)
     return user_tenant_id
 
 

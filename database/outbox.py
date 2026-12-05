@@ -169,10 +169,13 @@ async def mark_outbox_event_failed(
     error_msg: str,
     max_retries: int = 5,
     base_backoff_seconds: float = 5.0,
+    lease_id: str | None = None,
 ) -> None:
     """
     Records an outbox publishing failure with retry counting, full-jitter exponential
     backoff (`next_retry_at` in headers; fixes P2-04), and DLQ routing.
+    Fenced by `status = 'PROCESSING'` (and `lease_id` when supplied) so a slow relay
+    cannot overwrite another worker's `PUBLISHED` transition after lease expiry.
     """
     import random
     jitter_factor = random.uniform(0.25, 1.0)
@@ -192,7 +195,9 @@ async def mark_outbox_event_failed(
                 )
             END
         WHERE id = $1::uuid
-        RETURNING retry_count, status;
+          AND status = 'PROCESSING'
+          AND ($6::text IS NULL OR headers->>'lease_id' IS NULL OR headers->>'lease_id' = $6)
+        RETURNING retry_count, status, aggregate_type, aggregate_id, tenant_id;
     """
     row = await conn.fetchrow(
         query,
@@ -201,12 +206,29 @@ async def mark_outbox_event_failed(
         max_retries,
         float(base_backoff_seconds),
         float(jitter_factor),
+        lease_id,
     )
     if row and row["status"] == "FAILED":
         logger.critical(
             f"[OUTBOX-DLQ] Outbox event {event_id} marked as FAILED after {row['retry_count']} retries. "
             f"Dead-letter condition triggered: {error_msg}"
         )
+        if row.get("aggregate_type") == "ASYNC_JOB_DISPATCH" and row.get("aggregate_id"):
+            try:
+                async with conn.transaction():
+                    await conn.execute(
+                        """
+                        UPDATE async_jobs
+                        SET status = 'DEAD_LETTERED',
+                            error_message = $2,
+                            updated_at = NOW()
+                        WHERE id = $1::uuid AND status = 'QUEUED';
+                        """,
+                        str(row["aggregate_id"]),
+                        f"Outbox dispatch permanently failed: {str(error_msg)[:1500]}",
+                    )
+            except Exception as job_exc:  # noqa: BLE001
+                logger.warning("Could not mark orphaned async_job %s DEAD_LETTERED: %s", row.get("aggregate_id"), job_exc)
 
 
 async def prune_published_outbox_events(
@@ -354,12 +376,15 @@ class OutboxRelayEngine:
                     """
                     UPDATE transactional_outbox
                     SET status = 'PUBLISHED', published_at = NOW()
-                    WHERE id = ANY($1::uuid[]);
+                    WHERE id = ANY($1::uuid[])
+                      AND status = 'PROCESSING'
+                      AND (headers->>'lease_id' IS NULL OR headers->>'lease_id' = $2);
                     """,
                     published_ids,
+                    self.worker_id,
                 )
             for eid, err in failed_records:
-                await mark_outbox_event_failed(conn, eid, err)
+                await mark_outbox_event_failed(conn, eid, err, lease_id=self.worker_id)
 
     async def _dispatch_events_batch(self, pool: Any, events: list[dict]) -> int:
         """

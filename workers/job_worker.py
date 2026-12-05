@@ -152,6 +152,7 @@ async def process_job_message_with_outcome(msg, tp, dlq_producer, consumer) -> M
                 job_id=uuid.UUID(str(job_id)),
                 error_message=last_error,
                 dead_lettered=True,
+                increment_retry=False,
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not update DEAD_LETTERED status for job=%s: %s", job_id, exc)

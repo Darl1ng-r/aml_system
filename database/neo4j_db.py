@@ -23,7 +23,9 @@ def _resolve_neo4j_config() -> tuple[str, str, str]:
         return NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD
 
 
-def _build_neo4j_kwargs(user: str, password: str) -> dict[str, Any]:
+def _normalize_neo4j_uri_and_kwargs(uri: str, user: str, password: str) -> tuple[str, dict[str, Any]]:
+    from config import settings
+
     ssl_ctx = get_ssl_context()
     kwargs: dict[str, Any] = {
         "auth": (user, password),
@@ -33,9 +35,32 @@ def _build_neo4j_kwargs(user: str, password: str) -> dict[str, Any]:
         "max_connection_pool_size": 25,
         "max_connection_lifetime": 3600,
     }
+    normalized_uri = str(uri or "").strip()
     if ssl_ctx:
+        # neo4j Python driver >=5.x raises ConfigurationError if `encrypted`/`ssl_context`
+        # are combined with a `+s://` or `+ssc://` URI scheme. Downgrade scheme prefix while
+        # enforcing explicit `encrypted=True` + our verified `ssl_context` (CA + mTLS).
+        for secure_scheme, base_scheme in (
+            ("bolt+s://", "bolt://"),
+            ("bolt+ssc://", "bolt://"),
+            ("neo4j+s://", "neo4j://"),
+            ("neo4j+ssc://", "neo4j://"),
+        ):
+            if normalized_uri.lower().startswith(secure_scheme):
+                normalized_uri = base_scheme + normalized_uri[len(secure_scheme):]
+                break
         kwargs["encrypted"] = True
         kwargs["ssl_context"] = ssl_ctx
+    elif settings.is_hardened and not normalized_uri.lower().startswith(("bolt+s://", "neo4j+s://")):
+        raise RuntimeError(
+            "Refusing unencrypted Neo4j Bolt URI in hardened environment; "
+            "enable ENABLE_TLS=true or use bolt+s:// / neo4j+s://."
+        )
+    return normalized_uri, kwargs
+
+
+def _build_neo4j_kwargs(user: str, password: str) -> dict[str, Any]:
+    _, kwargs = _normalize_neo4j_uri_and_kwargs("bolt://localhost:7687", user, password)
     return kwargs
 
 
@@ -44,7 +69,8 @@ def get_neo4j_driver():
     if _driver is None:
         try:
             uri, user, pw = _resolve_neo4j_config()
-            _driver = GraphDatabase.driver(uri, **_build_neo4j_kwargs(user, pw))
+            norm_uri, kwargs = _normalize_neo4j_uri_and_kwargs(uri, user, pw)
+            _driver = GraphDatabase.driver(norm_uri, **kwargs)
             logger.info("Neo4j driver initialized successfully.")
         except Exception as e:
             _driver = None
@@ -66,7 +92,8 @@ async def get_async_neo4j_driver():
     if _async_driver is None:
         try:
             uri, user, pw = _resolve_neo4j_config()
-            _async_driver = AsyncGraphDatabase.driver(uri, **_build_neo4j_kwargs(user, pw))
+            norm_uri, kwargs = _normalize_neo4j_uri_and_kwargs(uri, user, pw)
+            _async_driver = AsyncGraphDatabase.driver(norm_uri, **kwargs)
             logger.info("Async Neo4j driver initialized successfully.")
         except Exception as e:
             _async_driver = None

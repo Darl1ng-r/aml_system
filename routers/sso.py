@@ -395,10 +395,12 @@ async def sso_callback(
 
     try:
         from services.http_client import request_with_resilience
+        from services.siem_forwarder import validate_siem_destination_url
 
+        safe_token_endpoint = validate_siem_destination_url(str(discovery["token_endpoint"]))
         token_resp = await request_with_resilience(
             "POST",
-            discovery["token_endpoint"],
+            safe_token_endpoint,
             target="oidc_token_exchange",
             timeout=httpx.Timeout(connect=2.0, read=5.0, write=3.0, pool=2.0),
             follow_redirects=False,

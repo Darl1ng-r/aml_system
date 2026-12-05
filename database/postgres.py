@@ -324,27 +324,40 @@ async def _apply_rls_tenant_context(
     tenant_id: str | None,
     auth_lookup: bool = False,
 ) -> None:
-    """Sets transaction-scoped PostgreSQL RLS tenant context & safety lock/statement timeouts."""
+    """Sets transaction-scoped PostgreSQL RLS tenant context & safety lock/statement timeouts in 1 round-trip."""
+    import uuid
+
     if tenant_id:
         try:
-            import uuid
             uuid.UUID(str(tenant_id))
-            await conn.execute("SELECT set_config('app.current_tenant_id', $1, true);", str(tenant_id))
+            effective_tenant = str(tenant_id)
         except (ValueError, TypeError):
             raise ValueError(f"Invalid tenant_id format: '{tenant_id}'")
     else:
-        await conn.execute("SELECT set_config('app.current_tenant_id', '00000000-0000-0000-0000-000000000000', true);")
-    if auth_lookup:
-        await conn.execute("SELECT set_config('app.auth_lookup', 'true', true);")
+        effective_tenant = "00000000-0000-0000-0000-000000000000"
 
     # Transaction-scoped lock_timeout & statement_timeout (PgBouncer transaction-mode safe!)
     lock_ms = max(500, int(getattr(settings, "db_lock_timeout_ms", 5000)))
     stmt_ms = max(1000, int(getattr(settings, "db_statement_timeout_ms", 15000)))
-    await conn.execute(
-        "SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true);",
-        f"{lock_ms}ms",
-        f"{stmt_ms}ms",
-    )
+    if auth_lookup:
+        await conn.execute(
+            "SELECT set_config('app.current_tenant_id', $1, true), "
+            "set_config('app.auth_lookup', 'true', true), "
+            "set_config('lock_timeout', $2, true), "
+            "set_config('statement_timeout', $3, true);",
+            effective_tenant,
+            f"{lock_ms}ms",
+            f"{stmt_ms}ms",
+        )
+    else:
+        await conn.execute(
+            "SELECT set_config('app.current_tenant_id', $1, true), "
+            "set_config('lock_timeout', $2, true), "
+            "set_config('statement_timeout', $3, true);",
+            effective_tenant,
+            f"{lock_ms}ms",
+            f"{stmt_ms}ms",
+        )
 
 
 def _emit_pool_metrics(pool_name: str, pool_obj, acquire_elapsed: float) -> None:
