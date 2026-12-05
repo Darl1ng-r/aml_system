@@ -62,6 +62,8 @@ spec:
   - aml-fastapi-app
   - aml-fastapi-service
   - aml-fastapi-service.aml-system.svc.cluster.local
+  - aml-iam-service
+  - aml-iam-service.aml-system.svc.cluster.local
   - aml-pgbouncer-service
   - aml-pgbouncer-service.aml-system.svc.cluster.local
   - aml-postgres
@@ -69,10 +71,20 @@ spec:
   - aml-postgres-primary.aml-system.svc.cluster.local
   - aml-postgres-replica
   - aml-postgres-replica.aml-system.svc.cluster.local
+  - aml-postgres-replica-headless
+  - "*.aml-postgres-replica-headless.aml-system.svc.cluster.local"
   - aml-postgres-service
   - aml-postgres-service.aml-system.svc.cluster.local
   - aml-redis-service
   - aml-redis-service.aml-system.svc.cluster.local
+  - aml-redis-cache-service
+  - aml-redis-cache-service.aml-system.svc.cluster.local
+  - aml-redis-cache-headless
+  - "*.aml-redis-cache-headless.aml-system.svc.cluster.local"
+  - aml-redis-sentinel-service
+  - aml-redis-sentinel-service.aml-system.svc.cluster.local
+  - aml-redis-sentinel-headless
+  - "*.aml-redis-sentinel-headless.aml-system.svc.cluster.local"
   - aml-neo4j-service
   - aml-neo4j-service.aml-system.svc.cluster.local
   - aml-elasticsearch-service

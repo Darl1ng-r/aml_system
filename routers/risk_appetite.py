@@ -168,6 +168,18 @@ async def update_risk_appetite_settings(
 
         default_before = _tenant_appetite_cache.get(t_key, dict(_DEFAULT_APPETITE))
         try:
+            current_row = await fetch_risk_appetite_repo(
+                uuid.UUID(t_key),
+                read_conn_factory=get_async_db_read_conn,
+            )
+            if current_row and current_row.get("config"):
+                raw_cfg = current_row["config"]
+                parsed_cfg = json.loads(raw_cfg) if isinstance(raw_cfg, str) else raw_cfg
+                if isinstance(parsed_cfg, dict):
+                    default_before = {**_DEFAULT_APPETITE, **parsed_cfg}
+        except Exception as before_exc:  # noqa: BLE001
+            logger.debug("Authoritative risk_appetite before_state fetch skipped: %s", before_exc)
+        try:
             await upsert_risk_appetite_atomic(
                 tenant_uuid=uuid.UUID(t_key),
                 updated_data=updated_data,

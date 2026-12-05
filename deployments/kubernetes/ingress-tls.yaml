@@ -33,6 +33,8 @@ metadata:
     nginx.ingress.kubernetes.io/use-http2: "true"
     nginx.ingress.kubernetes.io/ssl-protocols: "TLSv1.3"
     nginx.ingress.kubernetes.io/enable-brotli: "true"
+    # Section 6: Peak EWMA latency-aware load balancing across stateless REST pods
+    nginx.ingress.kubernetes.io/load-balance: "ewma"
     nginx.ingress.kubernetes.io/proxy-buffering: "on"
 spec:
   ingressClassName: nginx
@@ -45,6 +47,44 @@ spec:
     http:
       paths:
       - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: aml-fastapi-service
+            port:
+              number: 8000
+---
+# Dedicated WebSocket Ingress with scoped sticky affinity & extended idle timeouts
+# (REST /api/* remains 100% stateless on aml-ingress to prevent hot-pod imbalance)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aml-ingress-ws
+  namespace: aml-system
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/affinity: "cookie"
+    nginx.ingress.kubernetes.io/session-cookie-name: "aml_ws_route"
+    nginx.ingress.kubernetes.io/session-cookie-secure: "true"
+    nginx.ingress.kubernetes.io/session-cookie-samesite: "Lax"
+    nginx.ingress.kubernetes.io/session-cookie-expires: "3600"
+    nginx.ingress.kubernetes.io/session-cookie-max-age: "3600"
+    nginx.ingress.kubernetes.io/load-balance: "ewma"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - aml.example.com
+    secretName: aml-tls-cert
+  rules:
+  - host: aml.example.com
+    http:
+      paths:
+      - path: /ws
         pathType: Prefix
         backend:
           service:

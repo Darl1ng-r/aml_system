@@ -42,6 +42,47 @@ _async_cache_redis_lock: asyncio.Lock | None = None
 _async_cache_redis_lock_loop: asyncio.AbstractEventLoop | None = None
 
 
+def parse_host_port_nodes(raw: str, *, default_port: int = 6379) -> list[tuple[str, int]]:
+    """Parses comma-separated `host:port` node specs into validated `(host, port)` tuples."""
+    nodes: list[tuple[str, int]] = []
+    for item in (raw or "").split(","):
+        cleaned = item.strip()
+        if not cleaned:
+            continue
+        if ":" in cleaned:
+            host_part, port_part = cleaned.rsplit(":", 1)
+            host = host_part.strip().strip("[]")
+            try:
+                port = int(port_part.strip())
+            except ValueError:
+                port = default_port
+        else:
+            host = cleaned.strip("[]")
+            port = default_port
+        if host and 1 <= port <= 65535:
+            nodes.append((host, port))
+    return nodes
+
+
+def get_redis_topology_modes() -> dict[str, str]:
+    """Reports active State & Cache Redis topology modes (`sentinel`, `cluster`, `headless-fanout`, `standalone`)."""
+    sentinel_raw = (os.getenv("REDIS_SENTINEL_NODES") or getattr(settings, "redis_sentinel_nodes", "") or "").strip()
+    cluster_raw = (os.getenv("REDIS_CACHE_CLUSTER_NODES") or getattr(settings, "redis_cache_cluster_nodes", "") or "").strip()
+    peer_raw = (os.getenv("REDIS_CACHE_PEER_HEADLESS_HOST") or getattr(settings, "redis_cache_peer_headless_host", "") or "").strip()
+
+    state_mode = "sentinel" if parse_host_port_nodes(sentinel_raw, default_port=26379) else "standalone"
+    if parse_host_port_nodes(cluster_raw, default_port=6379):
+        cache_mode = "cluster"
+    elif peer_raw:
+        cache_mode = "headless-fanout"
+    else:
+        cache_mode = "standalone"
+    return {
+        "state_redis_mode": state_mode,
+        "cache_redis_mode": cache_mode,
+    }
+
+
 def _get_cache_init_lock(current_loop) -> asyncio.Lock:
     global _async_cache_redis_lock, _async_cache_redis_lock_loop
     if _async_cache_redis_lock is None or _async_cache_redis_lock_loop is not current_loop:
@@ -128,23 +169,57 @@ async def get_async_redis_client():
             return _async_redis_client
         try:
             pwd = get_redis_password()
-            kwargs = {
-                "host": REDIS_HOST,
-                "port": REDIS_PORT,
-                "decode_responses": True,
-                "socket_connect_timeout": 1.0,
-                "socket_timeout": 1.0,
-                "max_connections": 50,
-                "health_check_interval": 30,
-            }
-            if pwd:
-                kwargs["password"] = pwd
-            kwargs.update(_build_redis_tls_kwargs())
+            tls_kwargs = _build_redis_tls_kwargs()
+            sentinel_raw = (os.getenv("REDIS_SENTINEL_NODES") or getattr(settings, "redis_sentinel_nodes", "") or "").strip()
+            sentinel_nodes = parse_host_port_nodes(sentinel_raw, default_port=26379)
+            if sentinel_nodes:
+                from redis.asyncio.sentinel import Sentinel
 
-            _async_redis_client = async_redis.Redis(**kwargs)
-            await _async_redis_client.ping()
-            _async_redis_loop = current_loop
-            logger.info("Async Redis connection established.")
+                master_name = (
+                    os.getenv("REDIS_SENTINEL_MASTER")
+                    or getattr(settings, "redis_sentinel_master", "aml-state-master")
+                    or "aml-state-master"
+                ).strip()
+                sentinel_kwargs: dict = {"socket_timeout": 1.0, "socket_connect_timeout": 1.0, **tls_kwargs}
+                if pwd:
+                    sentinel_kwargs["password"] = pwd
+                sentinel = Sentinel(
+                    sentinel_nodes,
+                    sentinel_kwargs=sentinel_kwargs,
+                    decode_responses=True,
+                    socket_connect_timeout=1.0,
+                    socket_timeout=1.0,
+                    max_connections=50,
+                    health_check_interval=30,
+                    **({"password": pwd} if pwd else {}),
+                    **tls_kwargs,
+                )
+                _async_redis_client = sentinel.master_for(master_name)
+                await _async_redis_client.ping()
+                _async_redis_loop = current_loop
+                logger.info(
+                    "Async State Redis established via Sentinel HA (master=%s nodes=%d).",
+                    master_name,
+                    len(sentinel_nodes),
+                )
+            else:
+                kwargs = {
+                    "host": REDIS_HOST,
+                    "port": REDIS_PORT,
+                    "decode_responses": True,
+                    "socket_connect_timeout": 1.0,
+                    "socket_timeout": 1.0,
+                    "max_connections": 50,
+                    "health_check_interval": 30,
+                }
+                if pwd:
+                    kwargs["password"] = pwd
+                kwargs.update(tls_kwargs)
+
+                _async_redis_client = async_redis.Redis(**kwargs)
+                await _async_redis_client.ping()
+                _async_redis_loop = current_loop
+                logger.info("Async Redis connection established.")
         except Exception as e:
             _async_redis_client = None
             _async_redis_loop = None
@@ -223,32 +298,64 @@ async def get_async_cache_redis_client():
                 0.25,
                 max(0.05, float(getattr(settings, "redis_cache_socket_timeout_seconds", 0.20))),
             )
-            kwargs = {
-                "host": host,
-                "port": port,
-                "db": db_idx,
-                "decode_responses": True,
-                "socket_connect_timeout": connect_timeout,
-                "socket_timeout": socket_timeout,
-                "retry_on_timeout": False,
-                "max_connections": 50,
-                "health_check_interval": 30,
-            }
-            if pwd:
-                kwargs["password"] = pwd
-            kwargs.update(_build_redis_tls_kwargs())
+            tls_kwargs = _build_redis_tls_kwargs()
+            cluster_raw = (
+                os.getenv("REDIS_CACHE_CLUSTER_NODES")
+                or getattr(settings, "redis_cache_cluster_nodes", "")
+                or ""
+            ).strip()
+            cluster_nodes = parse_host_port_nodes(cluster_raw, default_port=6379)
+            if cluster_nodes:
+                from redis.asyncio.cluster import ClusterNode, RedisCluster
 
-            client = async_redis.Redis(**kwargs)
-            await asyncio.wait_for(client.ping(), timeout=max(connect_timeout, socket_timeout) + 0.1)
-            _async_cache_redis_client = client
-            _async_cache_redis_loop = current_loop
-            logger.info(
-                "Async Cache Redis established (%s:%s db=%s timeout=%.0fms).",
-                host,
-                port,
-                db_idx,
-                socket_timeout * 1000.0,
-            )
+                cluster_pwd = os.getenv("REDIS_CACHE_PASSWORD") or REDIS_CACHE_PASSWORD or get_redis_password()
+                cluster_kwargs: dict = {
+                    "startup_nodes": [ClusterNode(h, p) for h, p in cluster_nodes],
+                    "decode_responses": True,
+                    "socket_connect_timeout": connect_timeout,
+                    "socket_timeout": socket_timeout,
+                    "max_connections": 50,
+                    "health_check_interval": 30,
+                    **tls_kwargs,
+                }
+                if cluster_pwd:
+                    cluster_kwargs["password"] = cluster_pwd
+                client = RedisCluster(**cluster_kwargs)
+                await asyncio.wait_for(client.ping(), timeout=max(connect_timeout, socket_timeout) + 0.1)
+                _async_cache_redis_client = client
+                _async_cache_redis_loop = current_loop
+                logger.info(
+                    "Async Cache Redis Cluster established (nodes=%d timeout=%.0fms).",
+                    len(cluster_nodes),
+                    socket_timeout * 1000.0,
+                )
+            else:
+                kwargs = {
+                    "host": host,
+                    "port": port,
+                    "db": db_idx,
+                    "decode_responses": True,
+                    "socket_connect_timeout": connect_timeout,
+                    "socket_timeout": socket_timeout,
+                    "retry_on_timeout": False,
+                    "max_connections": 50,
+                    "health_check_interval": 30,
+                }
+                if pwd:
+                    kwargs["password"] = pwd
+                kwargs.update(tls_kwargs)
+
+                client = async_redis.Redis(**kwargs)
+                await asyncio.wait_for(client.ping(), timeout=max(connect_timeout, socket_timeout) + 0.1)
+                _async_cache_redis_client = client
+                _async_cache_redis_loop = current_loop
+                logger.info(
+                    "Async Cache Redis established (%s:%s db=%s timeout=%.0fms).",
+                    host,
+                    port,
+                    db_idx,
+                    socket_timeout * 1000.0,
+                )
         except Exception as e:  # noqa: BLE001
             _async_cache_redis_client = None
             _async_cache_redis_loop = None

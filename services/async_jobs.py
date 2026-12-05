@@ -62,6 +62,34 @@ def resolve_dlq_topic_for_source_topic(source_topic: str) -> str:
     return JOBS_EXPORTS_DLQ_TOPIC
 
 
+def evaluate_queue_backpressure(
+    pending_count: int,
+    *,
+    max_depth: int | None = None,
+) -> dict[str, Any]:
+    """
+    Evaluates queue backlog saturation so producers can emit proactive `503` +
+    `Retry-After` backpressure before broker/DB saturation cascades.
+    """
+    from config import settings
+
+    ceiling = max(
+        1,
+        int(max_depth if max_depth is not None else getattr(settings, "async_job_queue_backpressure_limit", 5000)),
+    )
+    depth = max(0, int(pending_count))
+    utilization_pct = round((depth / ceiling) * 100.0, 2)
+    overloaded = depth >= ceiling
+    retry_after = min(120, max(5, int((depth - ceiling) / max(1, ceiling // 10) + 10))) if overloaded else 0
+    return {
+        "overloaded": overloaded,
+        "depth": depth,
+        "max_depth": ceiling,
+        "utilization_pct": utilization_pct,
+        "recommended_retry_after_seconds": retry_after,
+    }
+
+
 def _render_alerts_html_report(rows: list[Any], requested_by: str, requested_role: str) -> bytes:
     table_rows = []
     for r in rows:

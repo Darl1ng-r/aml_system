@@ -767,6 +767,7 @@ export type ApiEndpoints = {
   "/health-admin": "GET";
   "/health/live": "GET";
   "/health/ready": "GET";
+  "/health/region": "GET";
   "/landing": "GET";
   "/login": "GET";
   "/metrics": "GET";

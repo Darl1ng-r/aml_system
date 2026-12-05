@@ -101,7 +101,7 @@ def upgrade() -> None:
                 PRIMARY KEY (id, timestamp)
             ) PARTITION BY RANGE (timestamp);
 
-            CREATE INDEX IF NOT EXISTS idx_tx_archive_tenant_ts
+            CREATE INDEX IF NOT EXISTS idx_tx_archive_tenant_ts -- partitioned-parent-zero-rows
                 ON transactions_archive (tenant_id, timestamp DESC);
 
             ALTER TABLE transactions_archive ENABLE ROW LEVEL SECURITY;
@@ -137,6 +137,14 @@ def upgrade() -> None:
                             part_name,
                             part_start,
                             part_end
+                        );
+                        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY;', part_name);
+                        EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY;', part_name);
+                        EXECUTE format('DROP POLICY IF EXISTS %I ON %I;', part_name || '_tenant_isolation', part_name);
+                        EXECUTE format(
+                            'CREATE POLICY %I ON %I FOR ALL USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+                            part_name || '_tenant_isolation',
+                            part_name
                         );
                         created_count := created_count + 1;
                     END IF;

@@ -18392,6 +18392,27 @@
         ]
       }
     },
+    "/health/region": {
+      "get": {
+        "description": "Lightweight unauthenticated cell/region health endpoint for global active-active\nload balancers (Cloudflare Global LB / Route 53). Returns HTTP 503 during drain.",
+        "operationId": "get_region_health_health_region_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Multi-Region Cell & Shard Discovery Probe",
+        "tags": [
+          "Health",
+          "Health"
+        ]
+      }
+    },
     "/landing": {
       "get": {
         "operationId": "read_landing_landing_get",

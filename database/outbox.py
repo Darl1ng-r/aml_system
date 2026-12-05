@@ -55,6 +55,19 @@ async def record_outbox_event(
         except Exception as trace_exc:  # noqa: BLE001
             logger.debug("Skipping outbox traceparent injection: %s", trace_exc)
 
+    # Section 6: Stamp canonical event-envelope metadata (schema_version, cell_id, region, partition_key)
+    with contextlib.suppress(ImportError, AttributeError):
+        from services.sharding import compute_kafka_partition_key, get_local_cell_identity
+
+        cell_id, region = get_local_cell_identity()
+        headers_dict.setdefault("schema_version", "1.0")
+        headers_dict.setdefault("cell_id", cell_id)
+        headers_dict.setdefault("region", region)
+        headers_dict.setdefault(
+            "partition_key",
+            compute_kafka_partition_key(tenant_id, aggregate_id).decode("utf-8"),
+        )
+
     # Normalize tenant_id if provided
     tid_param = tenant_id if tenant_id else None
 

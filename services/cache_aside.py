@@ -375,6 +375,75 @@ class CacheAsideClient:
         finally:
             await self._safe_release_lock(client, lock_key, token)
 
+    async def _fanout_headless_peer_delete(self, keys: list[str], *, namespace: str) -> int:
+        """
+        Eliminates cross-pod cache split-brain on unclustered multi-replica `aml-redis-cache`
+        Deployments by resolving all pod IPs from `REDIS_CACHE_PEER_HEADLESS_HOST` and
+        issuing parallel bounded-timeout `DEL` commands to every cache peer.
+        """
+        import os
+        import socket
+
+        import redis.asyncio as async_redis
+
+        from config import REDIS_CACHE_PASSWORD, REDIS_CACHE_PORT, settings
+        from database.redis_db import _build_redis_tls_kwargs
+        from services.secrets_manager import get_redis_password
+
+        cluster_nodes = (os.getenv("REDIS_CACHE_CLUSTER_NODES") or getattr(settings, "redis_cache_cluster_nodes", "") or "").strip()
+        if cluster_nodes:
+            return 0  # Redis Cluster routes DEL deterministically by CRC16 slot
+
+        peer_host = (
+            os.getenv("REDIS_CACHE_PEER_HEADLESS_HOST")
+            or getattr(settings, "redis_cache_peer_headless_host", "")
+            or ""
+        ).strip()
+        if not peer_host:
+            return 0
+
+        port = int(os.getenv("REDIS_CACHE_PORT") or REDIS_CACHE_PORT or 6379)
+        pwd = os.getenv("REDIS_CACHE_PASSWORD") or REDIS_CACHE_PASSWORD or get_redis_password()
+        tls_kwargs = _build_redis_tls_kwargs()
+        if tls_kwargs.get("ssl"):
+            # Connecting directly to resolved pod IP requires disabling IP-vs-DNS mismatch while preserving CA+mTLS cert check
+            tls_kwargs = {**tls_kwargs, "ssl_check_hostname": False}
+
+        try:
+            loop = asyncio.get_running_loop()
+            infos = await asyncio.wait_for(
+                loop.getaddrinfo(peer_host, port, type=socket.SOCK_STREAM),
+                timeout=self._op_timeout,
+            )
+            peer_ips = sorted({str(info[4][0]) for info in infos if info and info[4]})
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Headless cache peer DNS lookup skipped for %s: %s", peer_host, exc)
+            return 0
+
+        async def _del_on_peer(ip: str) -> int:
+            peer_client = async_redis.Redis(
+                host=ip,
+                port=port,
+                db=0,
+                decode_responses=True,
+                socket_connect_timeout=self._op_timeout,
+                socket_timeout=self._op_timeout,
+                retry_on_timeout=False,
+                **({"password": pwd} if pwd else {}),
+                **tls_kwargs,
+            )
+            try:
+                res = await asyncio.wait_for(peer_client.delete(*keys), timeout=self._op_timeout)
+                return int(res or 0)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Peer cache DEL failed on %s:%s (%s): %s", ip, port, namespace, exc)
+                return 0
+            finally:
+                await peer_client.aclose()
+
+        counts = await asyncio.gather(*(_del_on_peer(ip) for ip in peer_ips), return_exceptions=False)
+        return sum(counts)
+
     async def invalidate_keys(
         self,
         keys: Sequence[str],
@@ -385,18 +454,24 @@ class CacheAsideClient:
         cleaned = [str(k) for k in keys if k]
         if not cleaned:
             return 0
+        total_deleted = 0
+        peer_deleted = await self._fanout_headless_peer_delete(cleaned, namespace=namespace)
+        if peer_deleted > 0:
+            record_cache_operation(namespace, "invalidate_fanout")
+            total_deleted += peer_deleted
+
         client = await self._get_client()
         if client is None:
             record_cache_operation(namespace, "error_failopen")
-            return 0
+            return total_deleted
         try:
             deleted = await asyncio.wait_for(client.delete(*cleaned), timeout=self._op_timeout)
             record_cache_operation(namespace, "invalidate")
-            return int(deleted or 0)
+            return total_deleted + int(deleted or 0)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Post-commit cache invalidation failed for %s: %s", cleaned, exc)
             record_cache_operation(namespace, "error_failopen")
-            return 0
+            return total_deleted
 
 
 cache_aside = CacheAsideClient()

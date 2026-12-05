@@ -124,6 +124,7 @@ spec:
     spec:
       accessModes:
       - ReadWriteOnce
+      storageClassName: aml-kms-encrypted-gp3
       resources:
         requests:
           storage: 5Gi
@@ -279,9 +280,28 @@ kind: Service
 metadata:
   name: aml-redis-cache-service
   namespace: aml-system
+  annotations:
+    service.kubernetes.io/topology-mode: Auto
 spec:
+  sessionAffinity: None
   ports:
   - port: 6379
     targetPort: 6379
+  selector:
+    app: aml-redis-cache
+---
+# Headless service enabling zero-split-brain parallel DEL fan-out across all standalone cache pods
+apiVersion: v1
+kind: Service
+metadata:
+  name: aml-redis-cache-headless
+  namespace: aml-system
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  ports:
+  - port: 6379
+    targetPort: 6379
+    name: rediscacheport
   selector:
     app: aml-redis-cache

@@ -520,9 +520,19 @@ app.add_middleware(
         "X-Read-Consistency-Window",
         "X-Load-Shed-Tier",
         "X-Load-Shed-Reason",
+        "X-Deployment-Cell",
+        "X-Deployment-Region",
+        "X-Target-Cell",
+        "X-Target-Region",
+        "X-Target-Endpoint",
     ],
     max_age=600,
 )
+
+# 4c. Pure-ASGI Multi-Region Tenant Cell Routing & Telemetry Middleware (HTTP 421 guard)
+from services.sharding import TenantCellRoutingMiddleware
+
+app.add_middleware(TenantCellRoutingMiddleware)
 
 # 4b. Pure-ASGI API Versioning & RFC 8594 Lifecycle Header Middleware
 from services.api_versioning import APIVersioningMiddleware

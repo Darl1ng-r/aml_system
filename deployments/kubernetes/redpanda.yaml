@@ -66,14 +66,14 @@ spec:
             --memory 1G \
             --default-log-level=info \
             --set redpanda.developer_mode=false \
-            --set redpanda.auto_create_topics_enabled=true \
+            --set redpanda.auto_create_topics_enabled=false \
             --set redpanda.default_topic_partitions=12 \
             --set redpanda.default_topic_replications=3 \
             --set redpanda.transaction_coordinator_replication=3 \
             --set redpanda.id_allocator_replication=3 \
             --set redpanda.enable_idempotence=true \
             --set redpanda.empty_seed_starts_cluster=false \
-            --set redpanda.seed_servers='[{"host":{"address":"aml-redpanda-0.aml-redpanda-headless.aml-system.svc.cluster.local","port":33145}}]' \
+            --set redpanda.seed_servers='[{"host":{"address":"aml-redpanda-0.aml-redpanda-headless.aml-system.svc.cluster.local","port":33145}},{"host":{"address":"aml-redpanda-1.aml-redpanda-headless.aml-system.svc.cluster.local","port":33145}},{"host":{"address":"aml-redpanda-2.aml-redpanda-headless.aml-system.svc.cluster.local","port":33145}}]' \
             --set redpanda.kafka_enable_authorization=true \
             --set redpanda.authentication_method=sasl \
             --set redpanda.sasl_mechanisms='["SCRAM-SHA-512"]' \
@@ -140,6 +140,7 @@ spec:
       name: redpanda-data
     spec:
       accessModes: [ "ReadWriteOnce" ]
+      storageClassName: aml-kms-encrypted-gp3
       resources:
         requests:
           storage: 10Gi

@@ -10,7 +10,7 @@ import asyncio
 import json
 import logging
 import uuid as _ws_uuid
-from typing import cast
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 
@@ -245,6 +245,109 @@ async def get_executive_metrics(
 
 MAX_WS_CONNECTIONS_PER_USER = 10
 MAX_WS_CONNECTIONS_PER_IP = 25
+_WS_SLOT_TTL_SECONDS = 120
+
+_LUA_ACQUIRE_WS_SLOTS = """
+local u_key = KEYS[1]
+local i_key = KEYS[2]
+local max_u = tonumber(ARGV[1])
+local max_i = tonumber(ARGV[2])
+local ttl = tonumber(ARGV[3])
+local cur_u = tonumber(redis.call("GET", u_key) or "0")
+local cur_i = tonumber(redis.call("GET", i_key) or "0")
+if cur_u >= max_u or cur_i >= max_i then
+    return 0
+end
+redis.call("INCR", u_key)
+redis.call("EXPIRE", u_key, ttl)
+redis.call("INCR", i_key)
+redis.call("EXPIRE", i_key, ttl)
+return 1
+"""
+
+_LUA_RELEASE_WS_SLOTS = """
+for _, k in ipairs(KEYS) do
+    local v = tonumber(redis.call("GET", k) or "0")
+    if v <= 1 then
+        redis.call("DEL", k)
+    else
+        redis.call("DECR", k)
+    end
+end
+return 1
+"""
+
+
+async def _acquire_distributed_ws_slot(
+    user_id: str,
+    peer_ip: str,
+    *,
+    max_per_user: int = MAX_WS_CONNECTIONS_PER_USER,
+    max_per_ip: int = MAX_WS_CONNECTIONS_PER_IP,
+    redis_client: Any = None,
+) -> tuple[bool, bool]:
+    """
+    Atomically reserves a cluster-wide WebSocket connection slot in State Redis so
+    users cannot bypass connection caps across horizontally scaled FastAPI pods.
+    Returns `(allowed, used_redis)`. Falls back to local pod counting if Redis is offline.
+    """
+    u_key = f"ws:conn:user:{user_id}"
+    i_key = f"ws:conn:ip:{peer_ip}"
+    try:
+        client = redis_client
+        if client is None:
+            from database.redis_db import get_async_redis_client
+
+            client = await get_async_redis_client()
+        if client is not None and hasattr(client, "eval"):
+            res = await client.eval(
+                _LUA_ACQUIRE_WS_SLOTS,
+                2,
+                u_key,
+                i_key,
+                str(int(max_per_user)),
+                str(int(max_per_ip)),
+                str(_WS_SLOT_TTL_SECONDS),
+            )
+            return int(res or 0) == 1, True
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Distributed WS slot check falling back to local pod counter: %s", exc)
+
+    user_conns = sum(1 for info in ws_manager.active_connections.values() if info.get("user_id") == user_id)
+    ip_conns = sum(1 for info in ws_manager.active_connections.values() if info.get("peer_ip") == peer_ip)
+    return (user_conns < max_per_user and ip_conns < max_per_ip), False
+
+
+async def _release_distributed_ws_slot(
+    user_id: str,
+    peer_ip: str,
+    *,
+    redis_client: Any = None,
+) -> None:
+    u_key = f"ws:conn:user:{user_id}"
+    i_key = f"ws:conn:ip:{peer_ip}"
+    try:
+        client = redis_client
+        if client is None:
+            from database.redis_db import get_async_redis_client
+
+            client = await get_async_redis_client()
+        if client is not None and hasattr(client, "eval"):
+            await client.eval(_LUA_RELEASE_WS_SLOTS, 2, u_key, i_key)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Distributed WS slot release skipped: %s", exc)
+
+
+async def _refresh_distributed_ws_slot_ttl(user_id: str, peer_ip: str) -> None:
+    try:
+        from database.redis_db import get_async_redis_client
+
+        client = await get_async_redis_client()
+        if client is not None:
+            await client.expire(f"ws:conn:user:{user_id}", _WS_SLOT_TTL_SECONDS)
+            await client.expire(f"ws:conn:ip:{peer_ip}", _WS_SLOT_TTL_SECONDS)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Distributed WS slot TTL refresh skipped: %s", exc)
 
 
 def _is_ws_origin_allowed(websocket: WebSocket) -> bool:
@@ -347,9 +450,8 @@ async def websocket_live_stream(websocket: WebSocket, ticket: str | None = None,
 
     user_id, tenant_id, role = identity
 
-    user_conns = sum(1 for info in ws_manager.active_connections.values() if info.get("user_id") == user_id)
-    ip_conns = sum(1 for info in ws_manager.active_connections.values() if info.get("peer_ip") == peer_ip)
-    if user_conns >= MAX_WS_CONNECTIONS_PER_USER or ip_conns >= MAX_WS_CONNECTIONS_PER_IP:
+    slot_allowed, used_redis_slot = await _acquire_distributed_ws_slot(str(user_id), str(peer_ip))
+    if not slot_allowed:
         await websocket.close(code=1008, reason="WebSocket connection limit exceeded")
         return
 
@@ -362,6 +464,8 @@ async def websocket_live_stream(websocket: WebSocket, ticket: str | None = None,
             try:
                 data = await asyncio.wait_for(websocket.receive_text(), timeout=65.0)
                 if data == "ping":
+                    if used_redis_slot:
+                        await _refresh_distributed_ws_slot_ttl(str(user_id), str(peer_ip))
                     await websocket.send_text(json.dumps({"event": "pong"}))
             except TimeoutError:
                 logger.info("WebSocket idle timeout exceeded (65s); closing connection cleanly.")
@@ -373,3 +477,5 @@ async def websocket_live_stream(websocket: WebSocket, ticket: str | None = None,
         logger.warning("WebSocket connection error: %s", e)
     finally:
         ws_manager.disconnect(websocket)
+        if used_redis_slot:
+            await _release_distributed_ws_slot(str(user_id), str(peer_ip))

@@ -14,7 +14,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Request, Response, status
 from fastapi.responses import JSONResponse
 
 from config import settings
@@ -388,6 +388,36 @@ async def get_system_topology_health(
         "services": services,
         "storage_telemetry": storage_snap,
         "load_shedding": load_shedding_snap,
+    }
+
+
+@router.get("/health/region", tags=["Health"], summary="Multi-Region Cell & Shard Discovery Probe")
+async def get_region_health(response: Response):
+    """
+    Lightweight unauthenticated cell/region health endpoint for global active-active
+    load balancers (Cloudflare Global LB / Route 53). Returns HTTP 503 during drain.
+    """
+    from database.redis_db import get_redis_topology_modes
+    from services.sharding import get_local_cell_identity
+
+    cell_id, region = get_local_cell_identity()
+    shard_count = int(getattr(settings, "tenant_shard_count", 16))
+    topo = get_redis_topology_modes()
+    draining = bool(_server_draining)
+    if draining:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Deployment-Cell"] = cell_id
+    response.headers["X-Deployment-Region"] = region
+    return {
+        "status": "DRAINING" if draining else "HEALTHY",
+        "draining": draining,
+        "cell_id": cell_id,
+        "region": region,
+        "shard_count": shard_count,
+        "state_redis_mode": topo["state_redis_mode"],
+        "cache_redis_mode": topo["cache_redis_mode"],
+        "timestamp": datetime.now(UTC).isoformat(),
     }
 
 

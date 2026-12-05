@@ -181,8 +181,11 @@ kind: Service
 metadata:
   name: aml-fastapi-service
   namespace: aml-system
+  annotations:
+    service.kubernetes.io/topology-mode: Auto
 spec:
   type: ClusterIP
+  sessionAffinity: None
   ports:
   - port: 8000
     targetPort: 8000

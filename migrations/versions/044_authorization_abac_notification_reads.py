@@ -109,7 +109,9 @@ def upgrade() -> None:
                 ) THEN
                     ALTER TABLE accounts
                         ADD CONSTRAINT accounts_sensitivity_tier_check
-                        CHECK (sensitivity_tier IN ('STANDARD', 'RESTRICTED_VIP', 'EMPLOYEE_INSIDER'));
+                        CHECK (sensitivity_tier IN ('STANDARD', 'RESTRICTED_VIP', 'EMPLOYEE_INSIDER')) NOT VALID;
+                    ALTER TABLE accounts
+                        VALIDATE CONSTRAINT accounts_sensitivity_tier_check;
                 END IF;
             END
             $$;

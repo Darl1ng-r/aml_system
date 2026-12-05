@@ -422,7 +422,10 @@ metadata:
   namespace: aml-system
   labels:
     app: aml-postgres-replica
+  annotations:
+    service.kubernetes.io/topology-mode: Auto
 spec:
+  sessionAffinity: None
   ports:
   - port: 5432
     targetPort: 5432

@@ -254,6 +254,29 @@ static_resources:
                       value: "${INTERNAL_GATEWAY_SECRET}"
                     append: false
 
+              # 5c. Dedicated WebSocket Upgrade Route (long-lived socket stream, zero request timeout)
+              - match:
+                  prefix: "/ws"
+                route:
+                  cluster: aml_monolith
+                  timeout: 0s
+                  idle_timeout: 300s
+                  upgrade_configs:
+                  - upgrade_type: websocket
+                  request_headers_to_remove:
+                  - "x-user-id"
+                  - "x-tenant-id"
+                  - "x-user-roles"
+                  - "x-user-name"
+                  - "x-mfa-verified"
+                  - "x-internal-gateway-token"
+                  - "x-real-ip"
+                  request_headers_to_add:
+                  - header:
+                      key: "x-internal-gateway-token"
+                      value: "${INTERNAL_GATEWAY_SECRET}"
+                    append: false
+
               # 6. Fallback Route to Core AML Application (25s > FastAPI 20s default deadline)
               - match:
                   prefix: "/"
@@ -312,7 +335,9 @@ static_resources:
     connect_timeout: 0.5s
     type: STRICT_DNS
     dns_lookup_family: V4_ONLY
-    lb_policy: ROUND_ROBIN
+    lb_policy: LEAST_REQUEST
+    least_request_lb_config:
+      choice_count: 2
     typed_extension_protocol_options:
       envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
         "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
@@ -358,7 +383,9 @@ static_resources:
     connect_timeout: 0.5s
     type: STRICT_DNS
     dns_lookup_family: V4_ONLY
-    lb_policy: ROUND_ROBIN
+    lb_policy: LEAST_REQUEST
+    least_request_lb_config:
+      choice_count: 2
     typed_extension_protocol_options:
       envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
         "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions

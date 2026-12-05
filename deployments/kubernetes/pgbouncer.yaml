@@ -143,8 +143,11 @@ metadata:
   namespace: aml-system
   labels:
     app: aml-pgbouncer
+  annotations:
+    service.kubernetes.io/topology-mode: Auto
 spec:
   type: ClusterIP
+  sessionAffinity: None
   ports:
   - port: 6432
     targetPort: 6432

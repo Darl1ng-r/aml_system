@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     deployment_cell_id: str = "cell-us-east-1"
     deployment_region: str = "us-east-1"
     tenant_cell_routing_json: str = ""
+    tenant_shard_count: int = 16
+    tenant_shard_dsns_json: str = ""
+    async_job_queue_backpressure_limit: int = 5000
     
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"
@@ -49,12 +52,16 @@ class Settings(BaseSettings):
     redis_host: str = "localhost"
     redis_port: int = 6379
     redis_password: str = ""
+    redis_sentinel_nodes: str = ""
+    redis_sentinel_master: str = "aml-state-master"
 
     # Dedicated Cache Redis (allkeys-lfu: volatile read caches; empty host falls back to redis_host DB 1 in single-node dev)
     redis_cache_host: str = ""
     redis_cache_port: int = 6380
     redis_cache_password: str = ""
     redis_cache_db: int = 1
+    redis_cache_cluster_nodes: str = ""
+    redis_cache_peer_headless_host: str = ""
     redis_cache_socket_timeout_seconds: float = 0.20
     redis_cache_connect_timeout_seconds: float = 0.15
     metrics_secret: str = ""
