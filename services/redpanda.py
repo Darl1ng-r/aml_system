@@ -79,6 +79,12 @@ def build_kafka_security_kwargs() -> dict:
     elif ssl_ctx:
         kwargs.update(security_protocol="SSL", ssl_context=ssl_ctx)
     elif sasl_user and sasl_pass:
+        from config import settings as _cfg
+
+        if getattr(_cfg, "is_hardened", _cfg.is_production):
+            raise RuntimeError(
+                "Kafka SASL_PLAINTEXT is forbidden in hardened environments; enable TLS (ENABLE_TLS=true)."
+            )
         kwargs.update(
             security_protocol="SASL_PLAINTEXT",
             sasl_mechanism=sasl_mech,
@@ -135,9 +141,14 @@ async def publish_transaction_async(
     """
     producer = await _get_producer()
     if producer is None:
+        # Audit H-13: Never log raw transaction_payload (contains PII/account metadata); outbox handles durable replay.
         logger.warning(
-            f"[REDPANDA OFFLINE] Falling back to log-only for tx "
-            f"{transaction_payload.get('transaction_id')}: {json.dumps(transaction_payload)}"
+            "[REDPANDA OFFLINE] Publish skipped (buffered in transactional_outbox): "
+            "transaction_id=%s tenant_id=%s topic=%s correlation_id=%s",
+            transaction_payload.get("transaction_id"),
+            transaction_payload.get("tenant_id"),
+            topic or TRANSACTIONS_TOPIC,
+            correlation_id or "",
         )
         return False
 
@@ -192,7 +203,10 @@ def publish_transaction(
     except Exception:
         logger.exception("publish_transaction wrapper error")
         logger.warning(
-            f"[LOG ONLY - REDPANDA OFFLINE] Message: {json.dumps(transaction_payload)}"
+            "[REDPANDA OFFLINE] Sync publish wrapper failed: transaction_id=%s tenant_id=%s topic=%s",
+            transaction_payload.get("transaction_id") if isinstance(transaction_payload, dict) else None,
+            transaction_payload.get("tenant_id") if isinstance(transaction_payload, dict) else None,
+            topic or TRANSACTIONS_TOPIC,
         )
 
 

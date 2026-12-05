@@ -117,8 +117,9 @@ JOB_TYPE_ALLOWED_ROLES: dict[str, frozenset[str]] = {
     "RULE_BACKTEST_ANALYTICS": frozenset({"MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"}),
     "EXAMINER_PACKET_ZIP": frozenset({"AUDITOR", "GLOBAL_AUDITOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"}),
     "ALERT_PDF_EXPORT": frozenset({"L1_ANALYST", "ANALYST", "L2_INVESTIGATOR", "AUDITOR", "GLOBAL_AUDITOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"}),
+    "ALERT_CSV_EXPORT": frozenset({"L1_ANALYST", "ANALYST", "L2_INVESTIGATOR", "AUDITOR", "GLOBAL_AUDITOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"}),
 }
-_COMPLIANCE_EXPORT_JOB_TYPES: frozenset[str] = frozenset({"EXAMINER_PACKET_ZIP", "ALERT_PDF_EXPORT"})
+_COMPLIANCE_EXPORT_JOB_TYPES: frozenset[str] = frozenset({"EXAMINER_PACKET_ZIP", "ALERT_PDF_EXPORT", "ALERT_CSV_EXPORT"})
 
 
 def _actor_job_identifiers(current_user: dict) -> set[str]:
@@ -319,6 +320,14 @@ async def stream_async_job_events(
             detail="Ownership violation: You can only stream events for async jobs that you requested.",
         )
 
+    from services.masking import MASKED_ROLES, mask_pii_data
+
+    must_mask = caller_role in MASKED_ROLES
+
+    def _sanitize_sse_job(job_dict: dict[str, Any]) -> dict[str, Any]:
+        safe = {k: v for k, v in job_dict.items() if k not in ("artifact_storage_key", "idempotency_key")}
+        return mask_pii_data(safe, role=caller_role) if must_mask else safe
+
     async def _sse_generator():
         deadline = time.monotonic() + float(max_seconds)
         last_sig: tuple[Any, ...] | None = None
@@ -327,7 +336,7 @@ async def stream_async_job_events(
             sig = (current.get("status"), current.get("retry_count"), current.get("updated_at"))
             if sig != last_sig:
                 last_sig = sig
-                yield f"event: status\ndata: {json.dumps(current, default=str)}\n\n"
+                yield f"event: status\ndata: {json.dumps(_sanitize_sse_job(current), default=str)}\n\n"
             if str(current.get("status") or "").upper() in _TERMINAL_JOB_STATUSES:
                 yield f"event: done\ndata: {json.dumps({'job_id': job_id, 'status': current.get('status')})}\n\n"
                 return

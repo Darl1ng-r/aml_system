@@ -405,10 +405,8 @@ class CacheAsideClient:
         port = int(os.getenv("REDIS_CACHE_PORT") or REDIS_CACHE_PORT or 6379)
         pwd = os.getenv("REDIS_CACHE_PASSWORD") or REDIS_CACHE_PASSWORD or get_redis_password()
         tls_kwargs = _build_redis_tls_kwargs()
-        if tls_kwargs.get("ssl"):
-            # Connecting directly to resolved pod IP requires disabling IP-vs-DNS mismatch while preserving CA+mTLS cert check
-            tls_kwargs = {**tls_kwargs, "ssl_check_hostname": False}
-
+        # Preserve TLS hostname verification (Audit H-07): prefer reverse-DNS pod hostnames
+        # matching StatefulSet SANs (`*.aml-redis-cache-headless...`) over disabling check_hostname.
         try:
             loop = asyncio.get_running_loop()
             infos = await asyncio.wait_for(
@@ -421,8 +419,19 @@ class CacheAsideClient:
             return 0
 
         async def _del_on_peer(ip: str) -> int:
+            connect_host = ip
+            if tls_kwargs.get("ssl"):
+                try:
+                    ptr_host, _ = await asyncio.wait_for(
+                        loop.getnameinfo((ip, port), 0),
+                        timeout=min(0.5, self._op_timeout),
+                    )
+                    if ptr_host and ptr_host != ip and "." in ptr_host:
+                        connect_host = ptr_host.rstrip(".")
+                except Exception:  # noqa: BLE001
+                    connect_host = peer_host
             peer_client = async_redis.Redis(
-                host=ip,
+                host=connect_host,
                 port=port,
                 db=0,
                 decode_responses=True,

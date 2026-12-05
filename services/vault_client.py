@@ -61,6 +61,11 @@ class VaultClient:
                 if ssl_ctx is not None:
                     verify = ssl_ctx
             except Exception as exc:  # noqa: BLE001
+                from config import settings as _cfg
+
+                if getattr(_cfg, "is_hardened", _cfg.is_production) or getattr(_cfg, "strict_mtls", False):
+                    logger.error("VaultClient: mandatory custom TLS/mTLS context failed (fail-closed): %s", exc)
+                    raise
                 logger.warning("VaultClient: could not load custom TLS context (%s); using system trust store.", exc)
 
             self._client = httpx.AsyncClient(

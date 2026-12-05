@@ -35,7 +35,7 @@ from schemas.responses import (
 )
 from services.abac import enforce_step_up_auth
 from services.auth import RoleChecker, enforce_tenant_data_scope
-from services.encryption import decrypt_pii, encrypt_pii
+from services.encryption import decrypt_secret_with_aad, encrypt_pii
 from services.rate_limiter import RateLimiter
 from services.siem_forwarder import validate_siem_destination_url
 from services.webhooks import (
@@ -115,7 +115,11 @@ async def create_webhook(
         )
 
     signing_secret = generate_webhook_secret()
-    encrypted_secret = encrypt_pii(signing_secret, tenant_id=str(tenant_id))
+    encrypted_secret = encrypt_pii(
+        signing_secret,
+        tenant_id=str(tenant_id),
+        aad=f"{tenant_id}:tenant_webhooks:signing_secret_enc",
+    )
     if not encrypted_secret:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -176,7 +180,11 @@ async def rotate_webhook_secret(
     tenant_id = enforce_tenant_data_scope(current_user)
     grace_hours = payload.grace_period_hours if payload else 24
     new_secret = generate_webhook_secret()
-    new_enc = encrypt_pii(new_secret, tenant_id=str(tenant_id))
+    new_enc = encrypt_pii(
+        new_secret,
+        tenant_id=str(tenant_id),
+        aad=f"{tenant_id}:tenant_webhooks:signing_secret_enc",
+    )
     if not new_enc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -276,10 +284,18 @@ async def test_webhook_delivery(
     if not row:
         raise HTTPException(status_code=404, detail="Webhook not found.")
 
-    secret_plain = decrypt_pii(row["signing_secret_enc"], tenant_id=str(tenant_id)) or ""
+    secret_plain = decrypt_secret_with_aad(
+        row["signing_secret_enc"],
+        tenant_id=str(tenant_id),
+        aad=f"{tenant_id}:tenant_webhooks:signing_secret_enc",
+    ) or ""
     prev_secret_plain = None
     if row.get("previous_secret_enc") and row.get("previous_secret_expires_at") and row["previous_secret_expires_at"] > datetime.now(UTC):
-        prev_secret_plain = decrypt_pii(row["previous_secret_enc"], tenant_id=str(tenant_id)) or None
+        prev_secret_plain = decrypt_secret_with_aad(
+            row["previous_secret_enc"],
+            tenant_id=str(tenant_id),
+            aad=f"{tenant_id}:tenant_webhooks:signing_secret_enc",
+        ) or None
 
     envelope = {
         "event_id": str(uuid.uuid4()),

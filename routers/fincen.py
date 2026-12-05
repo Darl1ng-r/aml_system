@@ -262,15 +262,38 @@ async def submit_sar_to_fincen(
 
     tenant_id = enforce_tenant_data_scope(current_user)
 
+    import hashlib as _hashlib
+
     idemp_key = None
     if request is not None and hasattr(request, "headers"):
         idemp_key = request.headers.get("Idempotency-Key") or request.headers.get("X-Idempotency-Key")
-    if not idemp_key:
+    if idemp_key:
+        idemp_key = idemp_key.strip()
+        if not re.match(r"^[A-Za-z0-9._:-]{8,128}$", idemp_key):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid 'Idempotency-Key' header format (expected 8-128 URL-safe characters).",
+            )
+    else:
         idemp_key = f"sar_filing_{payload.alert_id}"
 
+    req_hash = _hashlib.sha256(
+        json.dumps(
+            {
+                "alert_id": str(payload.alert_id),
+                "draft_id": str(payload.draft_id or ""),
+                "sar_xml": str(payload.sar_xml or ""),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+
+    tenant_str = str(tenant_id) if tenant_id else None
     is_cached, cached_val = await check_idempotency(
         idemp_key,
-        tenant_id=str(tenant_id) if tenant_id else None,
+        tenant_id=tenant_str,
+        request_hash=req_hash,
     )
     if is_cached and cached_val:
         headers = {"Idempotency-Key": idemp_key, "X-Cache-Lookup": "HIT"}
@@ -295,10 +318,15 @@ async def submit_sar_to_fincen(
             conn_factory=get_async_db_conn,
         )
     except HTTPException:
+        # Audit CRIT-09 / C-1: Release IN_FLIGHT idempotency reservation so premature/rejected preflight never locks out for 24h
+        await clear_idempotency_key(idemp_key, tenant_id=tenant_str)
         raise
-    except Exception as db_err:  # noqa: BLE001
-        logger.error("Pre-flight FinCEN compliance verification failed (fail-closed): %s", db_err)
-        await clear_idempotency_key(idemp_key, tenant_id=str(tenant_id) if tenant_id else None)
+    except BaseException as db_err:
+        if isinstance(db_err, Exception):
+            logger.error("Pre-flight FinCEN compliance verification failed (fail-closed): %s", db_err)
+        await clear_idempotency_key(idemp_key, tenant_id=tenant_str)
+        if not isinstance(db_err, Exception):
+            raise
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Pre-flight compliance verification unavailable; SAR filing rejected (fail-closed).",
@@ -319,6 +347,17 @@ async def submit_sar_to_fincen(
             except Exception as fallback_err:  # noqa: BLE001
                 logger.debug("Fallback draft XML lookup failed for draft %s: %s", payload.draft_id, fallback_err)
         if not resolved_xml:
+            # Audit CRIT-09 / C-1: Revert FILING_PENDING & clear idempotency lock so alert is NOT permanently deadlocked!
+            try:
+                await mark_alert_filing_failed_repo(
+                    alert_uuid=alert_uuid,
+                    draft_id=payload.draft_id,
+                    tenant_id=tenant_id,
+                    conn_factory=get_async_db_conn,
+                )
+            except Exception as rev_err:  # noqa: BLE001
+                logger.warning("Failed to revert FILING_PENDING after missing XML for alert %s: %s", alert_uuid, rev_err)
+            await clear_idempotency_key(idemp_key, tenant_id=tenant_str)
             raise HTTPException(status_code=400, detail="SAR XML payload is required for FinCEN filing.")
         payload.sar_xml = resolved_xml
 
@@ -760,7 +799,7 @@ async def preview_sar_xml(
 async def export_sar_draft_xml(
     id: str,
     format: str = "FINCEN",
-    current_user: dict = Depends(RoleChecker(["ANALYST", "L1_ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR"])),
+    current_user: dict = Depends(RoleChecker(["ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
     """Downloads the generated XML representation for a draft in FinCEN or EU goAML schema."""

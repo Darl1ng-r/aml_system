@@ -48,7 +48,9 @@ class STRBatchEngine:
         header = ET.SubElement(root, "BatchHeader")
         ET.SubElement(header, "FilingAgency").text = "FinCEN / FIU Central Repository"
         ET.SubElement(header, "BatchID").text = batch_id
-        ET.SubElement(header, "TransmitterTIN").text = "999887766"
+        from services.fincen_efiling import fincen_client
+
+        ET.SubElement(header, "TransmitterTIN").text = str(getattr(fincen_client, "tin", "") or "UNCONFIGURED")
 
         reports = ET.SubElement(root, "Reports")
         # Sum exact unrounded Decimals first, then quantize once (100% parity with DB total_amount)
@@ -80,8 +82,9 @@ class STRBatchEngine:
             threat_level = str(alert.get("threat_level", "CRITICAL"))
             notes = ET.SubElement(report_el, "ComplianceJustification")
             ET.SubElement(notes, "RuleTriggered").text = rule_name
-            ET.SubElement(notes, "Narrative").text = (
-                f"Automated STR filing record for alert {alert['id']} triggered by {rule_name} (threat={threat_level})."
+            approved_narrative = str(alert.get("sar_narrative") or "").strip()
+            ET.SubElement(notes, "Narrative").text = approved_narrative or (
+                f"STR filing record for alert {alert['id']} triggered by {rule_name} (threat={threat_level})."
             )
 
         total_amount_usd = exact_total_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -99,18 +102,29 @@ class STRBatchEngine:
         and seals them into an STR batch package.
         """
         async with get_async_db_conn(tenant_id=tenant_id) as conn:
-            # Query pending un-batched alerts with row-level lock to prevent concurrent double-batching
+            # Audit CRIT-07 / C3: Only batch CLOSED_SAR alerts with NO existing FinCEN tracking ID AND
+            # an APPROVED SAR draft verified by two distinct officers (Four-Eyes SoD).
             rows = await conn.fetch(
                 """
                 SELECT a.id, a.threat_level, a.rule_name,
                        t.amount, t.currency,
                        COALESCE(t.amount_base_usd, t.amount) AS amount_base_usd,
-                       s.account_number AS sender_acc, r.account_number AS receiver_acc
+                       s.account_number AS sender_acc, r.account_number AS receiver_acc,
+                       sd.narrative AS sar_narrative
                 FROM alerts a
                 JOIN transactions t ON a.transaction_id = t.id
                 JOIN accounts s ON t.sender_account_id = s.id
                 JOIN accounts r ON t.receiver_account_id = r.id
-                WHERE a.status = 'CLOSED_SAR' AND a.str_batch_id IS NULL
+                JOIN sar_drafts sd ON sd.alert_id = a.id
+                  AND sd.tenant_id = a.tenant_id
+                  AND sd.status = 'APPROVED'
+                  AND sd.drafted_by IS NOT NULL
+                  AND sd.reviewed_by IS NOT NULL
+                  AND sd.drafted_by <> sd.reviewed_by
+                  AND (sd.last_modified_by IS NULL OR sd.last_modified_by <> sd.reviewed_by)
+                WHERE a.status = 'CLOSED_SAR'
+                  AND a.str_batch_id IS NULL
+                  AND a.fincen_tracking_id IS NULL
                 ORDER BY a.id ASC
                 FOR UPDATE OF a SKIP LOCKED;
                 """

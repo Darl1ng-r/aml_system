@@ -1243,8 +1243,12 @@ async def export_alerts_csv(
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):
-    """Exports PostgreSQL compliance alerts audit ledger as streamed CSV (CWE-1236 safe)."""
+    """Exports PostgreSQL compliance alerts audit ledger as streamed CSV (CWE-1236 safe & role-masked)."""
+    from services.masking import MASKED_ROLES, mask_account_number
+
     tenant_id = enforce_tenant_data_scope(current_user)
+    caller_role = str(current_user.get("role") or "")
+    must_mask = caller_role in MASKED_ROLES
 
     async def stream_csv_rows():
         try:
@@ -1272,9 +1276,15 @@ async def export_alerts_csv(
             async for rows in iter_alert_export_chunks_repo(
                 tenant_id=tenant_id,
                 chunk_size=1000,
+                max_rows=25_000,
                 read_conn_factory=get_async_db_read_conn,
             ):
                 for row in rows:
+                    raw_sender = row["sender"]
+                    raw_receiver = row["receiver"]
+                    out_sender = mask_account_number(str(raw_sender)) if (must_mask and raw_sender) else raw_sender
+                    out_receiver = mask_account_number(str(raw_receiver)) if (must_mask and raw_receiver) else raw_receiver
+                    ts_val = row["created_at"]
                     writer.writerow(
                         [
                             sanitize_csv_cell(str(row["id"])),
@@ -1282,11 +1292,11 @@ async def export_alerts_csv(
                             f"{round(float(row['ai_risk_score'] or 0) * 100, 1)}%",
                             sanitize_csv_cell(row["rule_name"]),
                             sanitize_csv_cell(row["status"]),
-                            row["created_at"].isoformat(),
-                            str(row["amount"]),
-                            sanitize_csv_cell(row["currency"]),
-                            sanitize_csv_cell(row["sender"]),
-                            sanitize_csv_cell(row["receiver"]),
+                            ts_val.isoformat() if hasattr(ts_val, "isoformat") else str(ts_val or ""),
+                            str(row["amount"] if row["amount"] is not None else ""),
+                            sanitize_csv_cell(row["currency"] or ""),
+                            sanitize_csv_cell(out_sender or ""),
+                            sanitize_csv_cell(out_receiver or ""),
                             sanitize_csv_cell(row["assignee"]),
                         ]
                     )
@@ -1298,10 +1308,13 @@ async def export_alerts_csv(
             raise
 
     filename = f"aml_alerts_audit_export_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}.csv"
+    resp_headers = {"Content-Disposition": f"attachment; filename={filename}"}
+    if must_mask:
+        resp_headers["X-PII-Masked"] = "true"
     return StreamingResponse(
         stream_csv_rows(),
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
+        headers=resp_headers,
     )
 
 

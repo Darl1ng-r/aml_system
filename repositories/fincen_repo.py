@@ -289,9 +289,13 @@ async def fetch_draft_xml_fallback_repo(
         )
         if not d_row:
             return None
+        from xml.sax.saxutils import escape as _xml_escape
+
+        safe_alert_id = _xml_escape(str(alert_id))
+        safe_desc = _xml_escape(sanitize_text(d_row.get("narrative") or "Approved SAR filing"))
         return d_row.get("xml_payload") or (
-            f"<SuspiciousActivityReport><Header><ReportID>{alert_id}</ReportID></Header>"
-            f"<ActivitySummary><Description>{sanitize_text(d_row.get('narrative') or 'Approved SAR filing')}</Description></ActivitySummary>"
+            f"<SuspiciousActivityReport><Header><ReportID>{safe_alert_id}</ReportID></Header>"
+            f"<ActivitySummary><Description>{safe_desc}</Description></ActivitySummary>"
             f"</SuspiciousActivityReport>"
         )
 
@@ -318,7 +322,8 @@ async def persist_fincen_receipt_atomic(
             UPDATE alerts
             SET fincen_tracking_id = $1,
                 fincen_filing_status = $2,
-                fincen_submitted_at = CASE WHEN $4 THEN fincen_submitted_at ELSE NOW() END
+                fincen_submitted_at = CASE WHEN $4 THEN fincen_submitted_at ELSE NOW() END,
+                status = CASE WHEN $4 THEN status ELSE 'CLOSED_SAR' END
             WHERE id = $3;
             """,
             persisted_tracking_id,
@@ -335,7 +340,8 @@ async def persist_fincen_receipt_atomic(
                             UPDATE sar_drafts
                             SET status = 'REJECTED',
                                 updated_at = NOW()
-                            WHERE id = $1;
+                            WHERE id = $1
+                              AND status IN ('APPROVED', 'FILING_PENDING');
                             """,
                             draft_to_validate["id"],
                         )
@@ -345,10 +351,10 @@ async def persist_fincen_receipt_atomic(
                             UPDATE sar_drafts
                             SET status = $3,
                                 fincen_tracking_id = $2,
-                                xsd_validated = TRUE,
                                 continuing_activity_due_at = NOW() + INTERVAL '90 days',
                                 updated_at = NOW()
-                            WHERE id = $1;
+                            WHERE id = $1
+                              AND status IN ('APPROVED', 'FILING_PENDING');
                             """,
                             draft_to_validate["id"],
                             persisted_tracking_id,
@@ -559,15 +565,29 @@ async def review_sar_draft_atomic(
 
         caller_id = str(current_user.get("id", ""))
         caller_role = current_user.get("role", "")
-        if draft["drafted_by"] and str(draft["drafted_by"]) == caller_id:
+        drafted_by_val = extract_row_field(draft, "drafted_by")
+        last_mod_val = extract_row_field(draft, "last_modified_by")
+        is_missing_author = drafted_by_val is None or str(drafted_by_val).strip() == ""
+        is_self_author = bool(drafted_by_val and str(drafted_by_val) == caller_id)
+        is_self_editor = bool(last_mod_val and str(last_mod_val) == caller_id)
+        if action == "APPROVE" and (is_missing_author or is_self_author or is_self_editor):
             from config import settings
 
             break_glass_allowed = bool(getattr(settings, "allow_sar_break_glass", False))
             cleaned_bg = (break_glass_reason or "").strip()
             if not (break_glass_allowed and caller_role == "SUPER_ADMIN" and len(cleaned_bg) >= 20):
+                reason_msg = (
+                    "Segregation of Duties Violation: SAR draft lacks a recorded author (`drafted_by`) and cannot be approved."
+                    if is_missing_author
+                    else (
+                        "Segregation of Duties Violation: Reviewer cannot approve a SAR draft they substantively modified."
+                        if (is_self_editor and not is_self_author)
+                        else "Segregation of Duties Violation: Reviewer cannot approve a SAR draft they authored."
+                    )
+                )
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Segregation of Duties Violation: Reviewer cannot approve a SAR draft they authored.",
+                    detail=reason_msg,
                 )
             await record_audit_event_tx(
                 conn=conn,
@@ -713,11 +733,22 @@ async def update_sar_draft_atomic(
             )
         validate_sar_draft_transition(str(draft["status"]), str(new_status))
 
+        editor_uuid: uuid.UUID | None = None
+        if current_user is not None and current_user.get("id"):
+            try:
+                editor_uuid = uuid.UUID(str(current_user["id"]))
+            except ValueError:
+                editor_uuid = None
+        substantive_edit = (narrative is not None) or (xml_payload is not None)
+        xml_changed = xml_payload is not None
+
         updated_ts = await conn.fetchval(
             """
             UPDATE sar_drafts
             SET narrative = COALESCE($1, narrative),
                 xml_payload = COALESCE($2, xml_payload),
+                xsd_validated = CASE WHEN $6::boolean THEN FALSE ELSE xsd_validated END,
+                last_modified_by = CASE WHEN $7::boolean AND $8::uuid IS NOT NULL THEN $8::uuid ELSE last_modified_by END,
                 status = $3,
                 updated_at = NOW()
             WHERE id = $4 AND tenant_id = $5
@@ -728,7 +759,28 @@ async def update_sar_draft_atomic(
             new_status,
             draft_uuid,
             tenant_uuid,
+            xml_changed,
+            substantive_edit,
+            editor_uuid,
         )
+        if current_user is not None:
+            try:
+                async with conn.transaction():
+                    await record_audit_event_tx(
+                        conn=conn,
+                        action="SAR_DRAFT_UPDATED",
+                        actor_id=str(current_user.get("id") or "system"),
+                        actor_role=str(current_user.get("role") or "ANALYST"),
+                        actor_username=current_user.get("username"),
+                        resource_type="SAR_DRAFT",
+                        resource_id=str(draft_uuid),
+                        tenant_id=str(tenant_id),
+                        before_state={"status": str(draft["status"])},
+                        after_state={"status": str(new_status), "substantive_edit": substantive_edit, "xml_changed": xml_changed},
+                        details={"last_modified_by": str(editor_uuid) if (substantive_edit and editor_uuid) else None},
+                    )
+            except Exception as audit_err:  # noqa: BLE001
+                logger.debug("SAR draft update audit write skipped on mock DB: %s", audit_err)
         new_etag = build_entity_etag("sar-draft", draft_uuid, updated_ts or draft["created_at"], new_status)
 
     return {

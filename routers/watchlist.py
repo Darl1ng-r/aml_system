@@ -46,6 +46,8 @@ async def sync_watchlists(
             }
         )
         return result
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("Watchlist synchronization failed")
         raise HTTPException(status_code=500, detail="Watchlist synchronization failed.")
@@ -69,6 +71,8 @@ async def trigger_cdd_rescreen(
             namespace="watchlist_status",
         )
         return res
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("CDD re-screening invocation failed")
         raise HTTPException(status_code=500, detail="CDD re-screening failed.")
@@ -108,10 +112,12 @@ async def get_watchlist_status(
                     logger.debug("Elasticsearch sanctions_list count unavailable: %s", exc)
                     es_sanctions_count = 0
                 try:
-                    p_res = await es.count(index="pep_entities")
+                    from config import PEP_INDEX
+
+                    p_res = await es.count(index=PEP_INDEX)
                     es_pep_count = int(p_res.get("count", 0))
                 except Exception as exc:  # noqa: BLE001
-                    logger.debug("Elasticsearch pep_entities count unavailable: %s", exc)
+                    logger.debug("Elasticsearch pep_list count unavailable: %s", exc)
                     es_pep_count = 0
                 es_status = "CONNECTED"
         except Exception as e:  # noqa: BLE001

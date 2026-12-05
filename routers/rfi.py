@@ -137,6 +137,19 @@ async def create_case_rfi(
             "note": "Share this one-time link securely with the Customer or RM; the token is not retrievable again.",
         }
 
+    def _redact_rfi_one_time_token(body: Any) -> Any:
+        # Audit CRIT-04 / C-01: Never persist plaintext one-time RFI bearer token in Redis or PostgreSQL idempotency_records
+        if not isinstance(body, dict):
+            return body
+        sanitized = dict(body)
+        sanitized.pop("rfi_token", None)
+        sanitized["rfi_token_redacted"] = True
+        raw_url = str(sanitized.get("portal_url") or "")
+        if "/rfi/" in raw_url:
+            sanitized["portal_url"] = raw_url.split("/rfi/", 1)[0] + "/rfi/[REDACTED]"
+        sanitized["note"] = "Idempotent replay: the one-time RFI link was issued only on the initial creation response."
+        return sanitized
+
     return await run_idempotent_operation(
         request=request,
         tenant_id=str(tenant_id),
@@ -145,6 +158,7 @@ async def create_case_rfi(
         handler=_execute_create,
         success_status_code=status.HTTP_201_CREATED,
         required=True,
+        cache_response_sanitizer=_redact_rfi_one_time_token,
     )
 
 

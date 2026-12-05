@@ -363,8 +363,13 @@ class Settings(BaseSettings):
                 "CRITICAL: EMAIL_TRANSPORT='log' is strictly forbidden in hardened environments! "
                 "Configure EMAIL_TRANSPORT='smtp' or 'http'."
             )
-        if transport == "smtp" and not (self.smtp_host or "").strip():
-            raise ValueError("CRITICAL: SMTP_HOST must be configured when EMAIL_TRANSPORT='smtp'!")
+        if transport == "smtp":
+            if not (self.smtp_host or "").strip():
+                raise ValueError("CRITICAL: SMTP_HOST must be configured when EMAIL_TRANSPORT='smtp'!")
+            if not self.smtp_use_tls and int(self.smtp_port) != 465:
+                raise ValueError(
+                    "CRITICAL: SMTP_USE_TLS=false is forbidden on non-465 ports in hardened environments!"
+                )
         if transport == "http":
             api_url = (self.email_http_api_url or "").strip().lower()
             if not api_url.startswith("https://") or "localhost" in api_url or "127.0.0.1" in api_url:
@@ -372,11 +377,10 @@ class Settings(BaseSettings):
                     "CRITICAL: EMAIL_HTTP_API_URL must be an explicit HTTPS endpoint when EMAIL_TRANSPORT='http'!"
                 )
 
-        # Enforce in-transit TLS in production: reject explicit ENABLE_TLS=false, fail-secure True when omitted
-        if self.is_production:
-            if "enable_tls" in self.model_fields_set and not self.enable_tls:
-                raise ValueError("CRITICAL: ENABLE_TLS=false is forbidden in production environment!")
-            self.enable_tls = True
+        # Enforce in-transit TLS across ALL hardened environments (production & staging; Audit H-10)
+        if "enable_tls" in self.model_fields_set and not self.enable_tls:
+            raise ValueError("CRITICAL: ENABLE_TLS=false is forbidden in hardened environments!")
+        self.enable_tls = True
 
         # Enforce Secure cookies across all hardened environments (production & staging)
         if "cookie_secure" in self.model_fields_set and not self.cookie_secure:
@@ -412,12 +416,7 @@ POSTGRES_PASSWORD = (
 )
 _PG_USER_ENC = quote_plus(POSTGRES_USER)
 _PG_PASS_ENC = quote_plus(POSTGRES_PASSWORD)
-if settings.enable_tls and (settings.strict_mtls or settings.tls_ca_cert):
-    _PG_SSL_SUFFIX = "?sslmode=verify-full"
-elif settings.enable_tls:
-    _PG_SSL_SUFFIX = "?sslmode=require"
-else:
-    _PG_SSL_SUFFIX = ""
+_PG_SSL_SUFFIX = "?sslmode=verify-full" if settings.enable_tls else ""
 POSTGRES_URL = f"postgresql://{_PG_USER_ENC}:{_PG_PASS_ENC}@{POSTGRES_HOST}:{POSTGRES_PORT}/{POSTGRES_DB}{_PG_SSL_SUFFIX}"
 POSTGRES_REPLICA_URL = f"postgresql://{_PG_USER_ENC}:{_PG_PASS_ENC}@{POSTGRES_REPLICA_HOST}:{POSTGRES_REPLICA_PORT}/{POSTGRES_DB}{_PG_SSL_SUFFIX}"
 

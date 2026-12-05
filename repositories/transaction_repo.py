@@ -245,7 +245,8 @@ async def fetch_rule_evaluation_snapshot(
 
                 tax_id_blind = compute_blind_index(
                     tax_id_clean,
-                    context=f"accounts.tax_id:{tenant_id or ''}",
+                    tenant_id=str(tenant_id) if tenant_id else None,
+                    context="tax_id",
                 )
 
             row = await conn.fetchrow(
@@ -428,13 +429,16 @@ async def _verify_concurrency_lock(conn: Any, sender_id: Any, receiver_id: Any) 
         return
 
     locked_accounts = await conn.fetch(
-        "SELECT id, status FROM accounts WHERE id IN ($1, $2) ORDER BY id ASC FOR UPDATE;",
+        "SELECT id, status, erased_at FROM accounts WHERE id IN ($1, $2) ORDER BY id ASC FOR UPDATE;",
         sender_id,
         receiver_id,
     )
+    blocked_statuses = ("FROZEN", "CIP_PENDING", "EDD_REQUIRED", "HELD_FOR_REVIEW", "CLOSED", "ERASED")
     for acc in (locked_accounts or []):
+        if _row_val(acc, "erased_at") is not None:
+            raise ConcurrentAccountBlockError(str(_row_val(acc, "id", "")), "ERASED")
         st = str(_row_val(acc, "status", "ACTIVE")).upper()
-        if st in ("FROZEN", "CIP_PENDING"):
+        if st in blocked_statuses:
             raise ConcurrentAccountBlockError(str(_row_val(acc, "id", "")), st)
 
 
@@ -466,6 +470,23 @@ async def _evaluate_and_persist_ctr_tx(
     prior_24h_sub_cash: Decimal | None = None
     prior_24h_sub_count: int | None = None
     try:
+        # Audit H-13: Serialize concurrent cross-account cash transactions for the same customer_id
+        # under READ COMMITTED using a transaction-scoped advisory lock (31 CFR §1010.313).
+        await _run_in_savepoint(
+            conn,
+            lambda: conn.execute(
+                """
+                SELECT pg_advisory_xact_lock(
+                    hashtextextended(
+                        $1 || ':' || COALESCE((SELECT customer_id::text FROM accounts WHERE id = $2), $2::text),
+                        0
+                    )
+                );
+                """,
+                str(tenant_id or ""),
+                sender_id,
+            ),
+        )
         rolling_cash_row = await _run_in_savepoint(
             conn,
             lambda: conn.fetchrow(

@@ -245,6 +245,29 @@ def decrypt_pii(
     raise DecryptionError("PII decryption failed: authentication tag mismatch or wrong key.") from last_err
 
 
+def decrypt_secret_with_aad(
+    ciphertext_b64: str | None,
+    *,
+    tenant_id: str | None = None,
+    aad: str,
+    allow_legacy_unbound: bool = True,
+) -> str | None:
+    """
+    Decrypts an AES-256-GCM secret binding strict context AAD (`{tenant_id}:{table}:{col}`).
+    When `allow_legacy_unbound=True`, falls back to `aad=None` ONLY for pre-047 rows
+    originally encrypted without AAD — any ciphertext encrypted with a DIFFERENT AAD
+    still fails GCM authentication tag verification and raises `DecryptionError`.
+    """
+    if not ciphertext_b64:
+        return ciphertext_b64
+    try:
+        return decrypt_pii(ciphertext_b64, tenant_id=tenant_id, aad=aad)
+    except DecryptionError:
+        if not allow_legacy_unbound:
+            raise
+        return decrypt_pii(ciphertext_b64, tenant_id=tenant_id, aad=None)
+
+
 def needs_reencryption(
     ciphertext_b64: str | None,
     tenant_id: str | None = None,

@@ -161,6 +161,18 @@ def _is_pii_key(key_lower: str) -> bool:
             "acc_num",
             "tax_id",
             "ssn",
+            "national_id",
+            "government_id",
+            "citizen_id",
+            "passport_id",
+            "personal_id",
+            "iban",
+            "tin",
+            "ein",
+            "routing",
+            "card_number",
+            "credit_card",
+            "drivers_license",
             "registration",
             "bic",
             "email",
@@ -186,10 +198,26 @@ def _mask_scalar_field(key_lower: str, val: str) -> str:
         return mask_dob(val)
     if "ip_address" in key_lower or key_lower == "actor_ip":
         return mask_ip(val)
-    if any(x in key_lower for x in ("address", "passport")):
+    if any(
+        x in key_lower
+        for x in (
+            "address",
+            "passport",
+            "tax_id",
+            "ssn",
+            "national_id",
+            "government_id",
+            "citizen_id",
+            "personal_id",
+            "drivers_license",
+            "registration",
+            "tin",
+            "ein",
+        )
+    ):
         return mask_string(val, show_start=2, show_end=2)
-    if any(x in key_lower for x in ("tax_id", "ssn", "registration")):
-        return mask_string(val, show_start=2, show_end=2)
+    if any(x in key_lower for x in ("iban", "card_number", "credit_card", "routing")):
+        return mask_account_number(val)
     if "bic" in key_lower:
         return mask_string(val, show_start=4, show_end=0)
     if any(x in key_lower for x in ("account", "acc_num")):
@@ -273,15 +301,33 @@ class PIIMaskingMiddleware:
                 total_bytes += len(chunk)
 
                 if total_bytes > MAX_MASKABLE_JSON_BYTES:
-                    # Streaming response exceeds buffer cap; flush safely without OOM
+                    # Fail CLOSED for masked roles: never flush unmasked PII over 4 MiB (Audit H-01 / F-04)
                     passthrough = True
                     buffering = False
-                    assert start_message is not None
-                    await send(start_message)
-                    for prev in body_chunks:
-                        await send({"type": "http.response.body", "body": prev, "more_body": True})
                     body_chunks.clear()
-                    await send(message)
+                    err_body = json.dumps(
+                        {
+                            "detail": (
+                                "Response exceeds maximum PII-masking buffer (4 MiB). "
+                                "Apply narrower filters, pagination limits, or streaming export."
+                            ),
+                            "error_code": "PII_MASKING_PAYLOAD_TOO_LARGE",
+                        },
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                    await send(
+                        {
+                            "type": "http.response.start",
+                            "status": 413,
+                            "headers": [
+                                (b"content-type", b"application/json"),
+                                (b"content-length", str(len(err_body)).encode("ascii")),
+                                (b"cache-control", b"no-store"),
+                                (b"x-pii-masked", b"true"),
+                            ],
+                        }
+                    )
+                    await send({"type": "http.response.body", "body": err_body, "more_body": False})
                     return
 
                 if chunk:
@@ -302,7 +348,25 @@ class PIIMaskingMiddleware:
                             headers["X-PII-Masked"] = "true"
                             headers["Content-Length"] = str(len(final_body))
                         except Exception as mask_err:  # noqa: BLE001
-                            logger.debug("JSON PII masking skipped on unparseable body: %s", mask_err)
+                            logger.error("JSON PII masking failed on 2xx response (fail-closed): %s", mask_err)
+                            err_body = json.dumps(
+                                {"detail": "Unable to apply mandatory PII masking to response."},
+                                separators=(",", ":"),
+                            ).encode("utf-8")
+                            await send(
+                                {
+                                    "type": "http.response.start",
+                                    "status": 500,
+                                    "headers": [
+                                        (b"content-type", b"application/json"),
+                                        (b"content-length", str(len(err_body)).encode("ascii")),
+                                        (b"cache-control", b"no-store"),
+                                        (b"x-pii-masked", b"true"),
+                                    ],
+                                }
+                            )
+                            await send({"type": "http.response.body", "body": err_body, "more_body": False})
+                            return
                     await send(start_message)
                     await send({"type": "http.response.body", "body": final_body, "more_body": False})
                 return

@@ -43,6 +43,9 @@ async def generate_str_batch(
     _rate_limit=Depends(RateLimiter(limit=5, window=60)),
 ):
     """Compiles all pending un-batched CLOSED_SAR alerts into an official STR batch container."""
+    from services.abac import enforce_step_up_auth
+
+    await enforce_step_up_auth(current_user)
     tenant_id = enforce_tenant_data_scope(current_user)
 
     async def _execute_generate():
@@ -101,6 +104,9 @@ async def list_str_batches(
     """Lists all compiled regulatory STR batches with status and record counts (tenant-scoped)."""
     from database.pagination import extract_next_cursor
 
+    from services.abac import enforce_step_up_auth
+
+    await enforce_step_up_auth(current_user)
     tenant_id = enforce_tenant_data_scope(current_user)
     try:
         rows = await list_str_batches_repo(
@@ -145,10 +151,13 @@ async def list_str_batches(
 @router.get("/{batch_id}/download")
 async def download_str_batch(
     batch_id: str,
-    current_user: dict = Depends(RoleChecker(["ADMIN", "MLRO", "ANALYST", "AUDITOR"])),
+    current_user: dict = Depends(RoleChecker(["ADMIN", "MLRO", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=15, window=60)),
 ):
     """Streams the XML batch container for filing upload (tenant-scoped)."""
+    from services.abac import enforce_step_up_auth
+
+    await enforce_step_up_auth(current_user)
     tenant_id = enforce_tenant_data_scope(current_user)
     try:
         xml_payload = await fetch_str_batch_xml_repo(
@@ -189,6 +198,9 @@ async def transmit_str_batch(
     Electronically transmits the full compiled STR batch package via a 3-phase Saga (T-05)
     under mandatory `Idempotency-Key` enforcement.
     """
+    from services.abac import enforce_step_up_auth
+
+    await enforce_step_up_auth(current_user)
     tenant_id = enforce_tenant_data_scope(current_user)
 
     async def _execute_transmit():

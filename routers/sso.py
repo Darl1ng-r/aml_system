@@ -41,7 +41,7 @@ from services.auth import (
     create_refresh_token,
     enforce_tenant_data_scope,
 )
-from services.encryption import DecryptionError, decrypt_pii, encrypt_pii
+from services.encryption import DecryptionError, decrypt_secret_with_aad, encrypt_pii
 from services.rate_limiter import RateLimiter
 from services.siem_forwarder import validate_siem_destination_url
 from services.sso import (
@@ -148,7 +148,14 @@ async def create_sso_provider(
         if str(role).upper().strip() not in ALLOWED_SSO_ROLES:
             raise HTTPException(status_code=400, detail=f"Invalid mapped role '{role}' for group '{grp}'.")
 
-    enc_secret = (encrypt_pii(payload.client_secret, tenant_id=str(tenant_id)) or "") if payload.client_secret else ""
+    enc_secret = (
+        encrypt_pii(
+            payload.client_secret,
+            tenant_id=str(tenant_id),
+            aad=f"{tenant_id}:sso_providers:client_secret_enc",
+        )
+        or ""
+    ) if payload.client_secret else ""
     safe_name = sanitize_text(payload.provider_name)
 
     pid = await create_sso_provider_repo(
@@ -375,7 +382,11 @@ async def sso_callback(
     client_secret = ""
     if provider.get("client_secret_enc"):
         try:
-            client_secret = decrypt_pii(provider["client_secret_enc"], tenant_id=tenant_id) or ""
+            client_secret = decrypt_secret_with_aad(
+                provider["client_secret_enc"],
+                tenant_id=tenant_id,
+                aad=f"{tenant_id}:sso_providers:client_secret_enc",
+            ) or ""
         except (DecryptionError, RuntimeError, ValueError, TypeError):
             logger.error("Failed to decrypt OIDC client_secret for provider %s", provider_id)
             raise HTTPException(

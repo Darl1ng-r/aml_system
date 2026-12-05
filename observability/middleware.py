@@ -45,6 +45,8 @@ user_role_var: contextvars.ContextVar[str] = contextvars.ContextVar(
 
 _UUID_REGEX = re.compile(r"/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _NUMERIC_ID_REGEX = re.compile(r"/\d+")
+_OPAQUE_TOKEN_SEG_REGEX = re.compile(r"/(?:rfi|aud)_[^/]+")
+_RFI_OR_ROOM_TOKEN_PATH_REGEX = re.compile(r"(/(?:rfi|api/v1/rfi/public|api/v1/audit/rooms)/)[^/]+")
 _CORRELATION_ID_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 
 _EXTENDED_TIMEOUT_MARKERS = (
@@ -53,6 +55,8 @@ _EXTENDED_TIMEOUT_MARKERS = (
     "/backtest",
     "/network",
     "/watchlist/sync",
+    "/fincen",
+    "/events",
 )
 
 
@@ -83,6 +87,8 @@ def _normalize_scope_path(scope: Scope) -> str:
     if route and hasattr(route, "path"):
         return route.path
     path = scope.get("path") or ""
+    path = _RFI_OR_ROOM_TOKEN_PATH_REGEX.sub(r"\1{token}", path)
+    path = _OPAQUE_TOKEN_SEG_REGEX.sub("/{token}", path)
     path = _UUID_REGEX.sub("/{id}", path)
     path = _NUMERIC_ID_REGEX.sub("/{id}", path)
     return path

@@ -22,7 +22,7 @@ from typing import Any
 from config import settings
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from services.auth import ALLOWED_M2M_SCOPES
-from services.encryption import decrypt_pii, encrypt_pii
+from services.encryption import decrypt_secret_with_aad, encrypt_pii
 from services.request_signing import generate_request_signing_secret
 
 logger = logging.getLogger("aml.api_keys")
@@ -101,7 +101,11 @@ async def generate_api_key(
     hashed_secret = hash_api_secret(secret)
 
     signing_secret = generate_request_signing_secret()
-    signing_secret_enc = encrypt_pii(signing_secret, tenant_id=str(tenant_id))
+    signing_secret_enc = encrypt_pii(
+        signing_secret,
+        tenant_id=str(tenant_id),
+        aad=f"{tenant_id}:api_keys:signing_secret_enc",
+    )
 
     tenant_uuid = uuid.UUID(str(tenant_id))
     creator_uuid = uuid.UUID(str(created_by)) if created_by else None
@@ -226,7 +230,11 @@ async def rotate_api_key(
     hashed_secret = hash_api_secret(secret)
 
     signing_secret = generate_request_signing_secret()
-    signing_secret_enc = encrypt_pii(signing_secret, tenant_id=str(tenant_id))
+    signing_secret_enc = encrypt_pii(
+        signing_secret,
+        tenant_id=str(tenant_id),
+        aad=f"{tenant_id}:api_keys:signing_secret_enc",
+    )
 
     async with get_async_db_conn(tenant_id=tenant_id) as conn:
         old = await conn.fetchrow(
@@ -342,7 +350,11 @@ async def verify_api_key(raw_key: str) -> dict[str, Any] | None:
             enc_sig = row.get("signing_secret_enc") if hasattr(row, "get") else None
             if enc_sig:
                 try:
-                    signing_secret_plain = decrypt_pii(str(enc_sig), tenant_id=resolved_tenant_id)
+                    signing_secret_plain = decrypt_secret_with_aad(
+                        str(enc_sig),
+                        tenant_id=resolved_tenant_id,
+                        aad=f"{resolved_tenant_id}:api_keys:signing_secret_enc",
+                    )
                 except Exception as dec_err:  # noqa: BLE001
                     logger.warning("Failed to decrypt API key signing_secret for prefix %s: %s", prefix, dec_err)
 

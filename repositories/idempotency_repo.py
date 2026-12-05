@@ -55,45 +55,51 @@ async def try_reserve_db_idempotency(
 
     try:
         async with get_async_db_conn(tenant_id=str(tenant_uuid)) as conn:
-            # 1. Attempt atomic fresh insert
-            inserted = await conn.fetchval(
-                """
-                INSERT INTO idempotency_records (
-                    tenant_id, scope, idempotency_key, request_hash, status, expires_at
+            # Bounded retry loop handles the race where a concurrent writer rolled back/released
+            # between INSERT ON CONFLICT DO NOTHING and SELECT ... FOR UPDATE (Audit CRIT-10 / C-2).
+            row = None
+            for _attempt in range(3):
+                inserted = await conn.fetchval(
+                    """
+                    INSERT INTO idempotency_records (
+                        tenant_id, scope, idempotency_key, request_hash, status, expires_at
+                    )
+                    VALUES (
+                        $1::uuid, $2, $3, $4, 'IN_FLIGHT',
+                        NOW() + ($5 * INTERVAL '1 second')
+                    )
+                    ON CONFLICT (tenant_id, scope, idempotency_key) DO NOTHING
+                    RETURNING idempotency_key;
+                    """,
+                    tenant_uuid,
+                    norm_scope,
+                    norm_key,
+                    req_hash,
+                    int(max(60, ttl_seconds)),
                 )
-                VALUES (
-                    $1::uuid, $2, $3, $4, 'IN_FLIGHT',
-                    NOW() + ($5 * INTERVAL '1 second')
-                )
-                ON CONFLICT (tenant_id, scope, idempotency_key) DO NOTHING
-                RETURNING idempotency_key;
-                """,
-                tenant_uuid,
-                norm_scope,
-                norm_key,
-                req_hash,
-                int(max(60, ttl_seconds)),
-            )
-            if inserted is not None:
-                return "RESERVED", None
+                if inserted is not None:
+                    return "RESERVED", None
 
-            # 2. Conflict — inspect existing row under row lock to handle expiry or replay cleanly
-            row = await conn.fetchrow(
-                """
-                SELECT request_hash, status, response_status, response_body,
-                       (expires_at <= NOW()) AS is_expired
-                FROM idempotency_records
-                WHERE tenant_id = $1::uuid
-                  AND scope = $2
-                  AND idempotency_key = $3
-                FOR UPDATE;
-                """,
-                tenant_uuid,
-                norm_scope,
-                norm_key,
-            )
+                row = await conn.fetchrow(
+                    """
+                    SELECT request_hash, status, response_status, response_body,
+                           (expires_at <= NOW()) AS is_expired
+                    FROM idempotency_records
+                    WHERE tenant_id = $1::uuid
+                      AND scope = $2
+                      AND idempotency_key = $3
+                    FOR UPDATE;
+                    """,
+                    tenant_uuid,
+                    norm_scope,
+                    norm_key,
+                )
+                if row is not None:
+                    break
+
             if not row:
-                return "RESERVED", None
+                # Could not atomically insert or observe a row after 3 attempts; treat as contention
+                return "IN_FLIGHT", None
 
             if bool(row["is_expired"]):
                 await conn.execute(
@@ -179,10 +185,12 @@ async def complete_db_idempotency(
                 )
                 ON CONFLICT (tenant_id, scope, idempotency_key) DO UPDATE SET
                     status = 'COMPLETED',
+                    request_hash = COALESCE(NULLIF(idempotency_records.request_hash, ''), EXCLUDED.request_hash),
                     response_status = EXCLUDED.response_status,
                     response_body = EXCLUDED.response_body,
                     updated_at = NOW(),
-                    expires_at = EXCLUDED.expires_at;
+                    expires_at = EXCLUDED.expires_at
+                WHERE idempotency_records.status = 'IN_FLIGHT';
                 """,
                 tenant_uuid,
                 norm_scope,

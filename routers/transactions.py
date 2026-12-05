@@ -550,8 +550,11 @@ async def export_transactions_ndjson(
 ):
     """Streams tenant transactions as constant-memory Newline-Delimited JSON (NDJSON) via keyset pagination."""
     from repositories.transaction_repo import iter_transactions_ndjson_chunks_repo
+    from services.masking import MASKED_ROLES, mask_pii_data
 
     user_tenant_id = enforce_tenant_data_scope(current_user)
+    caller_role = str(current_user.get("role") or "")
+    must_mask = caller_role in MASKED_ROLES
     stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
 
     async def _ndjson_stream():
@@ -564,38 +567,38 @@ async def export_transactions_ndjson(
             lines: list[str] = []
             for r in chunk:
                 ts_val = r["timestamp"]
-                lines.append(
-                    json.dumps(
-                        {
-                            "id": str(r["id"]),
-                            "amount": str(r["amount"]),
-                            "currency": r["currency"],
-                            "amount_base_usd": str(r["amount_base_usd"]) if r["amount_base_usd"] is not None else None,
-                            "fx_rate_applied": str(r["fx_rate_applied"]) if r["fx_rate_applied"] is not None else None,
-                            "status": r["status"],
-                            "timestamp": ts_val.isoformat() if hasattr(ts_val, "isoformat") else str(ts_val),
-                            "country": r["country"],
-                            "channel": r["channel"],
-                            "sender_account": r["sender_account"],
-                            "sender_name": r["sender_name"],
-                            "receiver_account": r["receiver_account"],
-                            "receiver_name": r["receiver_name"],
-                        },
-                        separators=(",", ":"),
-                    )
-                    + "\n"
-                )
+                rec = {
+                    "id": str(r["id"]),
+                    "amount": str(r["amount"]),
+                    "currency": r["currency"],
+                    "amount_base_usd": str(r["amount_base_usd"]) if r["amount_base_usd"] is not None else None,
+                    "fx_rate_applied": str(r["fx_rate_applied"]) if r["fx_rate_applied"] is not None else None,
+                    "status": r["status"],
+                    "timestamp": ts_val.isoformat() if hasattr(ts_val, "isoformat") else str(ts_val),
+                    "country": r["country"],
+                    "channel": r["channel"],
+                    "sender_account": r["sender_account"],
+                    "sender_name": r["sender_name"],
+                    "receiver_account": r["receiver_account"],
+                    "receiver_name": r["receiver_name"],
+                }
+                if must_mask:
+                    rec = mask_pii_data(rec, role=caller_role)
+                lines.append(json.dumps(rec, separators=(",", ":")) + "\n")
             if lines:
                 yield "".join(lines)
 
+    resp_headers = {
+        "Content-Disposition": f"attachment; filename=transactions_export_{stamp}.ndjson",
+        "Cache-Control": "no-store",
+        "X-Accel-Buffering": "no",
+    }
+    if must_mask:
+        resp_headers["X-PII-Masked"] = "true"
     return StreamingResponse(
         _ndjson_stream(),
         media_type="application/x-ndjson",
-        headers={
-            "Content-Disposition": f"attachment; filename=transactions_export_{stamp}.ndjson",
-            "Cache-Control": "no-store",
-            "X-Accel-Buffering": "no",
-        },
+        headers=resp_headers,
     )
 
 

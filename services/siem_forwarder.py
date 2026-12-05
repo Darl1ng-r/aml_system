@@ -283,7 +283,7 @@ class SiemForwarderService:
         """Internal-only loader returning tenant SIEM config plus decrypted auth_token."""
         try:
             from database.postgres import get_async_db_read_conn
-            from services.encryption import decrypt_pii
+            from services.encryption import decrypt_secret_with_aad
             async with get_async_db_read_conn(tenant_id=tenant_id) as conn:
                 row = await conn.fetchrow(
                     """
@@ -296,7 +296,11 @@ class SiemForwarderService:
                 if row:
                     token_plain = ""
                     if row["auth_token_enc"]:
-                        token_plain = decrypt_pii(row["auth_token_enc"], tenant_id=str(tenant_id)) or ""
+                        token_plain = decrypt_secret_with_aad(
+                            row["auth_token_enc"],
+                            tenant_id=str(tenant_id),
+                            aad=f"{tenant_id}:siem_configs:auth_token_enc",
+                        ) or ""
                     return {
                         "enabled": bool(row["enabled"]),
                         "destination_url": row["destination_url"] or "",
@@ -329,7 +333,11 @@ class SiemForwarderService:
 
         from database.postgres import get_async_db_conn
         from services.encryption import encrypt_pii
-        enc_token = encrypt_pii(auth_token, tenant_id=str(tenant_id)) if auth_token else ""
+        enc_token = (
+            encrypt_pii(auth_token, tenant_id=str(tenant_id), aad=f"{tenant_id}:siem_configs:auth_token_enc")
+            if auth_token
+            else ""
+        )
         async with get_async_db_conn(tenant_id=tenant_id) as conn:
             await conn.execute(
                 """
@@ -402,7 +410,7 @@ async def dispatch_siem_outbox_event(event: dict[str, Any]) -> tuple[bool, str |
 
     try:
         from database.postgres import get_async_db_conn
-        from services.encryption import decrypt_pii
+        from services.encryption import decrypt_secret_with_aad
         async with get_async_db_conn(tenant_id=str(tenant_id)) as conn:
             cfg = await conn.fetchrow(
                 """
@@ -426,7 +434,11 @@ async def dispatch_siem_outbox_event(event: dict[str, Any]) -> tuple[bool, str |
     token_plain = ""
     if cfg.get("auth_token_enc"):
         try:
-            token_plain = decrypt_pii(cfg["auth_token_enc"], tenant_id=str(tenant_id)) or ""
+            token_plain = decrypt_secret_with_aad(
+                cfg["auth_token_enc"],
+                tenant_id=str(tenant_id),
+                aad=f"{tenant_id}:siem_configs:auth_token_enc",
+            ) or ""
         except Exception as dec_err:  # noqa: BLE001
             return False, f"Failed to decrypt SIEM auth token: {dec_err}"
 

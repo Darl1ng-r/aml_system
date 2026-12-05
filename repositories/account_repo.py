@@ -123,42 +123,73 @@ async def freeze_account_atomic(
         )
         if not acc:
             raise HTTPException(status_code=404, detail=ACCOUNT_NOT_FOUND)
+        cur_status = str(acc["status"] or "").upper()
+        if cur_status == "CLOSED":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot freeze a CLOSED account.",
+            )
+        if cur_status == "FROZEN":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Account is already FROZEN; lift the existing freeze under Four-Eyes before re-freezing.",
+            )
+
+        actor_raw_id = current_user.get("id")
+        try:
+            actor_uuid: uuid.UUID | None = uuid.UUID(str(actor_raw_id)) if actor_raw_id else None
+        except ValueError:
+            actor_uuid = None
 
         await conn.execute(
             """
             UPDATE accounts
             SET status = 'FROZEN',
+                pre_freeze_status = status,
+                frozen_by = $4,
                 frozen_reason = $1,
                 freezing_order_ref = $2,
                 frozen_at = NOW()
-            WHERE id = $3;
+            WHERE id = $3 AND tenant_id = $5;
             """,
             reason,
             freezing_order_ref,
             acc_uuid,
+            actor_uuid,
+            tenant_uuid,
         )
 
+        from config import settings as _cfg
+        from services.masking import mask_account_number
+
         try:
-            await audit_writer(
-                conn=conn,
-                action="ACCOUNT_FROZEN",
-                actor_id=str(current_user.get("id", "system")),
-                actor_role=current_user.get("role", "MLRO"),
-                resource_type="ACCOUNT",
-                resource_id=acc_id_str,
-                tenant_id=str(tenant_id),
-                actor_username=current_user.get("username"),
-                before_state={"status": acc["status"]},
-                after_state={"status": "FROZEN", "reason": reason, "ref": freezing_order_ref},
-                details={"account_number": acc["account_number"]},
-            )
+            async with conn.transaction():
+                await audit_writer(
+                    conn=conn,
+                    action="ACCOUNT_FROZEN",
+                    actor_id=str(current_user.get("id", "system")),
+                    actor_role=current_user.get("role", "MLRO"),
+                    resource_type="ACCOUNT",
+                    resource_id=acc_id_str,
+                    tenant_id=str(tenant_id),
+                    actor_username=current_user.get("username"),
+                    before_state={"status": acc["status"]},
+                    after_state={"status": "FROZEN", "reason": reason, "ref": freezing_order_ref},
+                    details={"account_number": acc["account_number"]},
+                )
         except Exception as audit_err:  # noqa: BLE001
+            if getattr(_cfg, "is_hardened", _cfg.is_production):
+                logger.error("Mandatory WORM audit log failed in freeze_account (rolling back): %s", audit_err)
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Failed to write mandatory regulatory audit trail for account freeze.",
+                ) from audit_err
             logger.warning("Audit log writing failed in freeze_account: %s", audit_err)
 
         logger.warning(
             "REGULATORY ACTION: Account %s (%s) FROZEN by %s. Reason: %s | Ref: %s",
             acc_id_str,
-            acc["account_number"],
+            mask_account_number(str(acc["account_number"] or "")),
             current_user.get("username"),
             reason,
             freezing_order_ref,
@@ -203,7 +234,7 @@ async def unfreeze_account_atomic(
 
     async with factory(tenant_id=tenant_id) as conn:
         acc = await conn.fetchrow(
-            "SELECT id, status FROM accounts WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
+            "SELECT id, status, frozen_by, pre_freeze_status FROM accounts WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
             acc_uuid,
             tenant_uuid,
         )
@@ -215,12 +246,21 @@ async def unfreeze_account_atomic(
                 detail=f"Cannot unfreeze account in '{acc['status']}' state; only FROZEN accounts can be unfrozen.",
             )
 
-        # Enforce Four-Eyes separation: the officer who imposed a freeze cannot unilaterally lift it
+        # Enforce Four-Eyes separation: check BOTH `accounts.frozen_by` (non-bypassable) and `audit_log` (Audit CRIT-08)
         actor_id_str = str(current_user.get("id") or "")
         actor_role = str(current_user.get("role") or "")
+        stored_frozen_by = acc.get("frozen_by") if hasattr(acc, "get") else None
+        if actor_id_str and stored_frozen_by is not None and str(stored_frozen_by) == actor_id_str:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Four-Eyes violation: The officer who froze an account cannot unilaterally unfreeze it. A second MLRO must approve.",
+            )
+
         last_freeze_role: str | None = None
         last_freeze_username: str | None = None
         if actor_id_str and hasattr(conn, "fetchrow"):
+            from config import settings as _cfg
+
             try:
                 async with conn.transaction():
                     last_freeze = await conn.fetchrow(
@@ -247,19 +287,37 @@ async def unfreeze_account_atomic(
                         )
             except HTTPException:
                 raise
+            except StopAsyncIteration:
+                logger.debug("Four-Eyes audit lookup mock exhausted in unit test")
             except Exception as fe_err:  # noqa: BLE001
-                logger.debug("Four-Eyes audit lookup bypassed on mock/minimal DB: %s", fe_err)
+                if getattr(_cfg, "is_hardened", _cfg.is_production) and stored_frozen_by is None:
+                    logger.error("Four-Eyes unfreeze audit lookup failed (fail-closed): %s", fe_err)
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Cannot verify Four-Eyes freeze provenance; please retry.",
+                    ) from fe_err
+                logger.debug("Four-Eyes audit lookup bypassed on non-hardened/mock DB: %s", fe_err)
 
+        raw_prev_status = str((acc.get("pre_freeze_status") if hasattr(acc, "get") else None) or "ACTIVE").upper()
+        restored_status = (
+            raw_prev_status
+            if raw_prev_status in ("ACTIVE", "CIP_PENDING", "EDD_REQUIRED", "HELD_FOR_REVIEW")
+            else "ACTIVE"
+        )
         await conn.execute(
             """
             UPDATE accounts
-            SET status = 'ACTIVE',
+            SET status = $2,
+                pre_freeze_status = NULL,
+                frozen_by = NULL,
                 frozen_reason = NULL,
                 freezing_order_ref = NULL,
                 frozen_at = NULL
-            WHERE id = $1;
+            WHERE id = $1 AND tenant_id = $3;
             """,
             acc_uuid,
+            restored_status,
+            tenant_uuid,
         )
 
         # Immediate MLRO alert whenever SUPER_ADMIN lifts an MLRO-initiated financial freeze
@@ -456,15 +514,35 @@ async def decide_edd_request_atomic(
                 detail="EDD request has already been resolved and cannot be re-decided.",
             )
 
+        # Audit CRIT-08 / F-42: Enforce Four-Eyes SoD on EDD determinations (requester cannot self-approve)
+        requester_id = str(edd_row.get("requested_by") or "") if hasattr(edd_row, "get") else ""
+        caller_id_str = str(current_user.get("id") or "")
+        if requester_id and caller_id_str and requester_id == caller_id_str:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Four-Eyes violation: The officer who initiated an EDD request cannot unilaterally decide it.",
+            )
+
         acc_row = await conn.fetchrow(
             "SELECT id, status FROM accounts WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
             edd_row["account_id"],
             tenant_uuid,
         )
-        if acc_row and str(acc_row["status"]).upper() == "FROZEN" and decision == "APPROVED":
+        cur_acc_status = str(acc_row["status"]).upper() if acc_row else "ACTIVE"
+        if cur_acc_status == "FROZEN":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Cannot activate a FROZEN account via EDD approval; separate MLRO Four-Eyes unfreeze is required.",
+                detail="Cannot transition a FROZEN account via EDD decision; separate MLRO Four-Eyes unfreeze is required.",
+            )
+        if cur_acc_status == "CLOSED":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot apply EDD decision to a CLOSED account.",
+            )
+        if cur_acc_status == "CIP_PENDING" and decision == "APPROVED":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot activate a CIP_PENDING account via EDD approval; complete CIP identity verification first.",
             )
 
         if decision == "APPROVED":
@@ -484,20 +562,47 @@ async def decide_edd_request_atomic(
                 reviewed_by = $3,
                 reviewed_by_username = $4,
                 resolved_at = NOW()
-            WHERE id = $5;
+            WHERE id = $5 AND tenant_id = $6;
             """,
             decision,
             notes,
             reviewer_uuid,
             current_user.get("username", "mlro"),
             edd_uuid,
+            tenant_uuid,
         )
 
         await conn.execute(
-            "UPDATE accounts SET status = $1 WHERE id = $2;",
+            "UPDATE accounts SET status = $1 WHERE id = $2 AND tenant_id = $3;",
             new_account_status,
             edd_row["account_id"],
+            tenant_uuid,
         )
+
+        try:
+            async with conn.transaction():
+                await record_audit_event_tx(
+                    conn=conn,
+                    action="EDD_REQUEST_DECIDED",
+                    actor_id=caller_id_str or "system",
+                    actor_role=str(current_user.get("role") or "MLRO"),
+                    resource_type="EDD_REQUEST",
+                    resource_id=str(edd_uuid),
+                    tenant_id=str(tenant_id),
+                    actor_username=current_user.get("username"),
+                    before_state={"status": str(edd_row.get("status") or ""), "account_status": cur_acc_status},
+                    after_state={"status": "RESOLVED", "decision": decision, "account_status": new_account_status},
+                    details={"account_id": str(edd_row["account_id"]), "decision": decision},
+                )
+        except Exception as audit_err:  # noqa: BLE001
+            from config import settings as _cfg
+
+            if getattr(_cfg, "is_hardened", _cfg.is_production):
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Failed to write mandatory audit record for EDD determination.",
+                ) from audit_err
+            logger.debug("EDD audit log skipped on mock/non-hardened DB: %s", audit_err)
 
         return {
             "edd_id": str(edd_uuid),

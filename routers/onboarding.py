@@ -218,20 +218,30 @@ async def _persist_neo4j_corporate_graph(
             reg_num=payload.registration_number,
         )
 
+        from services.encryption import compute_blind_index, encrypt_pii
+
         for ubo in payload.ubos:
+            tax_hash = compute_blind_index(ubo.tax_id, tenant_id=tid, context="tax_id")
+            tax_enc = encrypt_pii(
+                ubo.tax_id,
+                tenant_id=tid,
+                aad=f"{tid}:neo4j:person:tax_id",
+            )
             await session.run(
                 """
-                MERGE (p:Person {tax_id: $tax_id, tenant_id: $tenant_id})
-                ON CREATE SET p.name = $name
+                MERGE (p:Person {tax_id_hash: $tax_id_hash, tenant_id: $tenant_id})
+                ON CREATE SET p.name = $name, p.tax_id_enc = $tax_id_enc
+                ON MATCH SET p.tax_id_enc = $tax_id_enc
                 WITH p
                 MATCH (c:Company {registration_number: $reg_num, tenant_id: $tenant_id})
                 MERGE (p)-[:OWNS_UBO {percentage: $percentage, tenant_id: $tenant_id}]->(c)
                 """,
-                tax_id=ubo.tax_id,
+                tax_id_hash=tax_hash,
+                tax_id_enc=tax_enc,
                 tenant_id=tid,
                 name=ubo.name,
                 reg_num=payload.registration_number,
-                percentage=ubo.ownership_percentage,
+                percentage=float(ubo.ownership_percentage),
             )
 
 

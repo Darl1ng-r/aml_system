@@ -21,14 +21,22 @@ from typing import Any
 
 from observability.middleware import correlation_id_var, tenant_id_var, user_id_var
 
-# Sensitive keys and regex patterns for compliance PII/credential scrubbing
+# Sensitive keys and regex patterns for compliance PII/credential scrubbing (Audit H-14)
 SENSITIVE_KEY_PATTERNS = {
     "password", "secret", "token", "access_token", "refresh_token",
-    "api_key", "apikey", "authorization", "ssn", "tax_id", "cvv",
-    "narrative", "sar_narrative", "cookie", "set-cookie",
+    "api_key", "apikey", "x_api_key", "authorization", "ssn", "tax_id", "cvv",
+    "narrative", "sar_narrative", "cookie", "set_cookie", "set-cookie",
+    "email", "dob", "date_of_birth", "phone", "address", "passport",
+    "iban", "account_number", "recovery_code", "recovery_codes", "private_key",
+    "signing_secret", "client_secret", "mfa_secret",
 }
-BEARER_TOKEN_REGEX = re.compile(r"(Bearer\s+)[-a-z0-9_.]+", re.IGNORECASE)
+BEARER_TOKEN_REGEX = re.compile(r"(Bearer\s+)[-A-Za-z0-9_.+/=]+", re.IGNORECASE)
+BASIC_AUTH_REGEX = re.compile(r"(Basic\s+)[A-Za-z0-9+/=]{6,}", re.IGNORECASE)
 JWT_TOKEN_REGEX = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
+APP_TOKEN_REGEX = re.compile(r"\b(?:rfi|aud)_[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{8,}\b|\baml_live_[A-Za-z0-9_-]{12,}\b|\bwhsec_[A-Za-z0-9_-]{12,}\b")
+QUERY_SECRET_REGEX = re.compile(r"([?&](?:token|secret|api_key|apikey|password|access_token|refresh_token|code)=)[^&\s#]+", re.IGNORECASE)
+URL_USERINFO_REGEX = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@")
+PEM_BLOCK_REGEX = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----")
 PASSWORD_URI_REGEX = re.compile(r"((?:pass" + r"word)=)[^&\s]+", re.IGNORECASE)
 ACCOUNT_NUM_REGEX = re.compile(r"\b(ACC_[A-Za-z0-9]{2,4})[A-Za-z0-9]+([A-Za-z0-9]{4})\b")
 IBAN_REGEX = re.compile(r"\b([A-Z]{2}\d{2})[A-Z0-9]{8,24}([A-Z0-9]{4})\b")
@@ -37,11 +45,16 @@ CREDIT_CARD_REGEX = re.compile(r"\b(?:\d{4}[-\s]?){3}(\d{4})\b")
 
 
 def mask_sensitive_text(text: str) -> str:
-    """Masks secrets, JWTs, credentials, IBANs, SSNs, and account numbers from logs and tracebacks."""
+    """Masks secrets, JWTs, bearer/app tokens, URL creds, PEM keys, IBANs, SSNs, and account numbers."""
     if not isinstance(text, str):
         return text
+    text = PEM_BLOCK_REGEX.sub("[REDACTED_PRIVATE_KEY]", text)
     text = BEARER_TOKEN_REGEX.sub(r"\1[REDACTED]", text)
+    text = BASIC_AUTH_REGEX.sub(r"\1[REDACTED]", text)
     text = JWT_TOKEN_REGEX.sub("[REDACTED_JWT]", text)
+    text = APP_TOKEN_REGEX.sub("[REDACTED_TOKEN]", text)
+    text = URL_USERINFO_REGEX.sub(r"\1\2:[REDACTED]@", text)
+    text = QUERY_SECRET_REGEX.sub(r"\1[REDACTED]", text)
     text = PASSWORD_URI_REGEX.sub(r"\1[REDACTED]", text)
     text = ACCOUNT_NUM_REGEX.sub(r"\1****\2", text)
     text = IBAN_REGEX.sub(r"\1********\2", text)
@@ -51,7 +64,7 @@ def mask_sensitive_text(text: str) -> str:
 
 
 def sentry_before_send_scrubber(event: Any, hint: Any = None) -> Any:
-    """Sentry before_send hook stripping PII, IBANs, SSNs, JWTs, cookies, and SAR narratives."""
+    """Sentry before_send hook stripping PII, IBANs, SSNs, JWTs, cookies, URLs, query strings, user PII, and narratives."""
     if not isinstance(event, dict):
         return event
     if "request" in event and isinstance(event["request"], dict):
@@ -60,6 +73,15 @@ def sentry_before_send_scrubber(event: Any, hint: Any = None) -> Any:
             event["request"]["headers"] = mask_dict_data(event["request"]["headers"])
         if "data" in event["request"]:
             event["request"]["data"] = mask_dict_data(event["request"]["data"])
+        if "url" in event["request"] and isinstance(event["request"]["url"], str):
+            event["request"]["url"] = mask_sensitive_text(event["request"]["url"])
+        if "query_string" in event["request"]:
+            qs = event["request"]["query_string"]
+            event["request"]["query_string"] = mask_sensitive_text(qs) if isinstance(qs, str) else mask_dict_data(qs)
+    if "user" in event and isinstance(event["user"], dict):
+        event["user"] = {
+            k: v for k, v in event["user"].items() if str(k).lower() in ("id", "tenant_id", "role")
+        }
     if "extra" in event:
         event["extra"] = mask_dict_data(event["extra"])
     if "breadcrumbs" in event:
@@ -76,7 +98,7 @@ def mask_dict_data(data: Any) -> Any:
     if isinstance(data, dict):
         masked = {}
         for k, v in data.items():
-            k_lower = str(k).lower()
+            k_lower = str(k).lower().replace("-", "_")
             if any(s in k_lower for s in SENSITIVE_KEY_PATTERNS):
                 masked[k] = "[REDACTED]"
             else:

@@ -31,6 +31,8 @@ from repositories.auth_repo import (
     change_user_password_atomic,
     check_username_exists_repo,
     consume_auth_action_token_atomic,
+    consume_email_token_and_verify_atomic,
+    consume_reset_token_and_update_password_atomic,
     create_auth_action_token_repo,
     create_local_user_repo,
     create_user_session_repo,
@@ -388,7 +390,14 @@ async def _process_supabase_login_success(
     app_metadata = user.get("app_metadata") or {}
     role = app_metadata.get("role", "L1_ANALYST")
     username = email.split("@")[0]
-    tenant_id = app_metadata.get("tenant_id", "00000000-0000-0000-0000-000000000001")
+    tenant_id = app_metadata.get("tenant_id")
+    if not tenant_id:
+        logger.warning("Supabase login rejected: missing server-assigned app_metadata.tenant_id")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Account is not assigned to an authorized tenant.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     hashed_pw = await asyncio.to_thread(hash_password, form_data.password)
     is_mfa_enabled, token_version = await upsert_supabase_login_user_atomic(
@@ -992,7 +1001,7 @@ async def provision(
 
     log_audit_event(
         event_type="USER_PROVISION",
-        actor_id=str(current_user.get("sub", "")),
+        actor_id=str(current_user.get("id", "")),
         actor_role=caller_role,
         action="PROVISION",
         resource_type="USER",
@@ -1685,14 +1694,41 @@ class MFADisableRequest(StrictBaseModel):
     code: str = Field(..., min_length=6, max_length=32)
 
 
-def _decrypt_mfa_secret(raw_secret: str, tenant_id: str | None = None) -> str:
+def _mfa_secret_aad(tenant_id: str | None, user_id: str | None = None) -> str:
+    if user_id:
+        return f"{tenant_id or ''}:users:{user_id}:mfa_secret"
+    return f"{tenant_id or ''}:users:mfa_secret"
+
+
+def _decrypt_mfa_secret(
+    raw_secret: str,
+    tenant_id: str | None = None,
+    user_id: str | None = None,
+) -> str:
     if not raw_secret:
         return ""
-    if str(raw_secret).startswith("enc:v1:"):
-        from services.encryption import decrypt_pii
+    raw_str = str(raw_secret)
+    if raw_str.startswith("enc:v1:"):
+        from services.encryption import DecryptionError, decrypt_pii
 
-        return decrypt_pii(raw_secret, tenant_id=tenant_id) or ""
-    return raw_secret
+        candidates: list[str | None] = []
+        if user_id:
+            candidates.append(_mfa_secret_aad(tenant_id, user_id))
+        candidates.append(_mfa_secret_aad(tenant_id, None))
+        candidates.append(None)  # Legacy pre-047 ciphertext without AAD (never matches AAD-bound ciphertexts)
+        last_err: Exception | None = None
+        for cand_aad in candidates:
+            try:
+                return decrypt_pii(raw_str, tenant_id=tenant_id, aad=cand_aad) or ""
+            except DecryptionError as exc:
+                last_err = exc
+        if last_err is not None:
+            raise last_err
+        return ""
+    # Fail closed on plaintext mfa_secret in hardened environments (Audit H-05)
+    if getattr(settings, "is_hardened", settings.is_production):
+        raise ValueError("Unencrypted MFA secret rejected in hardened environment.")
+    return raw_str
 
 
 @router.post("/mfa/setup", summary="Initiate MFA setup and receive secret & recovery codes")
@@ -1702,6 +1738,8 @@ async def mfa_setup(
     _rate_limit=Depends(RateLimiter(limit=10, window=300)),
 ):
     from database.redis_db import get_async_redis_client
+    from services.abac import enforce_step_up_auth
+    from services.encryption import encrypt_pii
     from services.mfa import generate_recovery_codes, generate_totp_secret, get_totp_uri, verify_totp_code
 
     user_id = str(current_user["id"])
@@ -1735,7 +1773,11 @@ async def mfa_setup(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Incorrect password. Cannot re-enroll MFA.",
                 )
-            existing_secret = _decrypt_mfa_secret(row.get("mfa_secret") or "", tenant_id=tenant_id or None)
+            existing_secret = _decrypt_mfa_secret(
+                row.get("mfa_secret") or "",
+                tenant_id=tenant_id or None,
+                user_id=user_id,
+            )
             if not provided_code or not verify_totp_code(existing_secret, provided_code):
                 if username:
                     await record_failed_login(username, tenant_id=tenant_id or None, reason="mfa_reenroll_bad_code")
@@ -1743,6 +1785,29 @@ async def mfa_setup(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Valid current 6-digit authenticator code is required to replace active MFA.",
                 )
+            # Prevent TOTP replay inside the 90s skew window during re-enrollment (Audit F-08)
+            replay_key = f"mfa:totp_consumed:{user_id}:{hashlib.sha256(str(provided_code).strip().encode()).hexdigest()}"
+            claimed = await redis.set(replay_key, "1", ex=90, nx=True)
+            if claimed is False:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Authenticator code has already been used. Wait for the next code.",
+                )
+        else:
+            # First-time enrollment: require current password verification OR fresh interactive auth_time (Audit F-08)
+            provided_pw = body.password if body else None
+            stored_pw_hash = row.get("password_hash") if (row and (isinstance(row, dict) or hasattr(row, "keys"))) else None
+            if provided_pw and stored_pw_hash and not str(stored_pw_hash).startswith("sso_managed:"):
+                pw_ok = await asyncio.to_thread(verify_password, provided_pw, stored_pw_hash)
+                if not pw_ok:
+                    if username:
+                        await record_failed_login(username, tenant_id=tenant_id or None, reason="mfa_setup_bad_password")
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Incorrect password. Cannot initiate MFA setup.",
+                    )
+            else:
+                await enforce_step_up_auth(current_user, require_mfa=False)
     except HTTPException:
         raise
     except Exception as db_err:  # noqa: BLE001
@@ -1758,7 +1823,10 @@ async def mfa_setup(
     otpauth_uri = get_totp_uri(secret, username=username)
     plain_codes, hashed_codes = generate_recovery_codes()
 
-    setup_data = {"secret": secret, "hashed_codes": hashed_codes}
+    # Store pending TOTP secret encrypted with AES-256-GCM + context AAD in Redis (Audit H-05)
+    pending_aad = f"{tenant_id}:redis:mfa_pending:{user_id}"
+    encrypted_pending_secret = encrypt_pii(secret, tenant_id=tenant_id or None, aad=pending_aad)
+    setup_data = {"secret_enc": encrypted_pending_secret, "hashed_codes": hashed_codes}
     await redis.setex(f"mfa:pending:{user_id}", 600, json.dumps(setup_data))
 
     return {
@@ -1778,7 +1846,8 @@ async def mfa_enable(
     _rate_limit=Depends(RateLimiter(limit=10, window=300)),
 ):
     from database.redis_db import get_async_redis_client
-    from services.encryption import encrypt_pii
+    from services.abac import enforce_step_up_auth
+    from services.encryption import decrypt_pii, encrypt_pii
     from services.mfa import verify_totp_code
 
     user_id = str(current_user["id"])
@@ -1789,18 +1858,46 @@ async def mfa_enable(
     if not redis:
         raise HTTPException(status_code=503, detail="Cache unavailable for MFA confirmation.")
 
+    # Require password verification (when supplied) OR fresh interactive auth_time so a stale stolen
+    # session cannot enroll an attacker TOTP device and forge a fresh auth_time (Audit F-08).
+    password_verified = False
+    if body.password:
+        u_state = await fetch_user_mfa_state_repo(user_id=user_id, tenant_id=tenant_id or None)
+        stored_hash = u_state.get("password_hash") if (u_state and (isinstance(u_state, dict) or hasattr(u_state, "keys"))) else None
+        if not stored_hash or not await asyncio.to_thread(verify_password, body.password, stored_hash):
+            if username:
+                await record_failed_login(username, tenant_id=tenant_id or None, reason="mfa_enable_bad_password")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password. Cannot enable MFA.")
+        password_verified = True
+    else:
+        await enforce_step_up_auth(current_user, require_mfa=False)
+
     pending_raw = await redis.get(f"mfa:pending:{user_id}")
     if not pending_raw:
         raise HTTPException(status_code=400, detail="MFA setup has expired or was not initiated. Call /mfa/setup first.")
 
     pending_data = json.loads(pending_raw)
-    secret = pending_data["secret"]
+    if pending_data.get("secret_enc"):
+        pending_aad = f"{tenant_id}:redis:mfa_pending:{user_id}"
+        secret = decrypt_pii(pending_data["secret_enc"], tenant_id=tenant_id or None, aad=pending_aad) or ""
+    elif not getattr(settings, "is_hardened", settings.is_production) and pending_data.get("secret"):
+        secret = str(pending_data["secret"])
+    else:
+        raise HTTPException(status_code=400, detail="Pending MFA enrollment state is invalid; restart /mfa/setup.")
     hashed_codes = pending_data["hashed_codes"]
 
     if not verify_totp_code(secret, body.code):
         raise HTTPException(status_code=400, detail="Invalid 6-digit verification code. Please check your authenticator app.")
 
-    encrypted_secret = encrypt_pii(secret, tenant_id=tenant_id or None)
+    # Consume TOTP code against 90s replay window (Audit F-08)
+    replay_key = f"mfa:totp_consumed:{user_id}:{hashlib.sha256(str(body.code).strip().encode()).hexdigest()}"
+    await redis.set(replay_key, "1", ex=90, nx=True)
+
+    encrypted_secret = encrypt_pii(
+        secret,
+        tenant_id=tenant_id or None,
+        aad=_mfa_secret_aad(tenant_id or None, user_id),
+    )
     if not encrypted_secret:
         raise HTTPException(status_code=500, detail="Failed to encrypt MFA secret.")
     new_ver = await enable_user_mfa_repo(
@@ -1817,10 +1914,16 @@ async def mfa_enable(
     except Exception as exc:  # noqa: BLE001
         logger.debug("Pre-MFA session cleanup skipped: %s", exc)
 
-    # Rotate current browser session onto bumped token_version so pre-MFA sessions are invalidated
+    # Rotate current browser session onto bumped token_version; preserve original auth_time unless
+    # interactive password was just verified, and mark mfa_verified=True since TOTP just succeeded.
     family_id = f"fam_{uuid.uuid4().hex}"
-    auth_time_dt = datetime.now(UTC)
-    auth_time_epoch = int(auth_time_dt.timestamp())
+    prior_auth = current_user.get("auth_time")
+    if password_verified or prior_auth is None:
+        auth_time_dt = datetime.now(UTC)
+        auth_time_epoch = int(auth_time_dt.timestamp())
+    else:
+        auth_time_epoch = int(prior_auth)
+        auth_time_dt = datetime.fromtimestamp(auth_time_epoch, tz=UTC)
     session_id = await _register_user_session_safe(
         request=request,
         user_id=user_id,
@@ -1839,6 +1942,7 @@ async def mfa_enable(
             "tenant_id": tenant_id,
             "token_version": new_ver,
             "auth_time": auth_time_epoch,
+            "mfa_verified": True,
             "sid": session_id,
         }
     )
@@ -1851,6 +1955,7 @@ async def mfa_enable(
             "token_version": new_ver,
             "family_id": family_id,
             "auth_time": auth_time_epoch,
+            "mfa_verified": True,
             "sid": session_id,
         }
     )
@@ -1945,7 +2050,9 @@ async def mfa_verify(
         ticket_key=ticket_key,
         attempts_key=attempts_key,
         max_attempts=MFA_MAX_TICKET_ATTEMPTS,
-        decrypt_secret_fn=_decrypt_mfa_secret,
+        decrypt_secret_fn=lambda raw, tenant_id=None: _decrypt_mfa_secret(
+            raw, tenant_id=tenant_id, user_id=user_id
+        ),
         verify_totp_or_recovery_fn=_verify_mfa_code_or_recovery,
         record_failed_login_fn=record_failed_login,
     )
@@ -2063,7 +2170,9 @@ async def mfa_disable(
         redis=redis,
         verify_password_fn=verify_password,
         record_failed_login_fn=record_failed_login,
-        decrypt_secret_fn=_decrypt_mfa_secret,
+        decrypt_secret_fn=lambda raw, tenant_id=None: _decrypt_mfa_secret(
+            raw, tenant_id=tenant_id, user_id=user_id
+        ),
         verify_totp_or_recovery_fn=_verify_mfa_code_or_recovery,
     )
 
@@ -2265,10 +2374,17 @@ async def request_password_reset(
         hashlib.pbkdf2_hmac("sha256", clean_id.encode("utf-8"), b"reset-timing-pad", 20_000)
         return {"detail": uniform_msg}
 
+    raw_email = str(user_row.get("email") or "").strip()
+    if not raw_email or "@" not in raw_email:
+        # Never fabricate an external `@aml.com` recipient when email is absent (Audit H9)
+        hashlib.pbkdf2_hmac("sha256", clean_id.encode("utf-8"), b"reset-timing-pad", 20_000)
+        logger.info("Password reset suppressed for user without registered email address.")
+        return {"detail": uniform_msg}
+
     raw_token = secrets.token_urlsafe(32)
     token_hash = _hash_token_for_key(raw_token)
     ttl_minutes = max(5, int(getattr(settings, "password_reset_token_ttl_minutes", 15)))
-    target_email = str(user_row.get("email") or f"{user_row['username']}@aml.com")
+    target_email = raw_email
     user_id = str(user_row["id"])
     tenant_id = str(user_row.get("tenant_id") or "00000000-0000-0000-0000-000000000001")
 
@@ -2326,21 +2442,22 @@ async def confirm_password_reset(
         )
 
     token_hash = _hash_token_for_key(payload.token.strip())
-    consumed = await consume_auth_action_token_atomic(token_hash=token_hash, purpose="PASSWORD_RESET")
-    if not consumed:
+    new_hash = await asyncio.to_thread(hash_password, payload.new_password)
+    reset_res = await consume_reset_token_and_update_password_atomic(
+        token_hash=token_hash,
+        new_password_hash=new_hash,
+    )
+    if not reset_res:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Password reset token is invalid, expired, or has already been used.",
         )
 
-    user_id = str(consumed["user_id"])
-    tenant_id = str(consumed["tenant_id"])
-    new_hash = await asyncio.to_thread(hash_password, payload.new_password)
-    new_ver, username, user_email = await update_user_password_atomic(
-        user_id=user_id,
-        tenant_id=tenant_id,
-        new_password_hash=new_hash,
-    )
+    user_id = reset_res["user_id"]
+    tenant_id = reset_res["tenant_id"]
+    new_ver = reset_res["token_version"]
+    username = reset_res["username"]
+    user_email = reset_res["email"]
     await _sync_token_version_redis(user_id, new_ver)
     if username:
         await reset_failed_logins(username)
@@ -2428,6 +2545,7 @@ async def change_password(
         auth_method="password_change",
         auth_time=auth_time_dt,
     )
+    preserve_mfa = bool(current_user.get("mfa_verified", False))
     new_access = create_access_token(
         {
             "sub": user_id,
@@ -2437,6 +2555,7 @@ async def change_password(
             "tenant_id": tenant_id,
             "token_version": new_ver,
             "auth_time": auth_time_epoch,
+            "mfa_verified": preserve_mfa,
             "sid": session_id,
         }
     )
@@ -2449,6 +2568,7 @@ async def change_password(
             "token_version": new_ver,
             "family_id": family_id,
             "auth_time": auth_time_epoch,
+            "mfa_verified": preserve_mfa,
             "sid": session_id,
         }
     )
@@ -2551,7 +2671,7 @@ async def confirm_email_verification(
     _rate_limit=Depends(RateLimiter(limit=10, window=900, fail_closed=True, ip_only=True)),
 ):
     token_hash = _hash_token_for_key(payload.token.strip())
-    consumed = await consume_auth_action_token_atomic(token_hash=token_hash, purpose="EMAIL_VERIFY")
+    consumed = await consume_email_token_and_verify_atomic(token_hash=token_hash)
     if not consumed:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -2560,8 +2680,6 @@ async def confirm_email_verification(
 
     user_id = str(consumed["user_id"])
     tenant_id = str(consumed["tenant_id"])
-    verified_email = str(consumed.get("target_email") or "") or None
-    await mark_user_email_verified_atomic(user_id=user_id, tenant_id=tenant_id, email=verified_email)
 
     log_audit_event(
         event_type="EMAIL_VERIFIED",

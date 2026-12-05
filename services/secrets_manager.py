@@ -421,7 +421,7 @@ def get_postgres_password() -> str:
 def _build_postgres_dsn(user: str, password: str, host: str, port: str, db: str) -> str:
     user_enc = quote_plus(str(user))
     pass_enc = quote_plus(str(password))
-    ssl_suffix = "?sslmode=require" if getattr(settings, "enable_tls", False) else ""
+    ssl_suffix = "?sslmode=verify-full" if getattr(settings, "enable_tls", False) else ""
     return f"postgresql://{user_enc}:{pass_enc}@{host}:{port}/{db}{ssl_suffix}"
 
 

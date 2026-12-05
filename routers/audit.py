@@ -119,7 +119,7 @@ async def list_audit_logs(
         else:
             has_more = (offset + len(rows)) < total_count
         items = [_serialize_audit_row(r) for r in rows]
-        next_cursor = extract_next_cursor(items, has_more=has_more, ts_field="timestamp", id_field="id")
+        next_cursor = extract_next_cursor(items, has_more=has_more, ts_field="created_at", id_field="id")
         if total_count >= 0:
             response.headers["X-Total-Count"] = str(total_count)
         if next_cursor:
@@ -249,8 +249,12 @@ async def export_audit_logs(
     current_user: dict = Depends(RoleChecker(["AUDITOR", "GLOBAL_AUDITOR", "ADMIN", "MLRO"])),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):
-    """Exports audit logs using constant-memory keyset streaming for CSV/NDJSON and signed checksums for JSON."""
+    """Exports audit logs using constant-memory keyset streaming for CSV/NDJSON and signed checksums."""
+    from services.masking import MASKED_ROLES, mask_ip, mask_pii_data
+
     tenant_id = enforce_tenant_data_scope(current_user)
+    caller_role = str(current_user.get("role") or "")
+    must_mask = caller_role in MASKED_ROLES
     timestamp_str = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     fmt = format.lower()
 
@@ -269,23 +273,29 @@ async def export_audit_logs(
                 "actor_id": r["actor_id"],
                 "actor_username": r["actor_username"],
                 "actor_role": r["actor_role"],
-                "actor_ip": r["actor_ip"],
+                "actor_ip": mask_ip(r["actor_ip"]) if (must_mask and r["actor_ip"]) else r["actor_ip"],
                 "action": r["action"],
                 "resource_type": r["resource_type"],
                 "resource_id": r["resource_id"],
-                "details": r["details"],
+                "details": mask_pii_data(r["details"], role=caller_role) if (must_mask and r["details"]) else r["details"],
             }
             for r in rows
         ]
-        body = json.dumps({"tenant_id": str(tenant_id), "exported_at": timestamp_str, "records": items}, indent=2)
+        payload_obj: dict[str, Any] = {"tenant_id": str(tenant_id), "exported_at": timestamp_str, "records": items}
+        if must_mask:
+            payload_obj = mask_pii_data(payload_obj, role=caller_role)
+        body = json.dumps(payload_obj, separators=(",", ":"), ensure_ascii=False)
         checksum = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        resp_headers = {
+            "Content-Disposition": f"attachment; filename=audit_export_{timestamp_str}.json",
+            "X-Audit-Checksum-SHA256": checksum,
+        }
+        if must_mask:
+            resp_headers["X-PII-Masked"] = "true"
         return Response(
             content=body,
             media_type="application/json",
-            headers={
-                "Content-Disposition": f"attachment; filename=audit_export_{timestamp_str}.json",
-                "X-Audit-Checksum-SHA256": checksum,
-            },
+            headers=resp_headers,
         )
 
     if fmt == "ndjson":
@@ -297,85 +307,130 @@ async def export_audit_logs(
                 resource_type=resource_type,
                 read_conn_factory=get_async_db_read_conn,
             ):
-                lines = [
-                    json.dumps(
-                        {
-                            "id": str(r["id"]),
-                            "created_at": r["created_at"].isoformat() if r["created_at"] else "",
-                            "actor_id": r["actor_id"],
-                            "actor_username": r["actor_username"],
-                            "actor_role": r["actor_role"],
-                            "actor_ip": r["actor_ip"],
-                            "action": r["action"],
-                            "resource_type": r["resource_type"],
-                            "resource_id": r["resource_id"],
-                            "details": r["details"],
-                        },
-                        separators=(",", ":"),
-                        default=str,
-                    )
-                    + "\n"
-                    for r in chunk
-                ]
+                lines = []
+                for r in chunk:
+                    rec = {
+                        "id": str(r["id"]),
+                        "created_at": r["created_at"].isoformat() if r["created_at"] else "",
+                        "actor_id": r["actor_id"],
+                        "actor_username": r["actor_username"],
+                        "actor_role": r["actor_role"],
+                        "actor_ip": r["actor_ip"],
+                        "action": r["action"],
+                        "resource_type": r["resource_type"],
+                        "resource_id": r["resource_id"],
+                        "details": r["details"],
+                    }
+                    if must_mask:
+                        rec = mask_pii_data(rec, role=caller_role)
+                    lines.append(json.dumps(rec, separators=(",", ":"), default=str) + "\n")
                 if lines:
                     yield "".join(lines)
 
+        nd_headers = {
+            "Content-Disposition": f"attachment; filename=audit_export_{timestamp_str}.ndjson",
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+        }
+        if must_mask:
+            nd_headers["X-PII-Masked"] = "true"
         return StreamingResponse(
             _ndjson_stream(),
             media_type="application/x-ndjson",
-            headers={
-                "Content-Disposition": f"attachment; filename=audit_export_{timestamp_str}.ndjson",
-                "Cache-Control": "no-store",
-                "X-Accel-Buffering": "no",
-            },
+            headers=nd_headers,
         )
 
     def _csv_safe(val: object) -> str:
         s = "" if val is None else str(val)
-        if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        stripped = s.lstrip(" ")
+        if (s and s[0] in ("=", "+", "-", "@", "\t", "\r", "\n")) or (
+            stripped and stripped[0] in ("=", "+", "-", "@")
+        ):
             return f"'{s}"
         return s
 
-    async def _csv_stream():
+    def _render_csv_rows(chunk_rows: list[Any]) -> str:
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow(["ID", "Timestamp", "Actor", "Role", "IP", "Action", "ResourceType", "ResourceID", "Details"])
-        yield buf.getvalue()
-        async for chunk in iter_audit_export_chunks_repo(
-            tenant_id=tenant_id,
-            actor=actor,
-            action=action,
-            resource_type=resource_type,
-            read_conn_factory=get_async_db_read_conn,
-        ):
-            buf = io.StringIO()
-            writer = csv.writer(buf)
-            for r in chunk:
-                ts = r["created_at"].isoformat() if r["created_at"] else ""
-                det = json.dumps(r["details"]) if r["details"] else ""
-                writer.writerow(
-                    [
-                        _csv_safe(str(r["id"])),
-                        _csv_safe(ts),
-                        _csv_safe(r["actor_username"] or r["actor_id"]),
-                        _csv_safe(r["actor_role"]),
-                        _csv_safe(r["actor_ip"]),
-                        _csv_safe(r["action"]),
-                        _csv_safe(r["resource_type"]),
-                        _csv_safe(r["resource_id"]),
-                        _csv_safe(det),
-                    ]
-                )
-            yield buf.getvalue()
+        for r in chunk_rows:
+            ts = r["created_at"].isoformat() if r["created_at"] else ""
+            raw_ip = r["actor_ip"]
+            out_ip = mask_ip(raw_ip) if (must_mask and raw_ip) else raw_ip
+            raw_det = r["details"]
+            if must_mask and raw_det:
+                if isinstance(raw_det, str):
+                    try:
+                        parsed_det = json.loads(raw_det)
+                        raw_det = mask_pii_data(parsed_det, role=caller_role)
+                    except (ValueError, TypeError):
+                        raw_det = "[REDACTED_AUDIT_DETAILS]"
+                else:
+                    raw_det = mask_pii_data(raw_det, role=caller_role)
+            det = json.dumps(raw_det, default=str) if raw_det else ""
+            writer.writerow(
+                [
+                    _csv_safe(str(r["id"])),
+                    _csv_safe(ts),
+                    _csv_safe(r["actor_username"] or r["actor_id"]),
+                    _csv_safe(r["actor_role"]),
+                    _csv_safe(out_ip),
+                    _csv_safe(r["action"]),
+                    _csv_safe(r["resource_type"]),
+                    _csv_safe(r["resource_id"]),
+                    _csv_safe(det),
+                ]
+            )
+        return buf.getvalue()
 
+    hdr_buf = io.StringIO()
+    csv.writer(hdr_buf).writerow(
+        ["ID", "Timestamp", "Actor", "Role", "IP", "Action", "ResourceType", "ResourceID", "Details"]
+    )
+    header_line = hdr_buf.getvalue()
+
+    # Peek up to 2 chunks so single-chunk exports (<=1000 rows) include deterministic X-Audit-Checksum-SHA256
+    # while large multi-chunk exports continue streaming in constant memory.
+    chunk_iter = iter_audit_export_chunks_repo(
+        tenant_id=tenant_id,
+        actor=actor,
+        action=action,
+        resource_type=resource_type,
+        read_conn_factory=get_async_db_read_conn,
+    )
+    first_chunk = await anext(chunk_iter, None)
+    second_chunk = await anext(chunk_iter, None) if first_chunk is not None else None
+
+    csv_headers = {
+        "Content-Disposition": f"attachment; filename=audit_export_{timestamp_str}.csv",
+        "Cache-Control": "no-store",
+        "X-Accel-Buffering": "no",
+    }
+    if must_mask:
+        csv_headers["X-PII-Masked"] = "true"
+
+    if second_chunk is None:
+        rendered = header_line + (_render_csv_rows(list(first_chunk)) if first_chunk else "")
+        csv_headers["X-Audit-Checksum-SHA256"] = hashlib.sha256(rendered.encode("utf-8")).hexdigest()
+
+        async def _single_chunk_stream():
+            yield rendered
+
+        return StreamingResponse(_single_chunk_stream(), media_type="text/csv", headers=csv_headers)
+
+    async def _csv_stream():
+        yield header_line
+        if first_chunk:
+            yield _render_csv_rows(list(first_chunk))
+        if second_chunk:
+            yield _render_csv_rows(list(second_chunk))
+        async for chunk in chunk_iter:
+            yield _render_csv_rows(list(chunk))
+
+    csv_headers["X-Audit-Stream-Mode"] = "chunked"
     return StreamingResponse(
         _csv_stream(),
         media_type="text/csv",
-        headers={
-            "Content-Disposition": f"attachment; filename=audit_export_{timestamp_str}.csv",
-            "Cache-Control": "no-store",
-            "X-Accel-Buffering": "no",
-        },
+        headers=csv_headers,
     )
 
 

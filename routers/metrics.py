@@ -72,21 +72,32 @@ class ConnectionManager:
     async def _send_local(self, message: dict, target_tenant_id: str | None = None):
         if not self.active_connections:
             return
+        from services.masking import MASKED_ROLES, mask_pii_data
+
         payload = json.dumps(message)
+        masked_payload_cache: str | None = None
         target = target_tenant_id or message.get("tenant_id")
         is_global = message.get("is_system_broadcast", False)
         disconnected = []
 
         for connection, info in self.active_connections.items():
-            is_overseer = info.get("role") in ["SUPER_ADMIN", "GLOBAL_AUDITOR"]
+            conn_role = str(info.get("role") or "")
+            is_overseer = conn_role in ["SUPER_ADMIN", "GLOBAL_AUDITOR"]
             if target:
                 if info.get("tenant_id") != str(target) and not is_overseer:
                     continue
             elif not is_global and not is_overseer:
                 continue
 
+            if conn_role in MASKED_ROLES:
+                if masked_payload_cache is None:
+                    masked_payload_cache = json.dumps(mask_pii_data(message, role=conn_role))
+                outbound = masked_payload_cache
+            else:
+                outbound = payload
+
             try:
-                await asyncio.wait_for(connection.send_text(payload), timeout=2.0)
+                await asyncio.wait_for(connection.send_text(outbound), timeout=2.0)
             except Exception as exc:  # noqa: BLE001
                 logger.debug("WebSocket send failed; marking connection disconnected: %s", exc)
                 disconnected.append(connection)
@@ -359,12 +370,14 @@ def _is_ws_origin_allowed(websocket: WebSocket) -> bool:
     if not origin:
         cookies = getattr(websocket, "cookies", None) or {}
         has_cookie = isinstance(cookies, dict) and bool(cookies.get("access_token"))
-        return not (settings.is_production and has_cookie)
+        return not (settings.is_hardened and has_cookie)
 
     raw_host = headers.get("host") if headers is not None else None
     host = raw_host.strip().lower() if isinstance(raw_host, str) else ""
-    if host and origin in (f"http://{host}", f"https://{host}"):
-        return True
+    if host:
+        allowed_self = (f"https://{host}",) if settings.is_hardened else (f"http://{host}", f"https://{host}")
+        if origin in allowed_self:
+            return True
 
     allowed = {o.strip().lower().rstrip("/") for o in settings.allowed_origins.split(",") if o.strip()}
     return origin in allowed
@@ -398,7 +411,7 @@ async def _authenticate_ws_connection(
             logger.warning("WebSocket ticket auth failed: %s", err)
         return None
 
-    if token and settings.is_production:
+    if token and settings.is_hardened:
         return None
 
     auth_token = websocket.cookies.get("access_token") or token
@@ -415,7 +428,13 @@ async def _authenticate_ws_connection(
         token_version = payload.get("token_version")
         if not user_id or not tenant_id or not role:
             return None
-        await _verify_token_version(str(user_id), token_version, tenant_id=str(tenant_id), jti=payload.get("jti"))
+        await _verify_token_version(
+            str(user_id),
+            token_version,
+            tenant_id=str(tenant_id),
+            jti=payload.get("jti"),
+            sid=payload.get("sid"),
+        )
         return str(user_id), str(tenant_id), str(role)
     except Exception as exc:  # noqa: BLE001
         logger.debug("WebSocket JWT authentication rejected: %s", exc)

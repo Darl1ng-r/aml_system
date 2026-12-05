@@ -563,21 +563,33 @@ async def _execute_bulk_indexing(es, actions: list) -> None:
 
 
 async def _invalidate_screening_cache() -> None:
+    """Purges screening cache entries across Cache Redis (`v1:screening_*`) and legacy State Redis."""
+    deleted_keys = 0
     try:
-        from database.redis_db import get_async_redis_client
-        redis_client = await get_async_redis_client()
-        cursor = 0
-        deleted_keys = 0
-        while True:
-            cursor, keys = await redis_client.scan(cursor=cursor, match="screening:combined:*", count=100)
-            if keys:
-                await redis_client.delete(*keys)
-                deleted_keys += len(keys)
-            if cursor == 0 or cursor == "0" or cursor == b"0":
-                break
-        logger.info(f"[Watchlist Sync Engine] Invalidated {deleted_keys} screening cache entries in Redis.")
+        from database.redis_db import get_async_cache_redis_client, get_async_redis_client
+
+        for getter, patterns in (
+            (get_async_cache_redis_client, ("v1:screening_combined:*", "v1:screening_sanctions:*", "v1:screening_pep:*")),
+            (get_async_redis_client, ("screening:combined:*",)),
+        ):
+            try:
+                client = await getter()
+            except Exception:  # noqa: BLE001
+                client = None
+            if not client:
+                continue
+            for pat in patterns:
+                cursor = 0
+                while True:
+                    cursor, keys = await client.scan(cursor=cursor, match=pat, count=200)
+                    if keys:
+                        await client.delete(*keys)
+                        deleted_keys += len(keys)
+                    if cursor == 0 or cursor == "0" or cursor == b"0":
+                        break
+        logger.info("[Watchlist Sync Engine] Invalidated %d screening cache entries across Redis.", deleted_keys)
     except Exception as e:  # noqa: BLE001
-        logger.warning(f"Redis cache invalidation after watchlist sync bypassed: {e}")
+        logger.warning("Redis cache invalidation after watchlist sync bypassed: %s", e)
 
 
 watchlist_sync_engine = WatchlistSyncEngine()
@@ -585,52 +597,67 @@ watchlist_sync_engine = WatchlistSyncEngine()
 
 async def _rescreen_single_account(acc: dict, es, conn, tenant_id: str | None) -> dict | None:
     owner = acc.get("owner_name")
-    if not owner or not es:
+    cur_status = str(acc.get("status") or "ACTIVE").upper()
+    if not owner or cur_status in ("FROZEN", "CLOSED") or acc.get("erased_at") is not None:
         return None
 
     from routers.screening import perform_sanctions_search
-    from services.audit import record_audit_event_async
+    from services.audit import record_audit_event_tx
     from services.whitelisting import is_entity_whitelisted
 
-    search_res = await perform_sanctions_search(owner, 0.85, es)
+    t_id = str(acc.get("tenant_id") or tenant_id or "00000000-0000-0000-0000-000000000001")
+    search_res = await perform_sanctions_search(owner, 0.85, es, tenant_id=t_id)
     if not search_res.get("match_found", False):
         return None
 
-    t_id = str(acc.get("tenant_id") or tenant_id or "00000000-0000-0000-0000-000000000001")
+    matched_entry = search_res.get("matched_entry") if isinstance(search_res.get("matched_entry"), dict) else {}
+    matched_name = search_res.get("matched_name") or matched_entry.get("name")
     c_id = str(acc.get("customer_id") or "") or None
 
     if await is_entity_whitelisted(tenant_id=t_id, entity_name=owner, rule_name="SANCTIONS_HIT", customer_id=c_id, conn=conn):
-        logger.info(f"Alert suppressed via active whitelist disposition for entity '{owner}'")
-        await record_audit_event_async(
+        logger.info("Alert suppressed via active whitelist disposition for account %s", acc["id"])
+        await record_audit_event_tx(
+            conn,
             action="WHITELIST_ALERT_SUPPRESSED",
             actor_id="SYSTEM_CRON",
             actor_role="SYSTEM",
             resource_type="ACCOUNT",
             resource_id=str(acc["id"]),
             tenant_id=t_id,
-            details={"matched_entity": search_res.get("matched_name"), "reason": "Alert suppressed via active whitelist disposition"}
+            details={"matched_entity": matched_name, "reason": "Alert suppressed via active whitelist disposition"},
         )
         return None
 
     acc_id = str(acc["id"])
-    await conn.execute(
-        "UPDATE accounts SET status = 'EDD_REQUIRED', risk_score = 0.95, risk_category = 'CRITICAL' WHERE id = $1;",
-        acc["id"]
+    # Audit CRIT-05 / C1: NEVER downgrade FROZEN or CLOSED (or GDPR-erased) accounts to EDD_REQUIRED!
+    updated = await conn.fetchrow(
+        """
+        UPDATE accounts
+        SET status = 'EDD_REQUIRED', risk_score = GREATEST(COALESCE(risk_score, 0), 0.95), risk_category = 'CRITICAL'
+        WHERE id = $1
+          AND status NOT IN ('FROZEN', 'CLOSED')
+          AND erased_at IS NULL
+        RETURNING id;
+        """,
+        acc["id"],
     )
-    await record_audit_event_async(
+    if not updated:
+        return None
+    await record_audit_event_tx(
+        conn,
         action="CDD_RESCREENING_WATCHLIST_HIT",
         actor_id="SYSTEM_CRON",
         actor_role="SYSTEM",
         resource_type="ACCOUNT",
         resource_id=acc_id,
         tenant_id=t_id,
-        details={"matched_entity": search_res.get("matched_name"), "source_list": search_res.get("source_list")}
+        details={"matched_entity": matched_name, "source_list": search_res.get("source_list")},
     )
     return {
         "account_id": acc_id,
         "owner_name": owner,
-        "matched_name": search_res.get("matched_name"),
-        "source_list": search_res.get("source_list")
+        "matched_name": matched_name,
+        "source_list": search_res.get("source_list"),
     }
 
 
@@ -668,12 +695,15 @@ async def trigger_ongoing_cdd_rescreening(tenant_id: str | None = None) -> dict:
             # Fallback for single-tenant or mocked DB harnesses
             async with get_async_db_conn(tenant_id=None) as conn:
                 rows = await conn.fetch(
-                    "SELECT id, owner_name, account_number, status, risk_score, tenant_id FROM accounts LIMIT 500;"
+                    "SELECT id, owner_name, account_number, status, risk_score, tenant_id, erased_at "
+                    "FROM accounts WHERE status NOT IN ('FROZEN', 'CLOSED') AND erased_at IS NULL "
+                    "ORDER BY id ASC LIMIT 500;"
                 )
                 for acc in (rows or []):
                     accounts_checked += 1
                     try:
-                        hit = await _rescreen_single_account(acc, es, conn, None)
+                        async with conn.transaction():
+                            hit = await _rescreen_single_account(acc, es, conn, None)
                         if hit:
                             hits_detected += 1
                             escalated_accounts.append(hit)
@@ -683,13 +713,17 @@ async def trigger_ongoing_cdd_rescreening(tenant_id: str | None = None) -> dict:
             for tid in target_tenants:
                 async with get_async_db_conn(tenant_id=tid) as conn:
                     rows = await conn.fetch(
-                        "SELECT id, owner_name, account_number, status, risk_score, tenant_id FROM accounts WHERE tenant_id = $1 LIMIT 500;",
+                        "SELECT id, owner_name, account_number, status, risk_score, tenant_id, erased_at "
+                        "FROM accounts WHERE tenant_id = $1 "
+                        "AND status NOT IN ('FROZEN', 'CLOSED') AND erased_at IS NULL "
+                        "ORDER BY id ASC LIMIT 500;",
                         uuid.UUID(tid),
                     )
                     for acc in (rows or []):
                         accounts_checked += 1
                         try:
-                            hit = await _rescreen_single_account(acc, es, conn, tid)
+                            async with conn.transaction():
+                                hit = await _rescreen_single_account(acc, es, conn, tid)
                             if hit:
                                 hits_detected += 1
                                 escalated_accounts.append(hit)

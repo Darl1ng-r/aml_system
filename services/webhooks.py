@@ -24,7 +24,7 @@ import httpx
 
 from database.outbox import record_outbox_event
 from database.postgres import get_async_db_conn
-from services.encryption import decrypt_pii
+from services.encryption import decrypt_secret_with_aad
 from services.siem_forwarder import validate_siem_destination_url
 
 logger = logging.getLogger("aml.webhooks")
@@ -402,7 +402,11 @@ async def dispatch_webhook_outbox_event(event: dict[str, Any]) -> tuple[bool, st
             )
             continue
         try:
-            secret_plain = decrypt_pii(hook["signing_secret_enc"], tenant_id=str(tenant_id)) or ""
+            secret_plain = decrypt_secret_with_aad(
+                hook["signing_secret_enc"],
+                tenant_id=str(tenant_id),
+                aad=f"{tenant_id}:tenant_webhooks:signing_secret_enc",
+            ) or ""
         except Exception as dec_err:  # noqa: BLE001
             logger.debug("Webhook signing secret decryption failed for %s: %s", hook_id_str, dec_err)
             secret_plain = ""
@@ -411,7 +415,11 @@ async def dispatch_webhook_outbox_event(event: dict[str, Any]) -> tuple[bool, st
         prev_enc = hook.get("previous_secret_enc") if hasattr(hook, "get") else None
         if prev_enc and prev_exp and prev_exp > datetime.now(UTC):
             try:
-                previous_secret_plain = decrypt_pii(prev_enc, tenant_id=str(tenant_id)) or None
+                previous_secret_plain = decrypt_secret_with_aad(
+                    prev_enc,
+                    tenant_id=str(tenant_id),
+                    aad=f"{tenant_id}:tenant_webhooks:signing_secret_enc",
+                ) or None
             except Exception as prev_err:  # noqa: BLE001
                 logger.debug("Previous webhook secret decryption skipped for %s: %s", hook_id_str, prev_err)
 

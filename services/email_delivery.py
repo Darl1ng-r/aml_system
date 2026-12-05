@@ -125,12 +125,15 @@ class SMTPEmailTransport(EmailTransport):
         mime.set_content(message.text_body)
 
         tls_context = ssl.create_default_context()
+        tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
         if self.port == 465:
             with smtplib.SMTP_SSL(self.host, self.port, timeout=self.timeout_seconds, context=tls_context) as smtp:
                 if self.username and self.password:
                     smtp.login(self.username, self.password)
                 smtp.send_message(mime)
         else:
+            if not self.use_tls and getattr(settings, "is_hardened", settings.is_production):
+                raise RuntimeError("Plaintext SMTP (SMTP_USE_TLS=false) is forbidden in hardened environments.")
             with smtplib.SMTP(self.host, self.port, timeout=self.timeout_seconds) as smtp:
                 if self.use_tls:
                     smtp.starttls(context=tls_context)

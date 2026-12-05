@@ -34,10 +34,22 @@ DEFAULT_IDEMPOTENCY_TTL_SECONDS = 86400  # 24 Hours retention per financial comp
 
 
 def _split_scope_and_key(raw_scoped_key: str) -> tuple[str, str]:
+    """
+    Splits `scope:raw_key` using `rsplit(':', 1)` so UUID-containing scopes never truncate
+    the caller's `Idempotency-Key` (Audit H-2). Hashes oversized scopes (>64 chars) via
+    deterministic SHA-256 to guarantee collision-free uniqueness in PostgreSQL L2.
+    """
     if ":" in raw_scoped_key:
-        scope, key = raw_scoped_key.split(":", 1)
-        return scope[:64], key[:128]
-    return "default", raw_scoped_key[:128]
+        scope, key = raw_scoped_key.rsplit(":", 1)
+        if len(scope) > 64:
+            scope_hash = hashlib.sha256(scope.encode("utf-8")).hexdigest()[:24]
+            scope = f"{scope[:39]}:{scope_hash}"
+        if len(key) > 128:
+            key = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        return scope, key
+    if len(raw_scoped_key) > 128:
+        return "default", hashlib.sha256(raw_scoped_key.encode("utf-8")).hexdigest()
+    return "default", raw_scoped_key
 
 
 async def check_idempotency(
@@ -113,6 +125,16 @@ async def check_idempotency(
         request_hash=request_hash or "",
         ttl_seconds=ttl_seconds,
     )
+
+    if outcome == "SKIPPED" and not l1_acquired:
+        from config import settings as _cfg
+
+        if getattr(_cfg, "is_hardened", _cfg.is_production):
+            record_idempotency_event("postgres", "dual_fail_closed_503")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Idempotency store unavailable (both Redis and PostgreSQL failed); retry safely.",
+            )
 
     if outcome == "IN_FLIGHT":
         if l1_acquired:
@@ -280,6 +302,8 @@ async def run_idempotent_operation(
     success_status_code: int = status.HTTP_200_OK,
     required: bool = True,
     ttl_seconds: int = DEFAULT_IDEMPOTENCY_TTL_SECONDS,
+    redact_cached_fields: tuple[str, ...] | None = None,
+    cache_response_sanitizer: Callable[[Any], Any] | None = None,
 ) -> Any:
     """
     Executes a state-mutating compliance operation under dual-layer (Redis + PostgreSQL)
@@ -288,8 +312,22 @@ async def run_idempotent_operation(
         (HTTP 400 Bad Request if missing or malformed).
       - Replays cached/persisted completed responses with `Idempotency-Replayed: true`.
       - Returns HTTP 409 Conflict for concurrent duplicate in-flight keys and HTTP 422 on payload mismatch.
-      - Atomically clears in-flight locks on error so callers can safely retry.
+      - Atomically clears in-flight locks on error or cancellation (`BaseException`) so callers can retry.
+      - Optional `redact_cached_fields` / `cache_response_sanitizer` scrubs one-time secrets (e.g.
+        `rfi_token`, `portal_url`) BEFORE persisting to Redis/PostgreSQL while still returning the
+        full one-time response to the originating request (Audit CRIT-04 / C-01).
     """
+    def _sanitize_for_cache(payload_obj: Any) -> Any:
+        out = payload_obj
+        if isinstance(out, dict) and redact_cached_fields:
+            out = dict(out)
+            for field_name in redact_cached_fields:
+                if field_name in out:
+                    out[field_name] = "[REDACTED_ONE_TIME_SECRET]"
+        if cache_response_sanitizer is not None:
+            out = cache_response_sanitizer(out)
+        return out
+
     if request is None:
         return await handler()
 
@@ -330,7 +368,8 @@ async def run_idempotent_operation(
 
     try:
         result = await handler()
-    except Exception:
+    except BaseException:
+        # Must also release IN_FLIGHT lock on asyncio.CancelledError (request timeout / disconnect; Audit H2)
         await clear_idempotency_key(scoped_key, tenant_id=tenant_str)
         raise
 
@@ -343,7 +382,7 @@ async def run_idempotent_operation(
         await save_idempotency_result(
             scoped_key,
             final_status,
-            parsed_body,
+            _sanitize_for_cache(parsed_body),
             tenant_id=tenant_str,
             request_hash=request_hash,
             ttl_seconds=ttl_seconds,
@@ -355,7 +394,7 @@ async def run_idempotent_operation(
     await save_idempotency_result(
         scoped_key,
         success_status_code,
-        encoded_body,
+        _sanitize_for_cache(encoded_body),
         tenant_id=tenant_str,
         request_hash=request_hash,
         ttl_seconds=ttl_seconds,

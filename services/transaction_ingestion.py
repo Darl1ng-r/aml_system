@@ -248,12 +248,17 @@ class TransactionIngestionService:
             if not _is_valid_uuid(resolved_r):
                 raise AccountNotFoundError("Receiver", receiver_ref)
 
+        blocked_statuses = ("FROZEN", "CIP_PENDING", "EDD_REQUIRED", "HELD_FOR_REVIEW", "CLOSED", "ERASED")
         sender_status = str(_row_val(row, "sender_status", "ACTIVE")).upper()
         receiver_status = str(_row_val(row, "receiver_status", "ACTIVE")).upper()
-        if sender_status in ("FROZEN", "CIP_PENDING"):
-            raise AccountStatusBlockedError("Sender", sender_ref, sender_status)
-        if receiver_status in ("FROZEN", "CIP_PENDING"):
-            raise AccountStatusBlockedError("Receiver", receiver_ref, receiver_status)
+        if sender_status in blocked_statuses or _row_val(row, "sender_erased_at") is not None:
+            raise AccountStatusBlockedError(
+                "Sender", sender_ref, "ERASED" if _row_val(row, "sender_erased_at") is not None else sender_status
+            )
+        if receiver_status in blocked_statuses or _row_val(row, "receiver_erased_at") is not None:
+            raise AccountStatusBlockedError(
+                "Receiver", receiver_ref, "ERASED" if _row_val(row, "receiver_erased_at") is not None else receiver_status
+            )
 
         resolved_tenant = _row_val(row, "sender_tenant") or tenant_id
         sender_id = _row_val(row, "sender_id") or sender_ref
