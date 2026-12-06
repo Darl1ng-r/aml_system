@@ -17,6 +17,23 @@ spec:
         app: aml-elasticsearch
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app: aml-elasticsearch
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: aml-elasticsearch
+              topologyKey: kubernetes.io/hostname
       containers:
       - name: elasticsearch
         image: elasticsearch:8.11.0
@@ -76,6 +93,29 @@ spec:
             cpu: "2000m"
             memory: "4Gi"
             ephemeral-storage: "1Gi"
+        startupProbe:
+          tcpSocket:
+            port: 9200
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          failureThreshold: 18
+        readinessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - printf 'user = "elastic:%s"\n' "$ELASTIC_PASSWORD" | curl -fsS -K - --cacert /usr/share/elasticsearch/config/tls/ca.crt https://127.0.0.1:9200/_cluster/health?local=true
+          initialDelaySeconds: 20
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        livenessProbe:
+          tcpSocket:
+            port: 9200
+          initialDelaySeconds: 30
+          periodSeconds: 15
+          timeoutSeconds: 5
+          failureThreshold: 4
         volumeMounts:
         - name: elasticsearch-data
           mountPath: /usr/share/elasticsearch/data
@@ -86,12 +126,13 @@ spec:
       - name: tls-certs
         secret:
           secretName: aml-internal-services-tls-secret
-          optional: true
+          optional: false
   volumeClaimTemplates:
   - metadata:
       name: elasticsearch-data
     spec:
       accessModes: [ "ReadWriteOnce" ]
+      storageClassName: aml-kms-encrypted-gp3
       resources:
         requests:
           storage: 10Gi

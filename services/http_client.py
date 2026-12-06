@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import math
 import os
 import random
 import threading
@@ -140,7 +141,7 @@ def parse_retry_after_seconds(header_value: str | None, *, cap: float = 10.0) ->
     safe_cap = max(0.0, float(cap))
     try:
         secs = float(raw)
-        if secs != secs:  # NaN guard
+        if not math.isfinite(secs):
             return None
         return max(0.0, min(safe_cap, secs))
     except ValueError:

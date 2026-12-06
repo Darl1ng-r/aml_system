@@ -145,13 +145,12 @@ async def check_idempotency(
             except Exception as exc:  # noqa: BLE001
                 logger.debug("L1 Redis stale IN_FLIGHT refresh skipped: %s", exc)
 
-    if outcome == "SKIPPED" and not l1_acquired:
-        if getattr(_cfg, "is_hardened", _cfg.is_production):
-            record_idempotency_event("postgres", "dual_fail_closed_503")
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Idempotency store unavailable (both Redis and PostgreSQL failed); retry safely.",
-            )
+    if outcome == "SKIPPED" and not l1_acquired and getattr(_cfg, "is_hardened", _cfg.is_production):
+        record_idempotency_event("postgres", "dual_fail_closed_503")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Idempotency store unavailable (both Redis and PostgreSQL failed); retry safely.",
+        )
 
     if outcome == "IN_FLIGHT":
         if l1_acquired:

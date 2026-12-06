@@ -15,6 +15,7 @@ spec:
         app: aml-neo4j
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
       containers:
       - name: neo4j
         image: neo4j:5.15-community
@@ -60,6 +61,26 @@ spec:
             cpu: "2000m"
             memory: "3Gi"
             ephemeral-storage: "512Mi"
+        startupProbe:
+          tcpSocket:
+            port: 7687
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          failureThreshold: 18
+        readinessProbe:
+          tcpSocket:
+            port: 7687
+          initialDelaySeconds: 20
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        livenessProbe:
+          tcpSocket:
+            port: 7687
+          initialDelaySeconds: 30
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 4
         volumeMounts:
         - name: neo4j-data
           mountPath: /data

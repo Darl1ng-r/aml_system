@@ -92,7 +92,9 @@ spec:
               # 2. Cryptographically verify every file against PostgreSQL backup_manifest
               pg_verifybackup "$RAW_DIR"
 
-              # 3. Package & client-side encrypt (AES-256-CBC + PBKDF2-600k) before remote upload
+              # 3. Package & client-side authenticated Encrypt-then-MAC before remote upload (Audit M-13):
+              #    - Confidentiality: AES-256-CBC + PBKDF2-600k with random salt
+              #    - Integrity/Authenticity: domain-separated HMAC-SHA256 tag over ciphertext + timestamp
               tar -C "$RAW_DIR" -czf "${OUT_DIR}/basebackup.tar.gz" .
               cp "${RAW_DIR}/backup_manifest" "${OUT_DIR}/backup_manifest"
               openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt \
@@ -101,15 +103,22 @@ spec:
                 -pass env:BACKUP_ENCRYPTION_KEY
               rm -f "${OUT_DIR}/basebackup.tar.gz"
 
-              sha256sum "${OUT_DIR}/basebackup.tar.gz.enc" "${OUT_DIR}/backup_manifest" > "${OUT_DIR}/SHA256SUMS"
+              # Derive separate 256-bit HMAC key via SHA-256 domain separation (never reuse raw enc key directly)
+              HMAC_HEX_KEY=$(printf 'aml-pitr-hmac-v1:%s' "$BACKUP_ENCRYPTION_KEY" | openssl dgst -sha256 -r | awk '{print $1}')
+              openssl dgst -sha256 -mac HMAC -macopt "hexkey:${HMAC_HEX_KEY}" -r \
+                "${OUT_DIR}/basebackup.tar.gz.enc" > "${OUT_DIR}/basebackup.tar.gz.enc.hmac"
+              unset HMAC_HEX_KEY
 
-              # 4. Upload verified encrypted archive + manifest to S3 Object Lock WORM storage (SSE-KMS)
+              sha256sum "${OUT_DIR}/basebackup.tar.gz.enc" "${OUT_DIR}/basebackup.tar.gz.enc.hmac" "${OUT_DIR}/backup_manifest" > "${OUT_DIR}/SHA256SUMS"
+
+              # 4. Upload verified authenticated-encrypted archive + HMAC + manifest to S3 Object Lock WORM storage (SSE-KMS)
               S3_PREFIX="s3://${BACKUP_BUCKET}/pitr/basebackups/${STAMP}"
               aws s3 cp "${OUT_DIR}/basebackup.tar.gz.enc" "${S3_PREFIX}/basebackup.tar.gz.enc" --sse aws:kms
+              aws s3 cp "${OUT_DIR}/basebackup.tar.gz.enc.hmac" "${S3_PREFIX}/basebackup.tar.gz.enc.hmac" --sse aws:kms
               aws s3 cp "${OUT_DIR}/backup_manifest" "${S3_PREFIX}/backup_manifest" --sse aws:kms
               aws s3 cp "${OUT_DIR}/SHA256SUMS" "${S3_PREFIX}/SHA256SUMS" --sse aws:kms
 
-              echo "PITR basebackup verified (pg_verifybackup), encrypted, and uploaded to ${S3_PREFIX}."
+              echo "PITR basebackup verified (pg_verifybackup), Encrypt-then-MAC (HMAC-SHA256), and uploaded to ${S3_PREFIX}."
             resources:
               requests:
                 cpu: "200m"

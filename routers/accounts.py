@@ -215,6 +215,7 @@ async def unfreeze_account(
 @edd_router.post("/requests", status_code=status.HTTP_201_CREATED)
 async def create_edd_request(
     payload: EDDCreateRequest,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -225,15 +226,23 @@ async def create_edd_request(
         raise HTTPException(status_code=400, detail="Invalid account_id or case_id format.")
 
     tenant_id = enforce_tenant_data_scope(current_user)
-    return await create_edd_request_atomic(
+    return await run_idempotent_operation(
+        request=request,
         tenant_id=str(tenant_id),
-        acc_uuid=acc_uuid,
-        case_uuid=case_uuid,
-        trigger_reason=payload.trigger_reason,
-        source_of_wealth=payload.source_of_wealth,
-        source_of_funds=payload.source_of_funds,
-        current_user=current_user,
-        conn_factory=get_async_db_conn,
+        scope=f"edd:create:{acc_uuid}",
+        body=payload.model_dump(mode="json"),
+        handler=lambda: create_edd_request_atomic(
+            tenant_id=str(tenant_id),
+            acc_uuid=acc_uuid,
+            case_uuid=case_uuid,
+            trigger_reason=payload.trigger_reason,
+            source_of_wealth=payload.source_of_wealth,
+            source_of_funds=payload.source_of_funds,
+            current_user=current_user,
+            conn_factory=get_async_db_conn,
+        ),
+        success_status_code=status.HTTP_201_CREATED,
+        required=False,
     )
 
 
@@ -255,6 +264,7 @@ async def list_edd_requests(
 async def decide_edd_request(
     id: str,
     payload: EDDDecisionRequest,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["MLRO"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
@@ -264,11 +274,19 @@ async def decide_edd_request(
         raise HTTPException(status_code=400, detail="Invalid EDD request ID format.")
 
     tenant_id = enforce_tenant_data_scope(current_user)
-    return await decide_edd_request_atomic(
-        edd_uuid=edd_uuid,
+    return await run_idempotent_operation(
+        request=request,
         tenant_id=str(tenant_id),
-        decision=payload.decision,
-        notes=payload.notes,
-        current_user=current_user,
-        conn_factory=get_async_db_conn,
+        scope=f"edd:decision:{edd_uuid}",
+        body=payload.model_dump(mode="json"),
+        handler=lambda: decide_edd_request_atomic(
+            edd_uuid=edd_uuid,
+            tenant_id=str(tenant_id),
+            decision=payload.decision,
+            notes=payload.notes,
+            current_user=current_user,
+            conn_factory=get_async_db_conn,
+        ),
+        success_status_code=status.HTTP_200_OK,
+        required=False,
     )

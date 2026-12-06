@@ -1,0 +1,105 @@
+# ════════════════════════════════════════════════════════════════════════════
+# AML Sentinel — Chaos Mesh Game-Day Experiments (Staging / Non-Production)
+# ============================================================================
+# SAFETY: Run strictly in `aml-system-staging` during scheduled reliability
+# game-days. Every experiment has an explicit bounded `duration` (60s-120s).
+# Never apply directly to production without CAB approval & runbook SRE-RB-043.
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: aml-fastapi-pod-kill
+  namespace: aml-system-staging
+  labels:
+    environment: staging
+    experiment-suite: gameday-reliability
+spec:
+  action: pod-kill
+  mode: one
+  duration: "60s"
+  selector:
+    namespaces:
+    - aml-system-staging
+    labelSelectors:
+      app: aml-fastapi-app
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: aml-worker-pod-kill
+  namespace: aml-system-staging
+  labels:
+    environment: staging
+    experiment-suite: gameday-reliability
+spec:
+  action: pod-kill
+  mode: one
+  duration: "60s"
+  selector:
+    namespaces:
+    - aml-system-staging
+    labelSelectors:
+      app: aml-outbox-relay
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: aml-pg-replica-network-blackhole
+  namespace: aml-system-staging
+  labels:
+    environment: staging
+    experiment-suite: gameday-reliability
+spec:
+  action: loss
+  mode: one
+  duration: "90s"
+  selector:
+    namespaces:
+    - aml-system-staging
+    labelSelectors:
+      app: aml-postgres-replica
+  loss:
+    loss: "100"
+    correlation: "100"
+  direction: both
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: aml-redis-cache-blackhole
+  namespace: aml-system-staging
+  labels:
+    environment: staging
+    experiment-suite: gameday-reliability
+spec:
+  action: loss
+  mode: all
+  duration: "90s"
+  selector:
+    namespaces:
+    - aml-system-staging
+    labelSelectors:
+      app: aml-redis-cache
+  loss:
+    loss: "100"
+    correlation: "100"
+  direction: both
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: aml-redpanda-single-broker-partition
+  namespace: aml-system-staging
+  labels:
+    environment: staging
+    experiment-suite: gameday-reliability
+spec:
+  action: partition
+  mode: one
+  duration: "120s"
+  selector:
+    namespaces:
+    - aml-system-staging
+    labelSelectors:
+      app: aml-redpanda
+  direction: both

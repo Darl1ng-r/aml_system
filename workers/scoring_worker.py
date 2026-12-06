@@ -13,16 +13,13 @@ single authoritative `services.transaction_ingestion.TransactionIngestionService
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import logging
 import os
-import signal
 import sys
 import tempfile
 from datetime import UTC, datetime
 from enum import StrEnum
-from pathlib import Path
 from typing import Any
 
 # Ensure repository root is on Python path
@@ -328,7 +325,6 @@ async def process_partition_batch(batch: dict, dlq_producer, consumer) -> dict[s
 
 
 async def main():
-    import time as _time
 
     setup_json_logging(level=logging.INFO)
     logger.info("Starting AML Async Transaction Scoring Worker...")

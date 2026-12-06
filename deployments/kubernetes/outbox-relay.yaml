@@ -81,6 +81,16 @@ spec:
           valueFrom: { secretKeyRef: { name: aml-secrets, key: KAFKA_SASL_USERNAME, optional: true } }
         - name: KAFKA_SASL_PASSWORD
           valueFrom: { secretKeyRef: { name: aml-secrets, key: KAFKA_SASL_PASSWORD, optional: true } }
+        lifecycle:
+          preStop:
+            exec:
+              command: ["sh", "-c", "rm -f /tmp/outbox_relay.ready && sleep 2"]
+        readinessProbe:
+          exec:
+            command: ["sh", "-c", "test -f /tmp/outbox_relay.ready && test -f /tmp/outbox_relay.hb && [ $(($(date +%s) - $(cat /tmp/outbox_relay.hb))) -lt 60 ]"]
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          failureThreshold: 3
         livenessProbe:
           exec:
             command: ["sh", "-c", "test -f /tmp/outbox_relay.hb && [ $(($(date +%s) - $(cat /tmp/outbox_relay.hb))) -lt 60 ]"]

@@ -23,6 +23,7 @@ spec:
         app: aml-redpanda
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
       securityContext:
         runAsNonRoot: true
         runAsUser: 101
@@ -115,6 +116,12 @@ spec:
             cpu: "1000m"
             memory: "2Gi"
             ephemeral-storage: "512Mi"
+        startupProbe:
+          exec:
+            command: ["rpk", "cluster", "info"]
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          failureThreshold: 18
         readinessProbe:
           exec:
             command: ["rpk", "cluster", "health"]

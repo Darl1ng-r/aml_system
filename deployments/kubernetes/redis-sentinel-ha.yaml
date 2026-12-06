@@ -25,6 +25,7 @@ spec:
         app: aml-redis-sentinel
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 20
       securityContext:
         runAsNonRoot: true
         runAsUser: 999
@@ -113,6 +114,23 @@ spec:
             - ping
           initialDelaySeconds: 5
           periodSeconds: 5
+        livenessProbe:
+          exec:
+            command:
+            - redis-cli
+            - --tls
+            - --cacert
+            - /etc/redis/certs/ca.crt
+            - --cert
+            - /etc/redis/certs/tls.crt
+            - --key
+            - /etc/redis/certs/tls.key
+            - -p
+            - "26379"
+            - ping
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          failureThreshold: 3
         volumeMounts:
         - name: tmp
           mountPath: /tmp

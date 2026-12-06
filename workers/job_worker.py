@@ -10,17 +10,14 @@ commit offsets when both execution and DLQ publishing fail (zero-loss guarantee)
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import logging
 import os
-import signal
 import sys
 import tempfile
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
-from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -185,7 +182,6 @@ async def process_job_partition_batch(batch: dict, dlq_producer, consumer) -> di
 
 
 async def main() -> None:
-    import time as _time
 
     setup_json_logging(level=logging.INFO)
     logger.info("Starting AML Async Export & Notification Job Worker...")

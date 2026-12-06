@@ -95,3 +95,53 @@ spec:
       annotations:
         summary: "Transactional Outbox pending events > 500"
         description: "Outbox relay lag is elevated; verify KEDA scaling and Redpanda broker health."
+
+    - alert: OutboundCircuitBreakerOpen
+      expr: max by (target) (aml_outbound_circuit_breaker_state) == 2
+      for: 1m
+      labels:
+        severity: warning
+        component: resilience
+      annotations:
+        summary: "Outbound circuit breaker OPEN for target {{ $labels.target }}"
+        description: "Repeated transient errors tripped the circuit breaker; failing fast to protect worker pools."
+
+    - alert: BulkheadRejectionSpike
+      expr: sum by (pool) (rate(aml_bulkhead_rejected_total[5m])) > 0.2
+      for: 2m
+      labels:
+        severity: warning
+        component: resilience
+      annotations:
+        summary: "Bulkhead fast-failing requests in pool {{ $labels.pool }}"
+        description: "Concurrency/queue ceiling reached for {{ $labels.pool }}; inspect slow downstream latency or scale replicas."
+
+    - alert: PostgresReplicaFailoverActive
+      expr: sum by (reason) (rate(aml_db_replica_failover_total[5m])) > 0.1
+      for: 2m
+      labels:
+        severity: critical
+        component: postgres-replica
+      annotations:
+        summary: "PostgreSQL read-replica circuit failover active ({{ $labels.reason }})"
+        description: "Read traffic is failing over to sibling standbys or Primary; inspect replica pod health and replication lag."
+
+    - alert: IdempotencyStaleReclaimSpike
+      expr: sum(rate(aml_idempotency_events_total{event="stale_reclaimed"}[15m])) > 0.05
+      for: 5m
+      labels:
+        severity: warning
+        component: idempotency
+      annotations:
+        summary: "Stale IN_FLIGHT idempotency records are being reclaimed"
+        description: "Elevated stale IN_FLIGHT reclaims indicate pods terminated mid-request (OOMKill/SIGKILL) before cleanup."
+
+    - alert: OutboundRetryBudgetExhausted
+      expr: sum by (target) (rate(aml_outbound_retry_budget_rejected_total[5m])) > 0.5
+      for: 2m
+      labels:
+        severity: warning
+        component: resilience
+      annotations:
+        summary: "Outbound retry budget exhausted for {{ $labels.target }}"
+        description: "Retries are capped at 20% of traffic to prevent cascading retry storms against {{ $labels.target }}."

@@ -202,7 +202,7 @@ def _get_replica_breaker(slot_key: str) -> Any:
             target=f"pg_replica:{slot_key}",
             failure_threshold=max(1, int(getattr(settings, "pg_replica_cb_failure_threshold", 3))),
             window_seconds=30.0,
-            recovery_timeout=max(1.0, float(getattr(settings, "pg_replica_cb_recovery_seconds", 15.0))),
+            recovery_timeout=max(0.01, float(getattr(settings, "pg_replica_cb_recovery_seconds", 15.0))),
             success_threshold=max(1, int(getattr(settings, "pg_replica_cb_success_threshold", 2))),
         )
         _replica_breakers[slot_key] = cb

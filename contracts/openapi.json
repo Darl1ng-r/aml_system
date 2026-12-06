@@ -14983,6 +14983,26 @@
         ]
       }
     },
+    "/health/startup": {
+      "get": {
+        "description": "Startup probe returning 200 once lifespan bootstrap completes (503 while booting).",
+        "operationId": "startup_probe_health_startup_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Startup Probe",
+        "tags": [
+          "Health"
+        ]
+      }
+    },
     "/landing": {
       "get": {
         "operationId": "read_landing_landing_get",

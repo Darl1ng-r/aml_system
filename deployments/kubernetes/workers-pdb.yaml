@@ -77,3 +77,25 @@ spec:
   selector:
     matchLabels:
       app: aml-job-worker
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: aml-sync-worker-pdb
+  namespace: aml-system
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: aml-sync-worker
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: aml-elasticsearch-pdb
+  namespace: aml-system
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: aml-elasticsearch

@@ -99,6 +99,38 @@ async def run_dr_failover_drill(*, dsn: str | None = None) -> dict[str, Any]:
         )
         rls_all_forced = all(bool(r["relrowsecurity"]) and bool(r["relforcerowsecurity"]) for r in rls_rows)
 
+        # WORM audit_log trigger guard check (Migration 047: parent + child partitions)
+        worm_trigger_count = int(
+            await conn.fetchval(
+                """
+                SELECT COUNT(*) FROM pg_trigger
+                WHERE tgname IN ('trg_audit_log_worm_row', 'trg_audit_log_worm_truncate')
+                  AND NOT tgisinternal;
+                """
+            )
+            or 0
+        )
+        worm_parent_triggers = {
+            r["tgname"]
+            for r in await conn.fetch(
+                """
+                SELECT tgname FROM pg_trigger
+                WHERE tgrelid = 'public.audit_log'::regclass
+                  AND NOT tgisinternal;
+                """
+            )
+        }
+        worm_ok = {"trg_audit_log_worm_row", "trg_audit_log_worm_truncate"} <= worm_parent_triggers
+
+        # Expired idempotency_records backlog check (helps detect stalled maintenance CronJob)
+        expired_idempotency_backlog = 0
+        try:
+            expired_idempotency_backlog = int(
+                await conn.fetchval("SELECT COUNT(*) FROM idempotency_records WHERE expires_at <= NOW();") or 0
+            )
+        except Exception as idem_exc:  # noqa: BLE001
+            logger.debug("Expired idempotency backlog check skipped: %s", idem_exc)
+
         is_hardened = bool(getattr(settings, "is_hardened", settings.is_production))
         wal_ok = str(wal_level or "").lower() in {"replica", "logical"}
         archive_ok = str(archive_mode or "").lower() in {"on", "always"}
@@ -117,12 +149,22 @@ async def run_dr_failover_drill(*, dsn: str | None = None) -> dict[str, Any]:
         # In local dev/test, report them transparently without falsely failing local Docker drills.
         hardened_pitr_ok = (archive_ok and ssl_ok) if is_hardened else True
 
-        passed = wal_ok and partitions_ok and rls_all_forced and lag_ok and (not in_recovery) and hardened_pitr_ok
+        passed = (
+            wal_ok
+            and partitions_ok
+            and rls_all_forced
+            and worm_ok
+            and lag_ok
+            and (not in_recovery)
+            and hardened_pitr_ok
+        )
         report = {
             "drill_status": "PASS" if passed else "DEGRADED",
             "checked_at": datetime.now(UTC).isoformat(),
             "cell_id": getattr(settings, "deployment_cell_id", "cell-us-east-1"),
             "region": getattr(settings, "deployment_region", "us-east-1"),
+            "rpo_target_seconds": 300,
+            "rto_target_seconds": 900,
             "primary_wal_level": wal_level,
             "archive_mode": archive_mode,
             "ssl": ssl_enabled,
@@ -131,6 +173,8 @@ async def run_dr_failover_drill(*, dsn: str | None = None) -> dict[str, Any]:
             "primary_in_recovery": in_recovery,
             "streaming_standbys": len(standbys),
             "max_replica_lag_seconds": round(max_lag, 4),
+            "worm_trigger_count": worm_trigger_count,
+            "expired_idempotency_backlog": expired_idempotency_backlog,
             "partitions": partitions,
             "rls_all_forced": rls_all_forced,
             "checks": {
@@ -140,6 +184,7 @@ async def run_dr_failover_drill(*, dsn: str | None = None) -> dict[str, Any]:
                 "pg_stat_statements_installed": pg_stat_statements_installed,
                 "time_partitioning_active": partitions_ok,
                 "force_rls_enforced": rls_all_forced,
+                "worm_triggers_active": worm_ok,
                 "replica_lag_within_slo": lag_ok,
                 "primary_writable": not in_recovery,
             },
