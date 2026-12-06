@@ -731,7 +731,7 @@ async def test_t05_str_batch_uses_skip_locked_usd_sum_and_returns_409_on_duplica
         assert "FOR UPDATE OF a SKIP LOCKED" in sql
 
     # Verify transmit_str_batch returns 409 Conflict when batch is already ACCEPTED/TRANSMITTING
-    token = _make_token("ADMIN")
+    token = _make_token("MLRO")
     conflict_conn = AsyncMock()
     conflict_conn.fetchrow = AsyncMock(side_effect=[None, {"status": "ACCEPTED"}])
 

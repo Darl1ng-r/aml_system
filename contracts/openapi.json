@@ -498,6 +498,7 @@
             "anyOf": [
               {
                 "maxLength": 2000,
+                "minLength": 3,
                 "type": "string"
               },
               {
@@ -533,7 +534,7 @@
           "status": {
             "anyOf": [
               {
-                "pattern": "^(CLOSE_SAR|CLOSE_FALSE_POSITIVE|ESCALATED|OPEN)$",
+                "pattern": "^(CLOSE_SAR|CLOSE_FALSE_POSITIVE|ESCALATED)$",
                 "type": "string"
               },
               {
@@ -3244,6 +3245,7 @@
         "type": "object"
       },
       "UBOEdgeCreateRequest": {
+        "additionalProperties": false,
         "properties": {
           "child_company_name": {
             "maxLength": 200,
@@ -3259,10 +3261,18 @@
             "type": "string"
           },
           "ownership_pct": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 100.0,
-            "title": "Ownership Pct",
-            "type": "number"
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 100.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Ownership Pct"
           },
           "parent_entity_name": {
             "maxLength": 200,
@@ -3313,10 +3323,18 @@
             "type": "string"
           },
           "ownership_percentage": {
-            "maximum": 100.0,
-            "minimum": 0.01,
-            "title": "Ownership Percentage",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.01,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Ownership Percentage"
           },
           "tax_id": {
             "maxLength": 50,
@@ -4024,22 +4042,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "requestBody": {
@@ -4097,22 +4099,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -4157,22 +4143,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -4221,24 +4191,6 @@
       "get": {
         "description": "Returns tenant-scoped streaming queue & outbox telemetry without leaking raw exceptions.",
         "operationId": "get_queue_health_api_v1_admin_queue_health_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -4247,16 +4199,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -4274,24 +4216,6 @@
       "put": {
         "description": "Persists SIEM forwarder target endpoint, encrypted token, and format to PostgreSQL.",
         "operationId": "update_siem_config_api_v1_admin_siem_config_put",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -4337,24 +4261,6 @@
       "get": {
         "description": "Retrieves persisted tenant SIEM forwarder configuration & dispatch metrics.",
         "operationId": "get_siem_status_api_v1_admin_siem_status_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -4363,16 +4269,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -4390,24 +4286,6 @@
       "post": {
         "description": "Sends a synthetic test heartbeat probe to verify target SIEM connectivity.",
         "operationId": "test_siem_forwarder_api_v1_admin_siem_test_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -4452,24 +4330,6 @@
     "/api/v1/admin/webhooks": {
       "get": {
         "operationId": "list_webhooks_api_v1_admin_webhooks_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -4484,16 +4344,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -4508,24 +4358,6 @@
       },
       "post": {
         "operationId": "create_webhook_api_v1_admin_webhooks_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -4580,22 +4412,6 @@
             "schema": {
               "title": "Webhook Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -4654,22 +4470,6 @@
               "title": "Limit",
               "type": "integer"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -4720,22 +4520,6 @@
             "schema": {
               "title": "Webhook Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -4800,22 +4584,6 @@
             "schema": {
               "title": "Webhook Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -4999,24 +4767,6 @@
       "patch": {
         "description": "Executes atomic batch operations for up to 100 alerts simultaneously (mandatory Idempotency-Key).",
         "operationId": "bulk_resolve_alerts_api_v1_alerts_patch",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -5062,24 +4812,6 @@
       "post": {
         "description": "Executes atomic batch operations for up to 100 alerts simultaneously (mandatory Idempotency-Key).",
         "operationId": "bulk_resolve_alerts_api_v1_alerts_bulk_action_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -5123,26 +4855,8 @@
     },
     "/api/v1/alerts/export/csv": {
       "get": {
-        "description": "Exports PostgreSQL compliance alerts audit ledger as streamed CSV (CWE-1236 safe).",
+        "description": "Exports PostgreSQL compliance alerts audit ledger as streamed CSV (CWE-1236 safe & role-masked).",
         "operationId": "export_alerts_csv_api_v1_alerts_export_csv_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -5151,16 +4865,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -5187,22 +4891,6 @@
               "default": false,
               "title": "Async Mode",
               "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           },
           {
@@ -5268,22 +4956,6 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -5364,7 +5036,7 @@
         ]
       },
       "patch": {
-        "description": "Canonical RESTful partial update for an alert resource.",
+        "description": "Canonical RESTful partial update for an alert resource (forwards Request for mandatory Idempotency-Key).",
         "operationId": "patch_alert_api_v1_alerts__id__patch",
         "parameters": [
           {
@@ -5374,22 +5046,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -5446,22 +5102,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "requestBody": {
@@ -5516,22 +5156,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -5588,22 +5212,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -5697,22 +5305,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "requestBody": {
@@ -5776,22 +5368,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -5836,22 +5412,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -5899,22 +5459,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -5961,22 +5505,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -6013,24 +5541,6 @@
     "/api/v1/api-keys": {
       "get": {
         "operationId": "list_api_keys_endpoint_api_v1_api_keys_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -6041,16 +5551,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -6065,24 +5565,6 @@
       },
       "post": {
         "operationId": "create_api_key_endpoint_api_v1_api_keys_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -6129,24 +5611,6 @@
     "/api/v1/api-keys/scopes": {
       "get": {
         "operationId": "get_supported_scopes_api_v1_api_keys_scopes_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -6157,16 +5621,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -6191,22 +5645,6 @@
             "schema": {
               "title": "Key Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -6254,22 +5692,6 @@
             "schema": {
               "title": "Key Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -6345,22 +5767,6 @@
               "default": false,
               "title": "Async Mode",
               "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -6550,22 +5956,6 @@
               "description": "Target tenant UUID (GLOBAL_AUDITOR / SUPER_ADMIN only)",
               "title": "Tenant Id"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -6601,7 +5991,7 @@
     },
     "/api/v1/audit/logs/export": {
       "get": {
-        "description": "Exports audit logs using constant-memory keyset streaming for CSV/NDJSON and signed checksums for JSON.",
+        "description": "Exports audit logs using constant-memory keyset streaming for CSV/NDJSON and signed checksums.",
         "operationId": "export_audit_logs_api_v1_audit_logs_export_get",
         "parameters": [
           {
@@ -6662,22 +6052,6 @@
               ],
               "title": "Resource Type"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -6724,22 +6098,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -6776,24 +6134,6 @@
     "/api/v1/audit/rooms": {
       "get": {
         "operationId": "list_auditor_rooms_api_v1_audit_rooms_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -6802,16 +6142,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -6827,24 +6157,6 @@
       "post": {
         "description": "Creates a time-boxed, revocable read-only Regulatory Auditor Room.",
         "operationId": "create_auditor_room_api_v1_audit_rooms_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -6897,22 +6209,6 @@
             "schema": {
               "title": "Room Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -7042,24 +6338,6 @@
       "get": {
         "description": "Cryptographically verifies the immutable SHA-256 hash chain across audit records.",
         "operationId": "verify_audit_hash_chain_api_v1_audit_verify_chain_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -7068,16 +6346,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -7175,24 +6443,6 @@
     "/api/v1/auth/email/verify/request": {
       "post": {
         "operationId": "request_email_verification_api_v1_auth_email_verify_request_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7329,24 +6579,6 @@
     "/api/v1/auth/me": {
       "get": {
         "operationId": "get_me_api_v1_auth_me_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -7355,16 +6587,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -7382,24 +6604,6 @@
       "delete": {
         "description": "Disables two-factor authentication after verifying BOTH current password AND\ncurrent TOTP/recovery code, revokes all active sessions via `token_version` bump,\nand clears auth cookies.",
         "operationId": "mfa_disable_api_v1_auth_mfa_delete",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7445,24 +6649,6 @@
       "post": {
         "description": "Disables two-factor authentication after verifying BOTH current password AND\ncurrent TOTP/recovery code, revokes all active sessions via `token_version` bump,\nand clears auth cookies.",
         "operationId": "mfa_disable_api_v1_auth_mfa_disable_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7507,24 +6693,6 @@
     "/api/v1/auth/mfa/enable": {
       "post": {
         "operationId": "mfa_enable_api_v1_auth_mfa_enable_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7569,24 +6737,6 @@
     "/api/v1/auth/mfa/setup": {
       "post": {
         "operationId": "mfa_setup_api_v1_auth_mfa_setup_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7755,24 +6905,6 @@
     "/api/v1/auth/password/change": {
       "post": {
         "operationId": "change_password_api_v1_auth_password_change_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7817,24 +6949,6 @@
     "/api/v1/auth/provision": {
       "post": {
         "operationId": "provision_api_v1_auth_provision_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7964,24 +7078,6 @@
     "/api/v1/auth/revoke-sessions": {
       "post": {
         "operationId": "revoke_sessions_api_v1_auth_revoke_sessions_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -7990,16 +7086,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -8062,24 +7148,6 @@
     "/api/v1/auth/sessions": {
       "delete": {
         "operationId": "revoke_sessions_api_v1_auth_sessions_delete",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -8088,16 +7156,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -8112,24 +7170,6 @@
       },
       "get": {
         "operationId": "list_my_sessions_api_v1_auth_sessions_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -8138,16 +7178,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -8210,24 +7240,6 @@
     "/api/v1/auth/sessions/revoke-all": {
       "post": {
         "operationId": "revoke_sessions_api_v1_auth_sessions_revoke_all_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -8236,16 +7248,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -8270,22 +7272,6 @@
             "schema": {
               "title": "Session Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -8362,24 +7348,6 @@
     "/api/v1/auth/sso/providers": {
       "get": {
         "operationId": "list_sso_providers_admin_api_v1_auth_sso_providers_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -8388,16 +7356,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -8412,24 +7370,6 @@
       },
       "post": {
         "operationId": "create_sso_provider_api_v1_auth_sso_providers_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -8524,22 +7464,6 @@
             "schema": {
               "title": "Provider Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -8770,22 +7694,6 @@
               ],
               "title": "Cursor"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -8826,24 +7734,6 @@
       },
       "post": {
         "operationId": "provision_api_v1_auth_users_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -8889,24 +7779,6 @@
       "delete": {
         "description": "Disables two-factor authentication after verifying BOTH current password AND\ncurrent TOTP/recovery code, revokes all active sessions via `token_version` bump,\nand clears auth cookies.",
         "operationId": "mfa_disable_api_v1_auth_users_me_mfa_delete",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -8951,24 +7823,6 @@
     "/api/v1/auth/users/me/sessions": {
       "delete": {
         "operationId": "revoke_sessions_api_v1_auth_users_me_sessions_delete",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -8977,16 +7831,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -9001,24 +7845,6 @@
       },
       "get": {
         "operationId": "list_my_sessions_api_v1_auth_users_me_sessions_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -9027,16 +7853,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -9061,22 +7877,6 @@
             "schema": {
               "title": "Session Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -9123,22 +7923,6 @@
               "title": "User Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -9183,22 +7967,6 @@
             "schema": {
               "title": "User Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -9255,22 +8023,6 @@
               "title": "User Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -9316,22 +8068,6 @@
               "title": "User Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -9368,24 +8104,6 @@
     "/api/v1/auth/ws-ticket": {
       "post": {
         "operationId": "issue_ws_ticket_api_v1_auth_ws_ticket_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -9394,16 +8112,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -9527,24 +8235,6 @@
       },
       "post": {
         "operationId": "create_case_api_v1_cases_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -9590,24 +8280,6 @@
       "post": {
         "description": "Entity-Centric Case Auto-Correlation (P1-1).",
         "operationId": "correlate_alerts_into_cases_api_v1_cases_correlate_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -9662,22 +8334,6 @@
               "title": "Case Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -9727,22 +8383,6 @@
             "schema": {
               "title": "Case Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -9799,22 +8439,6 @@
             "schema": {
               "title": "Case Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -9881,22 +8505,6 @@
               "title": "Evidence Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -9951,22 +8559,6 @@
             "schema": {
               "title": "Evidence Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -10034,22 +8626,6 @@
               "minimum": 60,
               "title": "Expires In",
               "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -10139,22 +8715,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "requestBody": {
@@ -10212,22 +8772,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "requestBody": {
@@ -10282,22 +8826,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -10355,22 +8883,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -10477,22 +8989,6 @@
               ],
               "title": "Status Filter"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -10537,22 +9033,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -10691,22 +9171,6 @@
               "description": "Account status (ACTIVE, FROZEN, EDD_REQUIRED)",
               "title": "Status"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -10844,22 +9308,6 @@
               "description": "Account status (ACTIVE, FROZEN, EDD_REQUIRED)",
               "title": "Status"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -10908,22 +9356,6 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -10974,22 +9406,6 @@
               "title": "Limit",
               "type": "integer"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -11035,22 +9451,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -11104,22 +9504,6 @@
               ],
               "title": "Status Filter"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -11154,24 +9538,6 @@
       },
       "post": {
         "operationId": "create_edd_request_api_v1_edd_requests_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -11225,22 +9591,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "requestBody": {
@@ -11288,24 +9638,6 @@
       "get": {
         "description": "Returns BSA 31 CFR § 1020.320 statutory 30-day filing deadlines and 90-day reviews.",
         "operationId": "get_sar_statutory_deadlines_api_v1_fincen_deadlines_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -11314,16 +9646,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -11341,24 +9663,6 @@
       "post": {
         "description": "P2-2 Grounded SAR Narrative Co-Pilot.",
         "operationId": "generate_sar_copilot_endpoint_api_v1_fincen_sar_copilot_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -11450,22 +9754,6 @@
               "description": "Opaque keyset pagination cursor",
               "title": "Cursor"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -11501,24 +9789,6 @@
       "post": {
         "description": "Creates a new SAR draft awaiting MLRO 4-eyes review (mandatory Idempotency-Key).",
         "operationId": "create_sar_draft_api_v1_fincen_sar_drafts_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -11573,22 +9843,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -11632,22 +9886,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -11715,22 +9953,6 @@
               "title": "Format",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -11776,22 +9998,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -11840,24 +10046,6 @@
       "post": {
         "description": "AI/NLP assisted SAR Narrative Generator (FinCEN Guidance FIN-2003-2 compliant).",
         "operationId": "generate_sar_narrative_api_v1_fincen_sar_generate_narrative_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -11903,24 +10091,6 @@
       "post": {
         "description": "Generates a live preview XML payload in either FinCEN BSA or UNODC EU goAML format.",
         "operationId": "preview_sar_xml_api_v1_fincen_sar_preview_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -11975,22 +10145,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -12028,24 +10182,6 @@
       "post": {
         "description": "Submits a Suspicious Activity Report XML electronically to FinCEN BSA E-Filing.",
         "operationId": "submit_sar_to_fincen_api_v1_fincen_sar_submit_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -12091,24 +10227,6 @@
       "post": {
         "description": "Submits a Suspicious Activity Report XML electronically to FinCEN BSA E-Filing.",
         "operationId": "submit_sar_to_fincen_api_v1_fincen_sars_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -12163,22 +10281,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -12225,22 +10327,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -12278,24 +10364,6 @@
       "get": {
         "description": "Exposes institutional component health, pool utilization, and latencies.",
         "operationId": "get_system_topology_health_api_v1_health_system_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -12304,16 +10372,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -12385,22 +10443,6 @@
               "title": "Mine Only",
               "type": "boolean"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -12439,22 +10481,6 @@
         "description": "Enqueues a heavy export, analytics, or notification job onto the Transactional Outbox + Redpanda.",
         "operationId": "enqueue_async_job_api_v1_jobs_post",
         "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          },
           {
             "in": "header",
             "name": "Idempotency-Key",
@@ -12528,22 +10554,6 @@
               "title": "Job Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -12591,22 +10601,6 @@
             "schema": {
               "title": "Job Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -12682,22 +10676,6 @@
               "title": "Max Seconds",
               "type": "integer"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -12765,22 +10743,6 @@
               "title": "Force",
               "type": "boolean"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -12834,22 +10796,6 @@
               "title": "Resource Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -12902,22 +10848,6 @@
             "schema": {
               "title": "Resource Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -12989,22 +10919,6 @@
               "title": "Resource Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "requestBody": {
@@ -13059,24 +10973,6 @@
       "get": {
         "description": "Computes dynamic dashboard KPIs, 7-day trends, category breakdown, and analyst leaderboard (Cache Redis + PER).",
         "operationId": "get_dashboard_metrics_api_v1_metrics_dashboard_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -13085,16 +10981,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -13112,24 +10998,6 @@
       "get": {
         "description": "Computes executive compliance KPIs, SLA breach trackers, and SAR throughput (Cache Redis + PER/single-flight).",
         "operationId": "get_executive_metrics_api_v1_metrics_executive_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -13138,16 +11006,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -13173,22 +11031,6 @@
             "schema": {
               "title": "Alert Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -13227,24 +11069,6 @@
       "get": {
         "description": "Retrieves tenant-scoped feedback loop metrics and false positive reduction rate.",
         "operationId": "get_feedback_stats_api_v1_ml_feedback_stats_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -13253,16 +11077,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -13280,24 +11094,6 @@
       "get": {
         "description": "Returns inventory of active AML machine learning models grounded in live artifacts.",
         "operationId": "get_model_inventory_api_v1_ml_models_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -13306,16 +11102,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -13333,24 +11119,6 @@
       "get": {
         "description": "Generates Federal Reserve SR 11-7 Model Validation & Governance Report.",
         "operationId": "get_model_validation_reports_api_v1_ml_reports_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -13359,16 +11127,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -13386,24 +11144,6 @@
       "post": {
         "description": "Triggers an active online retraining cycle asynchronously (202 Accepted).",
         "operationId": "retrain_model_now_api_v1_ml_retrain_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "202": {
             "content": {
@@ -13412,16 +11152,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -13450,22 +11180,6 @@
               "minimum": 1,
               "title": "Window Hours",
               "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -13527,22 +11241,6 @@
               "title": "Hops",
               "type": "integer"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -13603,22 +11301,6 @@
               "title": "Hops",
               "type": "integer"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -13664,22 +11346,6 @@
             "schema": {
               "title": "Account Number",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -13741,22 +11407,6 @@
               "title": "Hops",
               "type": "integer"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -13794,24 +11444,6 @@
       "post": {
         "description": "Records a corporate ownership edge for recursive >25% indirect UBO resolution.",
         "operationId": "create_ubo_ownership_edge_api_v1_network_ubo_edges_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -13877,22 +11509,6 @@
               "minimum": 1.0,
               "title": "Threshold Pct",
               "type": "number"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -13972,22 +11588,6 @@
               "description": "Opaque keyset pagination cursor",
               "title": "Cursor"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -14027,24 +11627,6 @@
       "post": {
         "description": "Executes an on-demand SLA breach & 30-day SAR statutory deadline escalation sweep.",
         "operationId": "trigger_sla_check_api_v1_notifications_check_sla_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -14057,16 +11639,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -14083,24 +11655,6 @@
     "/api/v1/notifications/read-all": {
       "post": {
         "operationId": "mark_all_notifications_read_api_v1_notifications_read_all_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -14113,16 +11667,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -14147,22 +11691,6 @@
             "schema": {
               "title": "Notification Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -14246,22 +11774,6 @@
               ],
               "title": "Cursor"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -14298,24 +11810,6 @@
     "/api/v1/onboard/accounts/corporate": {
       "post": {
         "operationId": "onboard_corporate_api_v1_onboard_accounts_corporate_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -14360,24 +11854,6 @@
     "/api/v1/onboard/accounts/individual": {
       "post": {
         "operationId": "onboard_individual_api_v1_onboard_accounts_individual_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -14432,22 +11908,6 @@
               "title": "Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -14484,24 +11944,6 @@
     "/api/v1/onboard/corporate": {
       "post": {
         "operationId": "onboard_corporate_api_v1_onboard_corporate_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -14546,24 +11988,6 @@
     "/api/v1/onboard/individual": {
       "post": {
         "operationId": "onboard_individual_api_v1_onboard_individual_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -14659,22 +12083,6 @@
               ],
               "title": "Cursor"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -14712,24 +12120,6 @@
       "post": {
         "description": "Executes GDPR Article 17 Right to Erasure honoring legal holds and 5-year BSA retention.",
         "operationId": "execute_gdpr_erasure_api_v1_privacy_erasure_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -14801,22 +12191,6 @@
               "title": "Active Only",
               "type": "boolean"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -14851,24 +12225,6 @@
       },
       "post": {
         "operationId": "create_legal_hold_api_v1_privacy_legal_holds_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -14921,22 +12277,6 @@
             "schema": {
               "title": "Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -15023,22 +12363,6 @@
               "description": "Opaque keyset pagination cursor",
               "title": "Cursor"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -15080,24 +12404,6 @@
       "post": {
         "description": "Randomly samples a percentage of closed False Positive alerts into the QA queue.",
         "operationId": "create_qa_sample_api_v1_qa_sample_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -15156,22 +12462,6 @@
               "title": "Review Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "requestBody": {
@@ -15222,24 +12512,6 @@
     "/api/v1/reports/conversion-rates": {
       "get": {
         "operationId": "get_conversion_rates_api_v1_reports_conversion_rates_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -15248,16 +12520,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -15274,24 +12536,6 @@
     "/api/v1/reports/ctr-summary": {
       "get": {
         "operationId": "get_ctr_summary_api_v1_reports_ctr_summary_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -15300,16 +12544,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -15326,24 +12560,6 @@
     "/api/v1/reports/kyc-status": {
       "get": {
         "operationId": "get_kyc_status_api_v1_reports_kyc_status_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -15352,16 +12568,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -15378,24 +12584,6 @@
     "/api/v1/reports/sar-summary": {
       "get": {
         "operationId": "get_sar_summary_api_v1_reports_sar_summary_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -15404,16 +12592,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -15438,22 +12616,6 @@
             "schema": {
               "title": "Case Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -15505,22 +12667,6 @@
             "schema": {
               "title": "Case Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -15681,22 +12827,6 @@
               "title": "Rfi Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -15738,24 +12868,6 @@
       "get": {
         "description": "Lists all detection rules configured for the current tenant with per-rule ETags (Cache Redis + Read Replica).",
         "operationId": "list_rules_api_v1_rules_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -15771,16 +12883,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -15798,24 +12900,6 @@
       "get": {
         "description": "Legacy endpoint returning default rules config dictionary.",
         "operationId": "get_legacy_rules_config_api_v1_rules_config_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -15824,16 +12908,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -15849,24 +12923,6 @@
       "put": {
         "description": "Global rules defaults update (SUPER_ADMIN only) writing to DB, local file, and Redis.",
         "operationId": "update_legacy_rules_config_api_v1_rules_config_put",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -15912,24 +12968,6 @@
       "post": {
         "description": "Evaluates a synthetic transaction against current rule definitions without side effects.",
         "operationId": "test_rule_simulation_api_v1_rules_test_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -15983,22 +13021,6 @@
             "schema": {
               "title": "Rule Name",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -16056,22 +13078,6 @@
               "title": "Rule Name",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "requestBody": {
@@ -16128,22 +13134,6 @@
               "title": "Rule Name",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -16189,22 +13179,6 @@
             "schema": {
               "title": "Rule Name",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -16555,22 +13529,6 @@
               "title": "Limit",
               "type": "integer"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -16612,24 +13570,6 @@
       "get": {
         "description": "Retrieves current institutional risk appetite parameters for the caller's tenant (Cache Redis + ETag).",
         "operationId": "get_risk_appetite_settings_api_v1_settings_risk_appetite_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -16638,16 +13578,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -16663,24 +13593,6 @@
       "put": {
         "description": "Updates institutional risk appetite thresholds in PostgreSQL atomically with\nWORM `audit_log` and mandatory `Idempotency-Key` enforcement.",
         "operationId": "update_risk_appetite_settings_api_v1_settings_risk_appetite_put",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -16726,24 +13638,6 @@
       "get": {
         "description": "Retrieves current institutional risk appetite parameters for the caller's tenant (Cache Redis + ETag).",
         "operationId": "get_risk_appetite_settings_api_v1_settings_risk_appetite__get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -16752,16 +13646,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -16777,24 +13661,6 @@
       "put": {
         "description": "Updates institutional risk appetite thresholds in PostgreSQL atomically with\nWORM `audit_log` and mandatory `Idempotency-Key` enforcement.",
         "operationId": "update_risk_appetite_settings_api_v1_settings_risk_appetite__put",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -16881,22 +13747,6 @@
               ],
               "title": "Cursor"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -16932,24 +13782,6 @@
       "post": {
         "description": "Compiles all pending un-batched CLOSED_SAR alerts into an official STR batch container.",
         "operationId": "generate_str_batch_api_v1_str_batch_batches_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "201": {
             "content": {
@@ -16958,16 +13790,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -16993,22 +13815,6 @@
             "schema": {
               "title": "Batch Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -17053,22 +13859,6 @@
             "schema": {
               "title": "Batch Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -17116,22 +13906,6 @@
               "title": "Batch Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -17178,22 +13952,6 @@
               "title": "Batch Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -17231,24 +13989,6 @@
       "post": {
         "description": "Compiles all pending un-batched CLOSED_SAR alerts into an official STR batch container.",
         "operationId": "generate_str_batch_api_v1_str_batch_generate_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "201": {
             "content": {
@@ -17257,16 +13997,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -17325,22 +14055,6 @@
               ],
               "title": "Cursor"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -17387,22 +14101,6 @@
               "title": "Batch Id",
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
           }
         ],
         "responses": {
@@ -17448,22 +14146,6 @@
             "schema": {
               "title": "Batch Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
             }
           }
         ],
@@ -17655,7 +14337,7 @@
     },
     "/api/v1/transactions/batch": {
       "post": {
-        "description": "High-throughput Batch Transaction Ingestion API (up to 100 transactions per request).\nPersists all valid items durably into `transactional_outbox` (`aml.transactions.raw`)\nin a single ACID database transaction to eliminate per-item connection checkout overhead.",
+        "description": "High-throughput Batch Transaction Ingestion API (up to 100 transactions per request).\nPersists all valid items durably into `transactional_outbox` (`aml.transactions.raw`)\nin a single ACID database transaction. Supports dual-layer `Idempotency-Key` deduplication.",
         "operationId": "ingest_transactions_batch_api_v1_transactions_batch_post",
         "requestBody": {
           "content": {
@@ -17854,24 +14536,6 @@
       "post": {
         "description": "Triggers an immediate CDD re-screening cycle across all active tenant accounts.",
         "operationId": "trigger_cdd_rescreen_api_v1_watchlist_rescreen_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -17880,16 +14544,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -17907,24 +14561,6 @@
       "get": {
         "description": "Returns live watchlist provider statuses and real dataset record statistics (Cache Redis).",
         "operationId": "get_watchlist_status_api_v1_watchlist_status_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -17933,16 +14569,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -17960,24 +14586,6 @@
       "post": {
         "description": "Triggers an on-demand synchronization cycle across global watchlists.",
         "operationId": "sync_watchlists_api_v1_watchlist_sync_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -17986,16 +14594,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -18013,24 +14611,6 @@
       "post": {
         "description": "Triggers an on-demand synchronization cycle across global watchlists.",
         "operationId": "sync_watchlists_api_v1_watchlist_sync_jobs_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Token"
-            }
-          }
-        ],
         "responses": {
           "202": {
             "content": {
@@ -18039,16 +14619,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [

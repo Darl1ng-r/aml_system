@@ -418,9 +418,10 @@
         const prCls = pr === 'CRITICAL'
           ? 'badge-red'
           : (pr === 'HIGH' ? 'badge-amber' : 'status-draft');
+        const safeCid = safe(c.id || '');
         const actionsHtml = st !== 'CLOSED'
-          ? `<button class="btn" style="padding:6px 12px; font-size:0.75rem;" onclick="addCaseNote('${c.id}')">+ Add Note</button>
-             <button class="btn btn-danger" style="padding:6px 12px; font-size:0.75rem;" onclick="closeCase('${c.id}')">Close Case</button>`
+          ? `<button type="button" class="btn case-note-btn" style="padding:6px 12px; font-size:0.75rem;" data-case-id="${safeCid}">+ Add Note</button>
+             <button type="button" class="btn btn-danger case-close-btn" style="padding:6px 12px; font-size:0.75rem;" data-case-id="${safeCid}">Close Case</button>`
           : `<span style="font-size:0.75rem; color:var(--text-dim); font-family:'JetBrains Mono',monospace;">Archived (Read-Only)</span>`;
         return `
           <tr>
@@ -433,6 +434,12 @@
           </tr>
         `;
       }).join('');
+      tbody.querySelectorAll('.case-note-btn').forEach(btn => {
+        btn.addEventListener('click', () => addCaseNote(btn.dataset.caseId || ''));
+      });
+      tbody.querySelectorAll('.case-close-btn').forEach(btn => {
+        btn.addEventListener('click', () => closeCase(btn.dataset.caseId || ''));
+      });
     }
 
     async function loadCases() {

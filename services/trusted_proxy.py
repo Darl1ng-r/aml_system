@@ -110,7 +110,13 @@ def get_trusted_client_ip(request: Request, trusted_networks=None) -> str:
     if not is_ip_trusted(peer_ip, nets):
         return peer_ip
 
-    forwarded = request.headers.get("x-forwarded-for")
+    # Audit F-19: Concatenate ALL X-Forwarded-For header lines (never just the first) before right-to-left parsing
+    xff_values = (
+        request.headers.getlist("x-forwarded-for")
+        if hasattr(request.headers, "getlist")
+        else ([request.headers.get("x-forwarded-for")] if request.headers.get("x-forwarded-for") else [])
+    )
+    forwarded = ", ".join(v for v in xff_values if v)
     if forwarded:
         client_ip = _extract_ip_from_forwarded(forwarded, nets)
         if client_ip:

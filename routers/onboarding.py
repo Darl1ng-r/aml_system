@@ -9,11 +9,13 @@ All PostgreSQL SQL lives in `repositories/customer_privacy_repo.py`.
 import logging
 import uuid
 from datetime import date as _date
+from decimal import Decimal
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
+from config import settings
 from database.elasticsearch_db import get_async_elasticsearch_client
 from database.neo4j_db import get_async_neo4j_driver
 from database.postgres import get_async_db_conn
@@ -54,7 +56,7 @@ class IndividualOnboard(StrictBaseModel):
 class UboDetail(StrictBaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     tax_id: str = Field(..., min_length=3, max_length=50, pattern=IDENTIFIER_REGEX)
-    ownership_percentage: float = Field(..., ge=0.01, le=100.0)
+    ownership_percentage: Decimal = Field(..., ge=Decimal("0.01"), le=Decimal("100.00"))
 
     @field_validator("name", "tax_id", mode="before")
     @classmethod
@@ -75,6 +77,13 @@ class CorporateOnboard(StrictBaseModel):
     def sanitize_corporate_fields(cls, v: str) -> str:
         return sanitize_text(v)
 
+    @model_validator(mode="after")
+    def validate_total_ubo_ownership(self) -> "CorporateOnboard":
+        total = sum((u.ownership_percentage for u in self.ubos), Decimal("0"))
+        if total > Decimal("100.00"):
+            raise ValueError(f"Total UBO ownership percentage ({total}%) cannot exceed 100%.")
+        return self
+
 
 @router.post("/accounts/individual", status_code=status.HTTP_201_CREATED)
 @router.post("/individual", status_code=status.HTTP_201_CREATED)
@@ -89,7 +98,7 @@ async def onboard_individual(
     screening_failed = False
     try:
         es = await get_async_elasticsearch_client()
-        screen_res = await perform_sanctions_search(payload.name, 0.80, es)
+        screen_res = await perform_sanctions_search(payload.name, 0.80, es, tenant_id=str(authorized_tenant_id))
         risk_score = 0.95 if screen_res["match_found"] else 0.10
     except Exception:
         logger.exception("Sanctions screening offline/timed out during onboarding")
@@ -132,16 +141,21 @@ async def onboard_individual(
         raise HTTPException(status_code=500, detail="Onboarding failed due to an internal error.")
 
 
-async def _screen_corporate_and_ubos(company_name: str, ubos: list[UboDetail]) -> tuple[float, bool]:
+async def _screen_corporate_and_ubos(
+    company_name: str,
+    ubos: list[UboDetail],
+    *,
+    tenant_id: str | None = None,
+) -> tuple[float, bool]:
     corp_risk_score = 0.15
     corp_screening_failed = False
     try:
         es = await get_async_elasticsearch_client()
-        comp_screen = await perform_sanctions_search(company_name, 0.80, es)
+        comp_screen = await perform_sanctions_search(company_name, 0.80, es, tenant_id=tenant_id)
         if comp_screen.get("match_found"):
             corp_risk_score = 0.95
         for ubo in ubos:
-            ubo_screen = await perform_sanctions_search(ubo.name, 0.80, es)
+            ubo_screen = await perform_sanctions_search(ubo.name, 0.80, es, tenant_id=tenant_id)
             if ubo_screen.get("match_found"):
                 corp_risk_score = 0.95
                 break
@@ -245,17 +259,27 @@ async def _persist_neo4j_corporate_graph(
             )
 
 
+async def _optional_neo4j_driver():
+    if not getattr(settings, "enable_neo4j", False):
+        return None
+    return await get_async_neo4j_driver()
+
+
 @router.post("/accounts/corporate", status_code=status.HTTP_201_CREATED)
 @router.post("/corporate", status_code=status.HTTP_201_CREATED)
 async def onboard_corporate(
     payload: CorporateOnboard,
     response: Response = _DEFAULT_RESPONSE,
-    neo4j_driver=Depends(get_async_neo4j_driver),
+    neo4j_driver=Depends(_optional_neo4j_driver),
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
     authorized_tenant_id = enforce_tenant_data_scope(current_user, payload.tenant_id)
-    corp_risk_score, corp_screening_failed = await _screen_corporate_and_ubos(payload.company_name, payload.ubos)
+    corp_risk_score, corp_screening_failed = await _screen_corporate_and_ubos(
+        payload.company_name,
+        payload.ubos,
+        tenant_id=str(authorized_tenant_id),
+    )
     account_id = await _persist_corporate_account(
         authorized_tenant_id,
         payload,
@@ -265,13 +289,15 @@ async def onboard_corporate(
     )
 
     try:
-        await _persist_neo4j_corporate_graph(neo4j_driver, account_id, payload, tenant_id=str(authorized_tenant_id))
+        if neo4j_driver is not None:
+            await _persist_neo4j_corporate_graph(neo4j_driver, account_id, payload, tenant_id=str(authorized_tenant_id))
         corp_status = "APPROVED" if (corp_risk_score < 0.8 and not corp_screening_failed) else "HELD_FOR_REVIEW"
         return {
             "account_id": str(account_id),
             "status": corp_status,
             "risk_score": corp_risk_score,
             "ubo_count": len(payload.ubos),
+            "graph_synced": neo4j_driver is not None,
         }
     except HTTPException:
         raise

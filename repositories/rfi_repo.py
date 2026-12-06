@@ -224,82 +224,119 @@ async def submit_public_rfi_atomic(
 ) -> dict[str, Any]:
     factory = conn_factory or get_async_db_conn
 
-    async with factory(tenant_id=tenant_id) as conn:
-        rfi = await conn.fetchrow(
-            "SELECT * FROM rfi_requests WHERE token_hash = $1 FOR UPDATE;",
-            token_hash,
-        )
-        if not rfi:
-            raise HTTPException(status_code=404, detail="Invalid documentation request link.")
+    # Audit H-6: Stream, validate, malware-scan, and upload any external 25 MB attachment
+    # OUTSIDE the `FOR UPDATE` PostgreSQL transaction so slow external uploads cannot
+    # pin a DB pool connection or row lock.
+    pre_safe_name: str | None = None
+    pre_mime: str = "application/octet-stream"
+    pre_raw_size: int = 0
+    pre_sha256: str | None = None
+    pre_scan_detail: str = "CLEAN"
+    pre_evidence_id: uuid.UUID | None = None
+    stored_backend = None
+    stored_key: str | None = None
 
-        expires = rfi["expires_at"]
-        if expires and expires.tzinfo is None:
-            expires = expires.replace(tzinfo=UTC)
-        if rfi["status"] != "OPEN" or (expires and expires < datetime.now(UTC)):
+    if file is not None and file.filename:
+        safe_name = sanitize_filename_fn(file.filename)
+        ext = os.path.splitext(safe_name)[1].lower()
+        mime = (file.content_type or "application/octet-stream").lower().split(";")[0].strip()
+        if ext in forbidden_extensions or mime not in allowed_mimes:
             raise HTTPException(
-                status_code=status.HTTP_410_GONE,
-                detail="This documentation request has expired or was already submitted.",
+                status_code=400,
+                detail="Unsupported document type. Upload PDF, PNG, JPEG, TXT, or CSV.",
             )
 
-        evidence_ids: list[uuid.UUID] = []
-        uploaded_sha256: str | None = None
-        uploaded_filename: str | None = None
-        stored_backend = None
-        stored_key: str | None = None
+        buf = bytearray()
+        while True:
+            chunk = await file.read(65536)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if len(buf) > max_evidence_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Uploaded document exceeds the 25 MB limit.",
+                )
+        raw_bytes = bytes(buf)
 
-        try:
-            if file is not None and file.filename:
-                safe_name = sanitize_filename_fn(file.filename)
-                ext = os.path.splitext(safe_name)[1].lower()
-                mime = (file.content_type or "application/octet-stream").lower().split(";")[0].strip()
-                if ext in forbidden_extensions or mime not in allowed_mimes:
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Unsupported document type. Upload PDF, PNG, JPEG, TXT, or CSV.",
-                    )
+        is_clean, scan_detail = await scan_fn(raw_bytes)
+        if not is_clean:
+            token_tag = str(token_hash)[:16]
+            log_audit_event(
+                event_type="SECURITY_ALERT",
+                actor_id=f"rfi:{token_tag}",
+                actor_role="EXTERNAL_RFI",
+                action="MALWARE_BLOCKED_RFI_UPLOAD",
+                resource_type="RFI",
+                resource_id=token_tag,
+                tenant_id=tenant_id,
+                details={"file_name": safe_name, "scanner": scan_detail},
+            )
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Uploaded document did not pass automated security screening.",
+            )
 
-                buf = bytearray()
-                while True:
-                    chunk = await file.read(65536)
-                    if not chunk:
-                        break
-                    buf.extend(chunk)
-                    if len(buf) > max_evidence_bytes:
-                        raise HTTPException(
-                            status_code=413,
-                            detail="Uploaded document exceeds the 25 MB limit.",
-                        )
-                raw_bytes = bytes(buf)
+        pre_safe_name = safe_name
+        pre_mime = mime
+        pre_raw_size = len(raw_bytes)
+        pre_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+        pre_scan_detail = scan_detail or "CLEAN"
+        pre_evidence_id = uuid.uuid4()
+        stored_backend = storage_factory()
+        object_key = f"rfi_{pre_evidence_id}_{safe_name}"
+        stored_key = await stored_backend.put_object(
+            str(tenant_id),
+            object_key,
+            raw_bytes,
+            mime,
+        )
 
-                is_clean, scan_detail = await scan_fn(raw_bytes)
-                if not is_clean:
-                    log_audit_event(
-                        event_type="SECURITY_ALERT",
-                        actor_id=f"rfi:{rfi['id']}",
-                        actor_role="EXTERNAL_RFI",
-                        action="MALWARE_BLOCKED_RFI_UPLOAD",
-                        resource_type="RFI",
-                        resource_id=str(rfi["id"]),
-                        tenant_id=tenant_id,
-                        details={"file_name": safe_name, "scanner": scan_detail},
-                    )
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                        detail="Uploaded document did not pass automated security screening.",
-                    )
+    try:
+        async with factory(tenant_id=tenant_id) as conn:
+            rfi = await conn.fetchrow(
+                """
+                SELECT id, case_id, recipient_role, status, expires_at
+                FROM rfi_requests
+                WHERE token_hash = $1
+                FOR UPDATE;
+                """,
+                token_hash,
+            )
+            if not rfi:
+                raise HTTPException(status_code=404, detail="Invalid documentation request link.")
 
-                uploaded_sha256 = hashlib.sha256(raw_bytes).hexdigest()
-                uploaded_filename = safe_name
-                evidence_id = uuid.uuid4()
-                stored_backend = storage_factory()
-                object_key = f"rfi_{evidence_id}_{safe_name}"
-                stored_key = await stored_backend.put_object(
-                    str(tenant_id),
-                    object_key,
-                    raw_bytes,
-                    mime,
+            expires = rfi["expires_at"]
+            if expires and expires.tzinfo is None:
+                expires = expires.replace(tzinfo=UTC)
+            if rfi["status"] != "OPEN" or (expires and expires < datetime.now(UTC)):
+                raise HTTPException(
+                    status_code=status.HTTP_410_GONE,
+                    detail="This documentation request has expired or was already submitted.",
                 )
 
+            # Audit H6: Refuse mutating evidence/notes on an already CLOSED parent case
+            case_status_val = None
+            try:
+                if hasattr(conn, "fetchval"):
+                    case_status_val = await conn.fetchval(
+                        "SELECT status FROM cases WHERE id = $1 AND tenant_id = $2::uuid FOR UPDATE;",
+                        rfi["case_id"],
+                        str(tenant_id),
+                    )
+            except Exception:  # noqa: BLE001
+                case_status_val = None
+            if isinstance(case_status_val, str) and case_status_val.upper() == "CLOSED":
+                raise HTTPException(
+                    status_code=status.HTTP_410_GONE,
+                    detail="The associated case is closed; this documentation request can no longer accept submissions.",
+                )
+
+            evidence_ids: list[uuid.UUID] = []
+            uploaded_sha256: str | None = pre_sha256
+            uploaded_filename: str | None = pre_safe_name
+
+            if pre_evidence_id is not None and pre_safe_name is not None and stored_key is not None:
                 ev_id = await conn.fetchval(
                     """
                     INSERT INTO case_evidence (
@@ -310,20 +347,20 @@ async def submit_public_rfi_atomic(
                     VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12)
                     RETURNING id;
                     """,
-                    evidence_id,
+                    pre_evidence_id,
                     rfi["case_id"],
                     tenant_id,
-                    safe_name,
-                    mime,
-                    len(raw_bytes),
+                    pre_safe_name,
+                    pre_mime,
+                    pre_raw_size,
                     stored_key,
-                    uploaded_sha256,
+                    pre_sha256,
                     getattr(stored_backend, "backend_name", "local"),
-                    scan_detail or "CLEAN",
+                    pre_scan_detail,
                     f"EXTERNAL_{rfi['recipient_role']}",
                     f"Submitted via External RFI Portal ({rfi['id']})",
                 )
-                evidence_ids.append(ev_id or evidence_id)
+                evidence_ids.append(ev_id or pre_evidence_id)
 
             await conn.execute(
                 """
@@ -332,7 +369,7 @@ async def submit_public_rfi_atomic(
                     response_notes = $1,
                     submitted_evidence_ids = $2::uuid[],
                     submitted_at = NOW()
-                WHERE id = $3;
+                WHERE id = $3 AND status = 'OPEN';
                 """,
                 safe_notes,
                 evidence_ids,
@@ -379,17 +416,17 @@ async def submit_public_rfi_atomic(
                     "evidence_ids": [str(eid) for eid in evidence_ids],
                 },
             )
-        except Exception:
-            if stored_backend is not None and stored_key:
-                try:
-                    await stored_backend.delete_object(str(tenant_id), stored_key)
-                except Exception as cleanup_err:  # noqa: BLE001
-                    logger.warning(
-                        "Failed to roll back uploaded RFI object %s after DB error: %s",
-                        stored_key,
-                        cleanup_err,
-                    )
-            raise
+    except BaseException:
+        if stored_backend is not None and stored_key:
+            try:
+                await stored_backend.delete_object(str(tenant_id), stored_key)
+            except Exception as cleanup_err:  # noqa: BLE001
+                logger.warning(
+                    "Failed to roll back uploaded RFI object %s after DB error: %s",
+                    stored_key,
+                    cleanup_err,
+                )
+        raise
 
     return {
         "status": "SUBMITTED",

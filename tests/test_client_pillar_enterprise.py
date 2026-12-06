@@ -122,7 +122,7 @@ async def test_conditional_etag_304_on_high_frequency_read_endpoints():
 
 @pytest.mark.asyncio
 async def test_mandatory_idempotency_key_returns_400_on_all_regulatory_mutations():
-    headers = _auth_headers("ADMIN")
+    headers = _auth_headers("MLRO")
     aid = str(uuid.uuid4())
     cid = str(uuid.uuid4())
     did = str(uuid.uuid4())
@@ -332,6 +332,12 @@ async def test_alerts_summary_projection_and_workbench_bff_endpoint():
         "receiver_account": "ACC-002",
         "receiver_name": "Bob LLC",
         "receiver_bic": "BOFAUS3N",
+        "sender_sensitivity_tier": "STANDARD",
+        "receiver_sensitivity_tier": "STANDARD",
+        "cp_kyc_risk_tier": None,
+        "cp_jurisdiction_risk_score": None,
+        "cp_avg_amount": None,
+        "cp_monthly_frequency": None,
     }
     wb_conn = AsyncMock()
     wb_conn.fetchrow = AsyncMock(side_effect=[wb_row, None])

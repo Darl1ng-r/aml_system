@@ -6,6 +6,7 @@ draft workflows, statutory 30/90-day deadline tracking, and SAR narrative/XML
 generation. All PostgreSQL SQL lives in `repositories/fincen_repo.py`.
 """
 
+import json
 import logging
 import re
 import uuid
@@ -186,6 +187,8 @@ async def _persist_fincen_receipt(
     tenant_id: Any,
     idemp_key: str,
     response: Response | None,
+    *,
+    request_hash: str | None = None,
 ) -> dict:
     await persist_fincen_receipt_atomic(
         receipt=receipt,
@@ -232,13 +235,20 @@ async def _persist_fincen_receipt(
         "sandbox": receipt.get("sandbox", True),
     }
 
-    await save_idempotency_result(
-        idemp_key,
-        status_code=status.HTTP_201_CREATED,
-        body=res_body,
-        tenant_id=str(tenant_id) if tenant_id else None,
-        ttl_seconds=86400,
-    )
+    receipt_status = str(receipt.get("status") or "ACCEPTED").upper().strip()
+    is_rejected = receipt_status in ("REJECTED", "FAILED", "ERROR")
+    if is_rejected and idemp_key == f"sar_filing_{payload.alert_id}":
+        # Do not cache REJECTED receipts under the default alert-scoped key for 24h (Audit H2)
+        await clear_idempotency_key(idemp_key, tenant_id=str(tenant_id) if tenant_id else None)
+    else:
+        await save_idempotency_result(
+            idemp_key,
+            status_code=status.HTTP_201_CREATED,
+            body=res_body,
+            tenant_id=str(tenant_id) if tenant_id else None,
+            request_hash=request_hash,
+            ttl_seconds=86400,
+        )
     return res_body
 
 
@@ -365,7 +375,15 @@ async def submit_sar_to_fincen(
 
     try:
         return await _persist_fincen_receipt(
-            receipt, payload, alert_uuid, draft_to_validate, current_user, tenant_id, idemp_key, response
+            receipt,
+            payload,
+            alert_uuid,
+            draft_to_validate,
+            current_user,
+            tenant_id,
+            idemp_key,
+            response,
+            request_hash=req_hash,
         )
     except HTTPException:
         raise

@@ -403,10 +403,21 @@ async def test_password_reset_anti_enumeration_and_single_use_confirm():
             assert r_hibp.status_code == 400
             assert "breach" in r_hibp.json()["detail"].lower()
 
-        # 3. Valid confirm consumes token once, updates password & bumps token_version
+        # 3. Valid confirm consumes token once, updates password & bumps token_version (single atomic tx)
+        async def fake_atomic_reset(*, token_hash: str, new_password_hash: str, **kwargs):
+            rec = await fake_consume_token(token_hash=token_hash, purpose="PASSWORD_RESET")
+            if not rec:
+                return None
+            return {
+                "user_id": rec["user_id"],
+                "tenant_id": rec["tenant_id"],
+                "token_version": 3,
+                "username": "alice",
+                "email": "alice@acme.bank",
+            }
+
         with patch("services.auth.check_breached_password", AsyncMock(return_value=False)), \
-             patch("routers.auth.consume_auth_action_token_atomic", side_effect=fake_consume_token), \
-             patch("routers.auth.update_user_password_atomic", AsyncMock(return_value=(3, "alice", "alice@acme.bank"))), \
+             patch("routers.auth.consume_reset_token_and_update_password_atomic", side_effect=fake_atomic_reset), \
              patch("routers.auth._sync_token_version_redis", AsyncMock()) as mock_sync, \
              patch("routers.auth.reset_failed_logins", AsyncMock()), \
              patch("services.email_delivery.send_security_email", side_effect=fake_send_email):
@@ -464,11 +475,13 @@ async def test_email_verification_flow_and_legacy_grace_enforcement():
             assert r_req.status_code == 200
             raw_tok = sent_emails[0]["text_body"].split("token=")[1].splitlines()[0].strip()
 
-        with patch("routers.auth.consume_auth_action_token_atomic", side_effect=fake_consume_tok), \
-             patch("routers.auth.mark_user_email_verified_atomic", AsyncMock()) as mock_mark:
+        async def fake_atomic_verify(*, token_hash: str, **kwargs):
+            return await fake_consume_tok(token_hash=token_hash, purpose="EMAIL_VERIFY")
+
+        with patch("routers.auth.consume_email_token_and_verify_atomic", side_effect=fake_atomic_verify) as mock_verify:
             r_ok = await ac.post("/api/v1/auth/email/verify/confirm", json={"token": raw_tok})
             assert r_ok.status_code == 200 and r_ok.json()["email_verified"] is True
-            mock_mark.assert_awaited_once()
+            assert mock_verify.await_count == 1
             # Replay rejected
             r_replay = await ac.post("/api/v1/auth/email/verify/confirm", json={"token": raw_tok})
             assert r_replay.status_code == 400

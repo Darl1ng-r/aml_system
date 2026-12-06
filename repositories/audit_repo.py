@@ -146,17 +146,18 @@ async def fetch_audit_chain_rows_repo(
     tenant_uuid = uuid.UUID(str(tenant_id))
     async with factory(tenant_id=tenant_id) as conn:
         try:
-            rows = await conn.fetch(
-                """
-                SELECT id, created_at, actor_id, action, resource_type, resource_id, details,
-                       prev_hash, record_hash
-                FROM audit_log
-                WHERE tenant_id = $1
-                ORDER BY created_at ASC, id ASC
-                LIMIT 5000;
-                """,
-                tenant_uuid,
-            )
+            async with conn.transaction():
+                rows = await conn.fetch(
+                    """
+                    SELECT id, created_at, actor_id, action, resource_type, resource_id, details,
+                           prev_hash, record_hash
+                    FROM audit_log
+                    WHERE tenant_id = $1
+                    ORDER BY created_at ASC, id ASC
+                    LIMIT 5001;
+                    """,
+                    tenant_uuid,
+                )
         except Exception as exc:  # noqa: BLE001
             logger.debug("Legacy audit_log schema fallback triggered: %s", exc)
             rows = await conn.fetch(
@@ -165,7 +166,7 @@ async def fetch_audit_chain_rows_repo(
                 FROM audit_log
                 WHERE tenant_id = $1
                 ORDER BY created_at ASC, id ASC
-                LIMIT 5000;
+                LIMIT 5001;
                 """,
                 tenant_uuid,
             )

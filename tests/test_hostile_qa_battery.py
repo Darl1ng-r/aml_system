@@ -545,8 +545,12 @@ async def test_L2_01_live_pg_fk_unique_worm_and_acid_rollback():
                 "SELECT id FROM audit_log WHERE resource_id = $1 ORDER BY id DESC LIMIT 1;",
                 worm_resource,
             )
-            await conn.execute("UPDATE audit_log SET action = 'TAMPERED' WHERE id = $1;", audit_id)
-            await conn.execute("DELETE FROM audit_log WHERE id = $1;", audit_id)
+            with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
+                async with conn.transaction():
+                    await conn.execute("UPDATE audit_log SET action = 'TAMPERED' WHERE id = $1;", audit_id)
+            with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
+                async with conn.transaction():
+                    await conn.execute("DELETE FROM audit_log WHERE id = $1;", audit_id)
             preserved = await conn.fetchval("SELECT action FROM audit_log WHERE id = $1;", audit_id)
             assert preserved == "QA_WORM_PROBE", f"WORM audit_log was tampered/deleted: {preserved!r}"
     finally:

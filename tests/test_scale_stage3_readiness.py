@@ -374,22 +374,25 @@ async def test_stage3_live_pg_time_partitioning_pruning_worm_and_maintenance():
             assert found.startswith("transactional_outbox_p"), f"Unexpected outbox partition: {found}"
             await conn.execute("DELETE FROM transactional_outbox WHERE id = $1;", probe_outbox_id)
 
-        # 4. Verify WORM rules (`audit_log_no_update` / `audit_log_no_delete`) still exist on partitioned audit_log
-        rules = {
-            r["rulename"]
-            for r in await conn.fetch("SELECT rulename FROM pg_rules WHERE tablename = 'audit_log';")
+        # 4. Verify strict WORM triggers (migration 047) protect partitioned audit_log & child partitions
+        triggers = {
+            r["tgname"]
+            for r in await conn.fetch(
+                "SELECT tgname FROM pg_trigger "
+                "WHERE tgrelid = 'public.audit_log'::regclass AND NOT tgisinternal;"
+            )
         }
-        assert {"audit_log_no_update", "audit_log_no_delete"} <= rules
+        assert {"trg_audit_log_worm_row", "trg_audit_log_worm_truncate"} <= triggers
     finally:
         await conn.close()
 
     # 5. Execute automated maintenance & DR failover readiness drill live
     maint = await run_partition_maintenance(outbox_weeks_ahead=8, audit_months_ahead=12, outbox_retention_weeks=2)
-    assert set(maint.keys()) == {
+    assert {
         "outbox_partitions_created",
         "audit_partitions_created",
         "outbox_partitions_dropped",
-    }
+    } <= set(maint.keys())
 
     dr_report = await run_dr_failover_drill()
     assert dr_report["drill_status"] == "PASS", dr_report

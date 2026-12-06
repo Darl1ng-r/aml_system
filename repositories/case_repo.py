@@ -765,7 +765,11 @@ async def insert_case_evidence_atomic(
             conn, raw_case_uuid, tenant_id, current_user, auto_create=True
         )
         if hasattr(conn, "fetchval"):
-            case_status = await conn.fetchval("SELECT status FROM cases WHERE id = $1;", resolved_case_uuid)
+            case_status = await conn.fetchval(
+                "SELECT status FROM cases WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
+                resolved_case_uuid,
+                uuid.UUID(str(tenant_id)),
+            )
             if isinstance(case_status, str) and case_status.upper() == "CLOSED":
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,

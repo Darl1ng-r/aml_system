@@ -101,7 +101,7 @@ async def list_customers_repo(
                    risk_score, risk_category, created_at, frozen_reason
             FROM accounts
             WHERE {where_clause}
-            ORDER BY risk_score DESC, created_at DESC, id DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT ${p_idx} OFFSET ${p_idx + 1};
         """  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
         rows = await conn.fetch(query, *params, limit, safe_offset)

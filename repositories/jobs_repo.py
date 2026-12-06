@@ -99,23 +99,64 @@ async def enqueue_async_job_atomic(
                 return _serialize_job_row(existing), True
 
         job_id = uuid.uuid4()
-        row = await conn.fetchrow(
-            """
-            INSERT INTO async_jobs (
-                id, tenant_id, job_type, status, idempotency_key,
-                requested_by, requested_role, payload
+        try:
+            tx_factory = getattr(conn, "transaction", None)
+            use_sp = callable(tx_factory) and hasattr(tx_factory(), "__aenter__")
+            if use_sp:
+                async with conn.transaction():
+                    row = await conn.fetchrow(
+                        f"""
+                        INSERT INTO async_jobs (
+                            id, tenant_id, job_type, status, idempotency_key,
+                            requested_by, requested_role, payload
+                        )
+                        VALUES ($1, $2, $3, 'QUEUED', $4, $5, $6, $7::jsonb)
+                        RETURNING {_ASYNC_JOB_COLUMNS};
+                        """,  # nosec B608  # static column allowlist
+                        job_id,
+                        tenant_uuid,
+                        job_type,
+                        clean_idem,
+                        requested_by,
+                        requested_role,
+                        json.dumps(payload or {}, default=str),
+                    )
+            else:
+                row = await conn.fetchrow(
+                    f"""
+                    INSERT INTO async_jobs (
+                        id, tenant_id, job_type, status, idempotency_key,
+                        requested_by, requested_role, payload
+                    )
+                    VALUES ($1, $2, $3, 'QUEUED', $4, $5, $6, $7::jsonb)
+                    RETURNING {_ASYNC_JOB_COLUMNS};
+                    """,  # nosec B608  # static column allowlist
+                    job_id,
+                    tenant_uuid,
+                    job_type,
+                    clean_idem,
+                    requested_by,
+                    requested_role,
+                    json.dumps(payload or {}, default=str),
+                )
+        except Exception as ins_err:
+            # Handle concurrent duplicate (tenant_id, idempotency_key) UniqueViolationError cleanly (Audit H-14)
+            is_unique = (
+                type(ins_err).__name__ == "UniqueViolationError"
+                or getattr(ins_err, "sqlstate", None) == "23505"
             )
-            VALUES ($1, $2, $3, 'QUEUED', $4, $5, $6, $7::jsonb)
-            RETURNING *;
-            """,
-            job_id,
-            tenant_uuid,
-            job_type,
-            clean_idem,
-            requested_by,
-            requested_role,
-            json.dumps(payload or {}, default=str),
-        )
+            if clean_idem and is_unique:
+                existing = await conn.fetchrow(
+                    f"""
+                    SELECT {_ASYNC_JOB_COLUMNS} FROM async_jobs
+                    WHERE tenant_id = $1 AND idempotency_key = $2;
+                    """,  # nosec B608  # static column allowlist
+                    tenant_uuid,
+                    clean_idem,
+                )
+                if existing:
+                    return _serialize_job_row(existing), True
+            raise
 
         outbox_headers: dict[str, str] = {"topic": topic}
         if correlation_id:

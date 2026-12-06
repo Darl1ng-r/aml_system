@@ -1,19 +1,19 @@
 {
   "version": 1,
-  "build_hash": "v-528c4a28e971",
-  "total_raw_bytes": 371271,
-  "total_min_bytes": 242701,
-  "saved_bytes": 128570,
+  "build_hash": "v-66c463625fcc",
+  "total_raw_bytes": 372019,
+  "total_min_bytes": 243212,
+  "saved_bytes": 128807,
   "assets": {
     "app.js": {
-      "dist": "dist/app.82f08c27.min.js",
-      "url": "/static/dist/app.82f08c27.min.js",
-      "hash": "82f08c27",
-      "sha256": "82f08c271df7e6e24ca939fa056fe3cfaff1f817af663b4b4bedc150bc03c239",
-      "raw_bytes": 100102,
-      "min_bytes": 65048,
-      "brotli_bytes": 16435,
-      "gzip_bytes": 19074
+      "dist": "dist/app.2ef97e84.min.js",
+      "url": "/static/dist/app.2ef97e84.min.js",
+      "hash": "2ef97e84",
+      "sha256": "2ef97e842ca51cfb5501e8fa5618f34aa4db4a5ac7854d2f09067f7be24bb767",
+      "raw_bytes": 100850,
+      "min_bytes": 65559,
+      "brotli_bytes": 16568,
+      "gzip_bytes": 19262
     },
     "api-client.js": {
       "dist": "dist/api-client.eb968e0e.min.js",

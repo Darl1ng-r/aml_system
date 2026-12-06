@@ -150,19 +150,25 @@ async def test_rest_alert_patch_and_get(analyst_token):
         "receiver_id": uuid.uuid4(),
         "receiver_account": "ACC_222",
         "receiver_name": "Bob Ltd",
-        "receiver_bic": "CHASEUS3XXX"
+        "receiver_bic": "CHASEUS3XXX",
+        "sender_sensitivity_tier": "STANDARD",
+        "receiver_sensitivity_tier": "STANDARD",
+        "cp_kyc_risk_tier": None,
+        "cp_jurisdiction_risk_score": None,
+        "cp_avg_amount": None,
+        "cp_monthly_frequency": None,
     }
 
     # Calls sequence:
-    # 1. GET /alerts/{id}: alert_detail_row
-    # 2. GET /alerts/{id} customer_profiles: None
-    # 3. PATCH status -> resolve_alert: alert_detail_row
-    # 4. PATCH assign -> officer lookup: {"id": uuid.uuid4()}
+    # 1. GET /alerts/{id}: alert_detail_row + ethical-wall user lookup (None)
+    # 2. PATCH status -> resolve_alert: alert_detail_row + ethical-wall user lookup (None)
+    # 3. PATCH assign -> alert lock/status row + officer lookup
     mock_conn.fetchrow.side_effect = [
         alert_detail_row,
         None,
         alert_detail_row,
-        {"id": uuid.uuid4()}
+        {"id": uuid.UUID(alert_id), "status": "OPEN"},
+        {"id": uuid.uuid4()},
     ]
     mock_conn.fetch.return_value = []
     mock_conn.execute.return_value = "UPDATE 1"
@@ -185,6 +191,7 @@ async def test_rest_alert_patch_and_get(analyst_token):
             # 2. Canonical PATCH /api/v1/alerts/{id} (status change)
             resp_patch_status = await ac.patch(
                 f"/api/v1/alerts/{alert_id}",
+                headers={"Idempotency-Key": f"rest-patch-{uuid.uuid4().hex[:16]}"},
                 json={"status": "CLOSE_FALSE_POSITIVE", "justification": "Verified legitimate business activity"}
             )
             assert resp_patch_status.status_code == 200
@@ -443,8 +450,16 @@ async def test_rest_screening_idempotent_get(analyst_token):
 # ── 6. FinCEN & STR Batch: POST 201 + Location, GET symmetrical ──────────────
 
 @pytest.mark.anyio
-async def test_rest_fincen_and_str_batches(admin_token):
-    """Verify FinCEN SARs and STR batch RESTful resource creation and read (MLRO/ADMIN authorized)."""
+async def test_rest_fincen_and_str_batches():
+    """Verify FinCEN SARs and STR batch RESTful resource creation and read (MLRO authorized per SoD)."""
+    mlro_token = create_access_token({
+        "sub": USER_ADMIN_ID,
+        "role": "MLRO",
+        "username": "compliance_mlro",
+        "tenant_id": TENANT_DEFAULT_ID,
+        "auth_time": int(datetime.now(UTC).timestamp()),
+        "mfa_verified": True,
+    })
     sar_id = str(uuid.uuid4())
     batch_id = str(uuid.uuid4())
 
@@ -502,7 +517,7 @@ async def test_rest_fincen_and_str_batches(admin_token):
          patch("routers.metrics.ws_manager.broadcast", new_callable=AsyncMock):
 
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test", headers={"X-CSRF-Protection": "1", "Authorization": f"Bearer {admin_token}"}) as ac:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test", headers={"X-CSRF-Protection": "1", "Authorization": f"Bearer {mlro_token}"}) as ac:
             # 1. POST /api/v1/fincen/sars -> 201 Created + Location
             alert_id = str(uuid.uuid4())
             resp_sar = await ac.post(

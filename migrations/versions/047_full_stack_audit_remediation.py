@@ -72,14 +72,14 @@ def upgrade() -> None:
                 ADD COLUMN IF NOT EXISTS sessions_revoked_before TIMESTAMPTZ;
 
             ALTER TABLE accounts
-                ADD COLUMN IF NOT EXISTS frozen_by UUID REFERENCES users(id),
+                ADD COLUMN IF NOT EXISTS frozen_by UUID,
                 ADD COLUMN IF NOT EXISTS pre_freeze_status VARCHAR(30);
 
             ALTER TABLE alerts
-                ADD COLUMN IF NOT EXISTS resolved_by UUID REFERENCES users(id);
+                ADD COLUMN IF NOT EXISTS resolved_by UUID;
 
             ALTER TABLE sar_drafts
-                ADD COLUMN IF NOT EXISTS last_modified_by UUID REFERENCES users(id);
+                ADD COLUMN IF NOT EXISTS last_modified_by UUID;
             """
         )
     )

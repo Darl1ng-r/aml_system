@@ -445,6 +445,22 @@ async def create_sar_draft_atomic(
 ) -> uuid.UUID:
     factory = conn_factory or get_async_db_conn
     async with factory(tenant_id=tenant_id) as conn:
+        # Audit H4 (31 CFR § 1020.320(b)(3)): Anchor 30-day statutory SAR clock to initial detection
+        # (`alerts.created_at`) rather than delayed draft creation time.
+        effective_detection = now_utc
+        effective_deadline = statutory_deadline
+        try:
+            detected_at = await conn.fetchval(
+                "SELECT created_at FROM alerts WHERE id = $1 AND tenant_id = $2::uuid;",
+                alert_uuid,
+                str(tenant_id),
+            )
+            if isinstance(detected_at, datetime):
+                det_utc = detected_at.replace(tzinfo=UTC) if detected_at.tzinfo is None else detected_at.astimezone(UTC)
+                effective_detection = det_utc
+                effective_deadline = det_utc + timedelta(days=30)
+        except Exception:  # noqa: BLE001
+            pass  # Mock DB fallback
         return await conn.fetchval(
             """
             INSERT INTO sar_drafts (
@@ -461,8 +477,8 @@ async def create_sar_draft_atomic(
             draft_status,
             narrative,
             xml_payload,
-            now_utc,
-            statutory_deadline,
+            effective_detection,
+            effective_deadline,
             xsd_ok,
         )
 

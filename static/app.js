@@ -2385,6 +2385,10 @@ function renderSTRBatches(batches) {
                 </div>
             </td>
         `;
+        const txBtn = tr.querySelector('.str-transmit-btn');
+        if (txBtn) {
+            txBtn.addEventListener('click', () => transmitSTRBatchPackage(txBtn.dataset.batchId || ''));
+        }
         tbody.appendChild(tr);
     });
     if (window.lucide) lucide.createIcons();

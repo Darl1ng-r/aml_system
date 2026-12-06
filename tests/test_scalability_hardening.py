@@ -122,7 +122,15 @@ async def test_tenant_cell_routing_middleware_headers_and_421_guard(monkeypatch)
         assert r_ok.headers["X-Deployment-Cell"] == "cell-us-east-1"
         assert r_ok.headers["X-Deployment-Region"] == "us-east-1"
 
-        r_wrong = await client.get("/api/v1/ping", headers={"X-Tenant-ID": eu_tenant})
+        r_wrong_unauth = await client.get("/api/v1/ping", headers={"X-Tenant-ID": eu_tenant})
+        assert r_wrong_unauth.status_code == 421
+        assert "X-Target-Endpoint" not in r_wrong_unauth.headers
+        assert r_wrong_unauth.json()["error_code"] == "TENANT_CELL_MISMATCH"
+
+        r_wrong = await client.get(
+            "/api/v1/ping",
+            headers={"X-Tenant-ID": eu_tenant, "Authorization": "Bearer dummy-probe-token"},
+        )
         assert r_wrong.status_code == 421
         assert r_wrong.headers["X-Target-Cell"] == "cell-eu-west-1"
         assert r_wrong.headers["X-Target-Region"] == "eu-west-1"

@@ -914,22 +914,27 @@ def _build_alert_details_response(row, profile, history, prior_alerts, linked_en
     if profile and profile["jurisdiction_risk_score"]:
         jurisdiction_risk = float(profile["jurisdiction_risk_score"])
 
+    has_txn = row["txn_id"] is not None
+    raw_amount = row["amount"]
+    raw_txn_time = row["txn_time"]
+    raw_sender_id = row["sender_id"]
+
     return {
         "id": str(row["id"]),
         "alert_id": str(row["id"]),
         "rule_name": row["rule_name"],
         "threat_level": row["threat_level"],
-        "ai_risk_score": float(row["ai_risk_score"]) if row["ai_risk_score"] else 0.5,
+        "ai_risk_score": float(row["ai_risk_score"]) if row["ai_risk_score"] is not None else 0.5,
         "explainability": explain,
         "status": row["status"],
-        "created_at": row["created_at"].isoformat(),
+        "created_at": row["created_at"].isoformat() if row["created_at"] else None,
         "assignee": row["assignee"],
         "transaction": {
-            "id": str(row["txn_id"]),
-            "amount": float(row["amount"]),
-            "amount_str": str(row["amount"]),
+            "id": str(row["txn_id"]) if has_txn else None,
+            "amount": float(raw_amount) if raw_amount is not None else 0.0,
+            "amount_str": str(raw_amount) if raw_amount is not None else "0.00",
             "currency": row["currency"],
-            "timestamp": row["txn_time"].isoformat(),
+            "timestamp": raw_txn_time.isoformat() if raw_txn_time else None,
             "sender_account": row["sender_account"],
             "sender_name": row["sender_name"],
             "receiver_account": row["receiver_account"],
@@ -940,12 +945,12 @@ def _build_alert_details_response(row, profile, history, prior_alerts, linked_en
             "device": row["device"],
         },
         "entity": {
-            "account_id": str(row["sender_id"]),
+            "account_id": str(raw_sender_id) if raw_sender_id is not None else None,
             "name": row["sender_name"],
             "account_number": row["sender_account"],
             "swift_bic": row["sender_bic"],
             "risk_tier": risk_tier,
-            "risk_score": float(row["sender_risk_score"]) if row["sender_risk_score"] else 0.0,
+            "risk_score": float(row["sender_risk_score"]) if row["sender_risk_score"] is not None else 0.0,
             "customer_since": row["sender_created_at"].isoformat() if row["sender_created_at"] else None,
             "jurisdiction_risk": jurisdiction_risk,
         },

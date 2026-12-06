@@ -74,7 +74,7 @@ async def list_ctr_filings_repo(
                 FROM ctr_filings c
                 JOIN accounts a ON c.account_id = a.id
                 WHERE c.tenant_id = $1 AND c.status = $2
-                ORDER BY c.due_date ASC, c.id ASC
+                ORDER BY c.created_at DESC, c.id DESC
                 LIMIT $3 OFFSET $4;
                 """,
                 tenant_uuid,
@@ -88,7 +88,7 @@ async def list_ctr_filings_repo(
             FROM ctr_filings c
             JOIN accounts a ON c.account_id = a.id
             WHERE c.tenant_id = $1
-            ORDER BY c.due_date ASC, c.id ASC
+            ORDER BY c.created_at DESC, c.id DESC
             LIMIT $2 OFFSET $3;
             """,
             tenant_uuid,

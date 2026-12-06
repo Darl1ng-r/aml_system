@@ -315,7 +315,12 @@ async def test_s11_read_replica_rls_fails_closed():
         async with get_async_db_read_conn(tenant_id=None):
             pass
         mock_conn.execute.assert_awaited_once_with(
-            "SELECT set_config('app.current_tenant_id', '00000000-0000-0000-0000-000000000000', true);"
+            "SELECT set_config('app.current_tenant_id', $1, true), "
+            "set_config('lock_timeout', $2, true), "
+            "set_config('statement_timeout', $3, true);",
+            "00000000-0000-0000-0000-000000000000",
+            "5000ms",
+            "15000ms",
         )
 
 

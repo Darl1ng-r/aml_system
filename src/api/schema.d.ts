@@ -463,7 +463,7 @@ export interface Schemas {
   UBOEdgeCreateRequest: {
     child_company_name: string;
     jurisdiction?: string;
-    ownership_pct: number;
+    ownership_pct: number | string;
     parent_entity_name: string;
     parent_entity_type?: string;
     tax_id?: string | null;
@@ -471,7 +471,7 @@ export interface Schemas {
   };
   UboDetail: {
     name: string;
-    ownership_percentage: number;
+    ownership_percentage: number | string;
     tax_id: string;
   };
   UserListItemResponse: {

@@ -9,6 +9,7 @@ Verifies that:
 
 import uuid
 
+import asyncpg
 import pytest
 
 from database.postgres import get_async_db_conn
@@ -44,26 +45,30 @@ async def test_immutable_audit_log_append_and_protection():
         assert row["actor_id"] == "test_analyst_01"
         assert row["actor_role"] == "L1_ANALYST"
 
-        # 3. Attempt to UPDATE the audit record — rule audit_log_no_update must prevent change
-        await conn.execute(
-            "UPDATE audit_log SET action = 'TAMPERED_ACTION' WHERE id = $1;",
-            log_id
-        )
+        # 3. Attempt to UPDATE the audit record — strict WORM trigger/privilege must raise 42501
+        with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
+            async with conn.transaction():
+                await conn.execute(
+                    "UPDATE audit_log SET action = 'TAMPERED_ACTION' WHERE id = $1;",
+                    log_id
+                )
 
         row_after_update = await conn.fetchrow(
             "SELECT action FROM audit_log WHERE id = $1;",
             log_id
         )
-        assert row_after_update["action"] == test_action, "Audit log must not be modifiable (UPDATE must be no-op)"
+        assert row_after_update["action"] == test_action, "Audit log must not be modifiable"
 
-        # 4. Attempt to DELETE the audit record — rule audit_log_no_delete must prevent deletion
-        await conn.execute(
-            "DELETE FROM audit_log WHERE id = $1;",
-            log_id
-        )
+        # 4. Attempt to DELETE the audit record — strict WORM trigger/privilege must raise 42501
+        with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
+            async with conn.transaction():
+                await conn.execute(
+                    "DELETE FROM audit_log WHERE id = $1;",
+                    log_id
+                )
 
         row_after_delete = await conn.fetchrow(
             "SELECT id FROM audit_log WHERE id = $1;",
             log_id
         )
-        assert row_after_delete is not None, "Audit log must not be deletable (DELETE must be no-op)"
+        assert row_after_delete is not None, "Audit log must not be deletable"

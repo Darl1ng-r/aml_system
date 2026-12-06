@@ -164,6 +164,10 @@ async def verify_audit_hash_chain(
                 "verified_at": datetime.now(UTC).isoformat(),
             }
 
+        truncated = len(rows) > 5000
+        if truncated:
+            rows = rows[:5000]
+
         from services.audit import GENESIS_AUDIT_HASH, compute_audit_record_hash
 
         prev_hash = GENESIS_AUDIT_HASH
@@ -225,8 +229,9 @@ async def verify_audit_hash_chain(
             prev_hash = expected_hash
 
         return {
-            "status": "VALID",
+            "status": "PARTIAL_VALID" if truncated else "VALID",
             "verified_records": len(rows),
+            "truncated": truncated,
             "persisted_hashes_verified": persisted_hash_count,
             "unhashed_legacy_records": unhashed_records,
             "genesis_hash": genesis_hash,

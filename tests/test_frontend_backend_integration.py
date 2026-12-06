@@ -127,7 +127,9 @@ async def test_get_alert_details_success(mock_analyst):
         "receiver_id": str(uuid.uuid4()),
         "receiver_account": "ACC-9921",
         "receiver_name": "Harlow Kane Ltd",
-        "receiver_bic": "BARCGB22"
+        "receiver_bic": "BARCGB22",
+        "sender_sensitivity_tier": "STANDARD",
+        "receiver_sensitivity_tier": "STANDARD",
     }
 
     mock_tx_history = [
@@ -165,6 +167,7 @@ async def test_get_alert_details_success(mock_analyst):
     mock_conn = AsyncMock()
     mock_conn.fetchrow.side_effect = [
         mock_row,  # main alert query
+        None,      # ethical-wall users.linked_account_id lookup
         {"kyc_risk_tier": "HIGH", "jurisdiction_risk_score": 0.88, "avg_amount": 8000.0, "monthly_frequency": 5} # profile
     ]
     mock_conn.fetch.side_effect = [

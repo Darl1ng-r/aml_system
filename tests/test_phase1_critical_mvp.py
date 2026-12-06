@@ -304,7 +304,13 @@ async def test_case_evidence_lifecycle(l2_investigator_token):
             "tags": ["OFAC", "SANCTIONS"]
         }
     ])
-    mock_conn.fetchrow = AsyncMock(return_value={"storage_key": "", "filename": "ofac_screenshot.png"})
+    mock_conn.fetchrow = AsyncMock(
+        return_value={
+            "storage_key": "",
+            "filename": "ofac_screenshot.png",
+            "uploaded_by": uuid.UUID("22222222-2222-2222-2222-222222222222"),
+        }
+    )
 
     with patch("routers.evidence.get_async_db_conn") as mock_db:
         mock_db.return_value.__aenter__.return_value = mock_conn

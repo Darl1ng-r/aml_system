@@ -255,7 +255,7 @@ async def list_edd_requests(
 async def decide_edd_request(
     id: str,
     payload: EDDDecisionRequest,
-    current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN"])),
+    current_user: dict = Depends(RoleChecker(["MLRO"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
     try:

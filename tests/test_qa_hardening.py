@@ -74,7 +74,7 @@ async def test_qa_2_screening_pg_fallback_has_no_column_errors(caplog):
         resp = await ac.post(
             "/api/v1/screening/search",
             headers=headers,
-            json={"name": "Vladimir Putin", "entity_type": "INDIVIDUAL"},
+            json={"name": "Vladimir Putin"},
         )
         assert resp.status_code == 200
         data = resp.json()

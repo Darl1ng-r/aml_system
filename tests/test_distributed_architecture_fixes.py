@@ -172,7 +172,7 @@ async def test_claim_alert_successful_claim_and_idempotent_reclaim():
 async def test_fincen_sar_submit_idempotent_cached_response():
     """Verify that repeated SAR submissions sharing an Idempotency-Key return cached receipts without re-submitting."""
     alert_id = str(uuid.uuid4())
-    token = make_token("ADMIN")
+    token = make_token("MLRO")
     idemp_key = f"sar_test_{alert_id}"
 
     cached_receipt = {
@@ -216,7 +216,7 @@ async def test_fincen_sar_submit_idempotent_cached_response():
 async def test_fincen_sar_submit_preflight_duplicate_check_returns_409():
     """Verify pre-flight check rejects submission if alert already has fincen_tracking_id in PostgreSQL."""
     alert_id = str(uuid.uuid4())
-    token = make_token("ADMIN")
+    token = make_token("MLRO")
 
     mock_conn = AsyncMock()
     mock_conn.fetchrow.return_value = {

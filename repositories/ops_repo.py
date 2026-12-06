@@ -342,7 +342,7 @@ async def submit_qa_review_atomic(
         if decision == "FAILED_REOPENED":
             reopened = True
             await conn.execute(
-                "UPDATE alerts SET status = 'OPEN' WHERE id = $1 AND tenant_id = $2::uuid;",
+                "UPDATE alerts SET status = 'OPEN', resolved_by = NULL WHERE id = $1 AND tenant_id = $2::uuid AND status = 'CLOSED_FALSE_POSITIVE';",
                 row["alert_id"],
                 str(tenant_id),
             )

@@ -465,80 +465,94 @@ class TransactionBatchIngestRequest(StrictBaseModel):
 @router.post("/batch", status_code=status.HTTP_202_ACCEPTED)
 async def ingest_transactions_batch(
     payload: TransactionBatchIngestRequest,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(ScopeChecker("transactions:ingest", fallback_roles=["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
     """
     High-throughput Batch Transaction Ingestion API (up to 100 transactions per request).
     Persists all valid items durably into `transactional_outbox` (`aml.transactions.raw`)
-    in a single ACID database transaction to eliminate per-item connection checkout overhead.
+    in a single ACID database transaction. Supports dual-layer `Idempotency-Key` deduplication.
     """
     from database.outbox import record_outbox_event
     from repositories.transaction_repo import buffer_async_transaction_batch_outbox_repo
+    from services.idempotency import run_idempotent_operation
 
     user_tenant_id = enforce_tenant_data_scope(current_user)
     tenant_str = str(user_tenant_id) if user_tenant_id else None
-    batch_id = str(uuid.uuid4())
-    ingested_by = current_user.get("username", "api_batch_ingest")
-    ingested_at = datetime.now(UTC).isoformat()
 
-    outbox_items: list[tuple[str, dict[str, Any]]] = []
-    results: list[dict[str, Any]] = []
-    for idx, item in enumerate(payload.transactions):
-        tx_id = str(uuid.uuid4())
-        dt_utc = (
-            item.timestamp.replace(tzinfo=UTC)
-            if item.timestamp.tzinfo is None
-            else item.timestamp.astimezone(UTC)
-        )
-        buf = {
-            "transaction_id": tx_id,
-            "batch_id": batch_id,
-            "tenant_id": tenant_str,
-            "sender_account": item.sender_account,
-            "receiver_account": item.receiver_account,
-            "amount": str(item.amount),
-            "currency": item.currency,
-            "timestamp": dt_utc.isoformat(),
-            "country": item.country,
-            "merchant": item.merchant,
-            "device": item.device,
-            "channel": item.channel,
-            "idempotency_key": item.idempotency_key,
-            "ingested_by": ingested_by,
-            "ingested_at": ingested_at,
-        }
-        outbox_items.append((tx_id, buf))
-        results.append(
-            {
-                "index": idx,
+    async def _execute_batch() -> dict[str, Any]:
+        batch_id = str(uuid.uuid4())
+        ingested_by = current_user.get("username", "api_batch_ingest")
+        ingested_at = datetime.now(UTC).isoformat()
+
+        outbox_items: list[tuple[str, dict[str, Any]]] = []
+        results: list[dict[str, Any]] = []
+        for idx, item in enumerate(payload.transactions):
+            tx_id = str(uuid.uuid4())
+            dt_utc = (
+                item.timestamp.replace(tzinfo=UTC)
+                if item.timestamp.tzinfo is None
+                else item.timestamp.astimezone(UTC)
+            )
+            buf = {
                 "transaction_id": tx_id,
-                "status": "ACCEPTED",
+                "batch_id": batch_id,
+                "tenant_id": tenant_str,
+                "sender_account": item.sender_account,
+                "receiver_account": item.receiver_account,
+                "amount": str(item.amount),
+                "currency": item.currency,
+                "timestamp": dt_utc.isoformat(),
+                "country": item.country,
+                "merchant": item.merchant,
+                "device": item.device,
+                "channel": item.channel,
+                "idempotency_key": item.idempotency_key,
+                "ingested_by": ingested_by,
+                "ingested_at": ingested_at,
             }
-        )
+            outbox_items.append((tx_id, buf))
+            results.append(
+                {
+                    "index": idx,
+                    "transaction_id": tx_id,
+                    "status": "ACCEPTED",
+                }
+            )
 
-    try:
-        accepted_count = await buffer_async_transaction_batch_outbox_repo(
-            tenant_id=user_tenant_id,
-            items=outbox_items,
-            record_outbox_fn=record_outbox_event,
-            write_conn_factory=get_async_db_conn,
-        )
-    except Exception as exc:
-        logger.exception("Batch transaction outbox persistence failed for batch %s", batch_id)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Durable async ingestion buffer is temporarily unavailable; batch was not accepted.",
-        ) from exc
+        try:
+            accepted_count = await buffer_async_transaction_batch_outbox_repo(
+                tenant_id=user_tenant_id,
+                items=outbox_items,
+                record_outbox_fn=record_outbox_event,
+                write_conn_factory=get_async_db_conn,
+            )
+        except Exception as exc:
+            logger.exception("Batch transaction outbox persistence failed for batch %s", batch_id)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Durable async ingestion buffer is temporarily unavailable; batch was not accepted.",
+            ) from exc
 
-    return {
-        "batch_id": batch_id,
-        "status": "ACCEPTED",
-        "accepted_count": accepted_count,
-        "rejected_count": len(payload.transactions) - accepted_count,
-        "ingestion_mode": "ASYNC_BATCH_BUFFERED",
-        "results": results,
-    }
+        return {
+            "batch_id": batch_id,
+            "status": "ACCEPTED",
+            "accepted_count": accepted_count,
+            "rejected_count": len(payload.transactions) - accepted_count,
+            "ingestion_mode": "ASYNC_BATCH_BUFFERED",
+            "results": results,
+        }
+
+    return await run_idempotent_operation(
+        request=request,
+        tenant_id=tenant_str,
+        scope="transactions_batch",
+        body=payload.model_dump(mode="json"),
+        handler=_execute_batch,
+        success_status_code=status.HTTP_202_ACCEPTED,
+        required=False,
+    )
 
 
 @router.get("/export/ndjson")

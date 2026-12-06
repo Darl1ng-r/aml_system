@@ -261,10 +261,24 @@ async def execute_async_job(
             return {"job_id": str(job_uuid), "status": "COMPLETED", "sha256": zip_sha256}
 
         if job_type == "EMAIL_NOTIFICATION":
+            from services.email_delivery import send_security_email
+
             recipient = str(payload.get("recipient") or "").strip()
             subject = str(payload.get("subject") or "AML Sentinel Notification").strip()
+            body_text = str(
+                payload.get("body")
+                or payload.get("message")
+                or f"Compliance notification: {subject}"
+            ).strip()
             if not recipient or "@" not in recipient:
                 raise ValueError("EMAIL_NOTIFICATION job requires a valid payload.recipient email.")
+            await send_security_email(
+                to_email=recipient,
+                subject=subject[:180],
+                text_body=body_text[:10_000],
+                template_name=str(payload.get("template") or "async_compliance_notification")[:64],
+                tenant_id=str(tenant_id),
+            )
             logger.info(
                 "Dispatched async compliance email notification job=%s tenant=%s subject=%s",
                 job_uuid,
@@ -275,7 +289,7 @@ async def execute_async_job(
                 tenant_id=tenant_id,
                 job_id=job_uuid,
                 result_meta={
-                    "delivery_channel": "async_queue",
+                    "delivery_channel": "email_delivery",
                     "recipient_domain": recipient.split("@", 1)[-1],
                     "subject": subject[:120],
                     "delivered_at": datetime.now(UTC).isoformat(),

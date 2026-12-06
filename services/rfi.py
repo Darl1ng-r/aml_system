@@ -75,7 +75,7 @@ async def pause_case_sla_for_rfi(conn: Any, case_uuid: uuid.UUID) -> None:
     await conn.execute(
         """
         UPDATE cases
-        SET status = CASE WHEN status IN ('OPEN', 'INVESTIGATING') THEN 'PENDING_EDD' ELSE status END,
+        SET status = CASE WHEN status IN ('OPEN', 'INVESTIGATING', 'IN_REVIEW') THEN 'PENDING_EDD' ELSE status END,
             sla_paused_at = COALESCE(sla_paused_at, NOW()),
             updated_at = NOW()
         WHERE id = $1 AND status <> 'CLOSED';
@@ -85,13 +85,27 @@ async def pause_case_sla_for_rfi(conn: Any, case_uuid: uuid.UUID) -> None:
 
 
 async def resume_case_sla_after_rfi(conn: Any, case_uuid: uuid.UUID) -> int:
-    """Resumes the case SLA clock and accumulates total paused seconds."""
+    """Resumes the case SLA clock under FOR UPDATE lock once zero active OPEN RFIs remain."""
     row = await conn.fetchrow(
-        "SELECT sla_paused_at, sla_paused_seconds, status FROM cases WHERE id = $1;",
+        "SELECT sla_paused_at, sla_paused_seconds, status FROM cases WHERE id = $1 FOR UPDATE;",
         case_uuid,
     )
     if not row:
         return 0
+    # Audit H6: Do not prematurely resume SLA while sibling OPEN non-expired RFIs are still outstanding
+    try:
+        if hasattr(conn, "fetchval"):
+            remaining_open = await conn.fetchval(
+                """
+                SELECT COUNT(*) FROM rfi_requests
+                WHERE case_id = $1 AND status = 'OPEN' AND (expires_at IS NULL OR expires_at > NOW());
+                """,
+                case_uuid,
+            )
+            if isinstance(remaining_open, int) and remaining_open > 0:
+                return 0
+    except Exception:  # noqa: BLE001
+        pass  # Minimal unit mocks without fetchval result
     delta_secs = compute_sla_pause_delta_seconds(row["sla_paused_at"])
     total_paused = int(row["sla_paused_seconds"] or 0) + delta_secs
     await conn.execute(

@@ -151,7 +151,7 @@ async def list_alerts_page_repo(
             LEFT JOIN accounts r ON t.receiver_account_id = r.id
             LEFT JOIN users u ON a.assigned_officer_id = u.id
             WHERE {where_sql}
-            ORDER BY (a.transaction_id IS NULL) ASC, a.created_at DESC, a.id DESC
+            ORDER BY a.created_at DESC, a.id DESC
             LIMIT ${param_idx} OFFSET ${param_idx + 1};
         """  # nosec B608  # static SQL clauses with bound asyncpg $N parameters
         rows = await conn.fetch(query, *params, limit, offset)
