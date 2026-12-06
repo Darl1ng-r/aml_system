@@ -32,18 +32,17 @@ HEARTBEAT_FILE = os.getenv(
     "WORKER_HEARTBEAT_FILE",
     os.path.join(tempfile.gettempdir(), "outbox_relay.hb"),
 )
+READY_FILE = os.getenv(
+    "WORKER_READY_FILE",
+    os.path.join(tempfile.gettempdir(), "outbox_relay.ready"),
+)
 
 
 async def _heartbeat_loop(shutdown_event: asyncio.Event) -> None:
+    from services.worker_health import touch_heartbeat
+
     while not shutdown_event.is_set():
-        try:
-            await asyncio.to_thread(
-                Path(HEARTBEAT_FILE).write_text,
-                str(int(time.time())),
-                encoding="utf-8",
-            )
-        except OSError as exc:
-            logger.debug("Failed to update worker heartbeat: %s", exc)
+        await asyncio.to_thread(touch_heartbeat, HEARTBEAT_FILE)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(shutdown_event.wait(), timeout=15.0)
 
@@ -53,6 +52,12 @@ async def run_worker() -> None:
     from services.http_client import close_http_client
     from services.redpanda import close_producer
     from services.vault_loader import VaultSecretsLoader
+    from services.worker_health import (
+        clear_worker_ready,
+        install_shutdown_signal_handlers,
+        mark_worker_ready,
+        touch_heartbeat,
+    )
 
     await VaultSecretsLoader.bootstrap()
 
@@ -67,10 +72,14 @@ async def run_worker() -> None:
     await init_db_pool()
 
     shutdown_event = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        with contextlib.suppress(NotImplementedError):
-            loop.add_signal_handler(sig, shutdown_event.set)
+    install_shutdown_signal_handlers(
+        shutdown_event,
+        ready_path=READY_FILE,
+        worker_logger=logger,
+        worker_name="outbox_relay",
+    )
+    await asyncio.to_thread(touch_heartbeat, HEARTBEAT_FILE)
+    await asyncio.to_thread(mark_worker_ready, READY_FILE)
 
     hb_task = asyncio.create_task(_heartbeat_loop(shutdown_event))
     engine = OutboxRelayEngine(
@@ -81,6 +90,7 @@ async def run_worker() -> None:
     try:
         await engine.run(shutdown_event=shutdown_event)
     finally:
+        clear_worker_ready(READY_FILE)
         shutdown_event.set()
         hb_task.cancel()
         for closer in (close_producer, close_http_client, close_db_pool, VaultSecretsLoader.shutdown):

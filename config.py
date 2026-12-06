@@ -241,6 +241,17 @@ class Settings(BaseSettings):
     # P2-5: Live Adverse Media OSINT Connector (GDELT 2.0 default, free/no-key)
     adverse_media_api_url: str = "https://api.gdeltproject.org/api/v2/doc/doc"
 
+    # Section 7: Reliability Controls (bulkheads, failover, shutdown drain, idempotency, chaos)
+    shutdown_drain_timeout_seconds: float = 10.0
+    audit_shutdown_drain_timeout_seconds: float = 5.0
+    outbound_bulkhead_max_concurrent: int = 20
+    pg_replica_cb_failure_threshold: int = 3
+    pg_replica_cb_recovery_seconds: float = 15.0
+    pg_replica_cb_success_threshold: int = 2
+    pg_replica_reinit_interval_seconds: float = 30.0
+    idempotency_in_flight_stale_seconds: int = 300
+    chaos_testing_enabled: bool = False
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

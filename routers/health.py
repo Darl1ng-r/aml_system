@@ -29,7 +29,36 @@ router = APIRouter(tags=["Health"])
 _HEALTH_CACHE_TTL_SECONDS = 5.0
 _health_cache_ts: float = 0.0
 _health_cache_result: tuple[bool, dict[str, dict[str, Any]]] | None = None
+_health_cache_lock: asyncio.Lock | None = None
+_health_cache_lock_loop: asyncio.AbstractEventLoop | None = None
 _server_draining: bool = False
+_server_started: bool = False
+
+
+def _get_health_cache_lock() -> asyncio.Lock:
+    global _health_cache_lock, _health_cache_lock_loop
+    loop = asyncio.get_running_loop()
+    if _health_cache_lock is None or _health_cache_lock_loop is not loop:
+        _health_cache_lock = asyncio.Lock()
+        _health_cache_lock_loop = loop
+    return _health_cache_lock
+
+
+def mark_server_started() -> None:
+    """Marks the worker startup sequence complete so /health/startup returns 200."""
+    global _server_started
+    _server_started = True
+
+
+def reset_server_started() -> None:
+    """Resets the startup completion flag (used at startup / between tests)."""
+    global _server_started
+    _server_started = False
+
+
+def is_server_started() -> bool:
+    """Returns True once application lifespan database bootstrap has completed."""
+    return _server_started
 
 
 def mark_server_draining() -> None:
@@ -88,6 +117,14 @@ async def is_authenticated_health_request(
     return False
 
 
+@router.get("/health/startup")
+async def startup_probe():
+    """Startup probe returning 200 once lifespan bootstrap completes (503 while booting)."""
+    if not _server_started:
+        return JSONResponse(content={"status": "starting"}, status_code=503)
+    return {"status": "started"}
+
+
 @router.get("/health/live")
 async def liveness():
     """Lightweight liveness probe — returns 200 if process is running."""
@@ -133,83 +170,102 @@ async def readiness_probe():
         return JSONResponse(content={"status": "not_ready"}, status_code=503)
 
 
-async def _run_deep_health_checks() -> tuple[bool, dict[str, dict[str, Any]]]:
-    global _health_cache_ts, _health_cache_result
-    now = time.monotonic()
-    if _health_cache_result is not None and (now - _health_cache_ts) < _HEALTH_CACHE_TTL_SECONDS:
-        return _health_cache_result
-
-    checks: dict[str, dict[str, Any]] = {}
-    all_healthy = True
-
-    try:
-        from observability.event_loop_monitor import get_event_loop_health, is_event_loop_saturated
-
-        loop_diag = get_event_loop_health()
-        saturated = is_event_loop_saturated(max_lag_seconds=0.5)
-        checks["event_loop"] = {
-            "status": "degraded" if saturated else "ok",
-            **loop_diag,
-        }
-        if saturated:
-            all_healthy = False
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("Event loop health check skipped: %s", exc)
-
+async def _probe_postgres_health() -> tuple[str, dict[str, Any], bool]:
     try:
         pg_stats = await ping_postgres_pool_repo(timeout=2.0)
-        checks["postgres"] = {"status": "ok", "latency_ms": pg_stats["latency_ms"]}
+        return "postgres", {"status": "ok", "latency_ms": pg_stats["latency_ms"]}, True
     except Exception as e:  # noqa: BLE001
         logger.warning("Health check PostgreSQL failed: %s", e)
-        checks["postgres"] = {"status": "error", "detail": "Service unavailable"}
-        all_healthy = False
+        return "postgres", {"status": "error", "detail": "Service unavailable"}, False
 
+
+async def _probe_redis_health() -> tuple[str, dict[str, Any], bool]:
     try:
         from database.redis_db import get_async_redis_client
 
         t0 = time.monotonic()
         redis_client = await get_async_redis_client()
         await asyncio.wait_for(redis_client.ping(), timeout=1.5)
-        checks["redis"] = {"status": "ok", "latency_ms": round((time.monotonic() - t0) * 1000, 1)}
+        return "redis", {"status": "ok", "latency_ms": round((time.monotonic() - t0) * 1000, 1)}, True
     except Exception as e:  # noqa: BLE001
         logger.warning("Health check Redis failed: %s", e)
-        checks["redis"] = {"status": "error", "detail": "Service unavailable"}
-        all_healthy = False
+        return "redis", {"status": "error", "detail": "Service unavailable"}, False
 
-    if getattr(settings, "enable_neo4j", False):
+
+async def _probe_neo4j_health() -> tuple[str, dict[str, Any], bool]:
+    if not getattr(settings, "enable_neo4j", False):
+        return "neo4j", {"status": "disabled"}, True
+    try:
+        from database.neo4j_db import get_async_neo4j_driver
+
+        t0 = time.monotonic()
+        driver = await get_async_neo4j_driver()
+        async with driver.session() as session:
+            await asyncio.wait_for(session.run("RETURN 1"), timeout=2.0)
+        return "neo4j", {"status": "ok", "latency_ms": round((time.monotonic() - t0) * 1000, 1)}, True
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Health check Neo4j failed: %s", e)
+        return "neo4j", {"status": "error", "detail": "Service unavailable"}, False
+
+
+async def _probe_elasticsearch_health() -> tuple[str, dict[str, Any], bool]:
+    if not getattr(settings, "enable_elasticsearch", False):
+        return "elasticsearch", {"status": "disabled"}, True
+    try:
+        from database.elasticsearch_db import get_async_elasticsearch_client
+
+        t0 = time.monotonic()
+        es = await get_async_elasticsearch_client()
+        await asyncio.wait_for(es.info(), timeout=2.0)
+        return "elasticsearch", {"status": "ok", "latency_ms": round((time.monotonic() - t0) * 1000, 1)}, True
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Health check Elasticsearch failed: %s", e)
+        return "elasticsearch", {"status": "error", "detail": "Service unavailable"}, False
+
+
+async def _run_deep_health_checks() -> tuple[bool, dict[str, dict[str, Any]]]:
+    """Runs dependency probes concurrently under a single-flight lock with 5s TTL caching."""
+    global _health_cache_ts, _health_cache_result
+    now = time.monotonic()
+    if _health_cache_result is not None and (now - _health_cache_ts) < _HEALTH_CACHE_TTL_SECONDS:
+        return _health_cache_result
+
+    async with _get_health_cache_lock():
+        now = time.monotonic()
+        if _health_cache_result is not None and (now - _health_cache_ts) < _HEALTH_CACHE_TTL_SECONDS:
+            return _health_cache_result
+
+        checks: dict[str, dict[str, Any]] = {}
+        all_healthy = True
+
         try:
-            from database.neo4j_db import get_async_neo4j_driver
+            from observability.event_loop_monitor import get_event_loop_health, is_event_loop_saturated
 
-            t0 = time.monotonic()
-            driver = await get_async_neo4j_driver()
-            async with driver.session() as session:
-                await asyncio.wait_for(session.run("RETURN 1"), timeout=2.0)
-            checks["neo4j"] = {"status": "ok", "latency_ms": round((time.monotonic() - t0) * 1000, 1)}
-        except Exception as e:  # noqa: BLE001
-            logger.warning("Health check Neo4j failed: %s", e)
-            checks["neo4j"] = {"status": "error", "detail": "Service unavailable"}
-            all_healthy = False
-    else:
-        checks["neo4j"] = {"status": "disabled"}
+            loop_diag = get_event_loop_health()
+            saturated = is_event_loop_saturated(max_lag_seconds=0.5)
+            checks["event_loop"] = {
+                "status": "degraded" if saturated else "ok",
+                **loop_diag,
+            }
+            if saturated:
+                all_healthy = False
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Event loop health check skipped: %s", exc)
 
-    if getattr(settings, "enable_elasticsearch", False):
-        try:
-            from database.elasticsearch_db import get_async_elasticsearch_client
+        results = await asyncio.gather(
+            _probe_postgres_health(),
+            _probe_redis_health(),
+            _probe_neo4j_health(),
+            _probe_elasticsearch_health(),
+        )
+        for dep_name, dep_status, dep_ok in results:
+            checks[dep_name] = dep_status
+            if not dep_ok:
+                all_healthy = False
 
-            t0 = time.monotonic()
-            es = await get_async_elasticsearch_client()
-            await asyncio.wait_for(es.info(), timeout=2.0)
-            checks["elasticsearch"] = {"status": "ok", "latency_ms": round((time.monotonic() - t0) * 1000, 1)}
-        except Exception as e:  # noqa: BLE001
-            logger.warning("Health check Elasticsearch failed: %s", e)
-            checks["elasticsearch"] = {"status": "error", "detail": "Service unavailable"}
-            all_healthy = False
-    else:
-        checks["elasticsearch"] = {"status": "disabled"}
-
-    _health_cache_result = (all_healthy, checks)
-    _health_cache_ts = now
-    return all_healthy, checks
+        _health_cache_result = (all_healthy, checks)
+        _health_cache_ts = time.monotonic()
+        return all_healthy, checks
 
 
 @router.get("/health")
@@ -267,12 +323,16 @@ async def get_system_topology_health(
         t0 = time.monotonic()
         redis_client = await get_async_redis_client()
         if redis_client:
+            from database.redis_db import get_redis_topology_modes
+
             await asyncio.wait_for(redis_client.ping(), timeout=1.5)
+            redis_topo = get_redis_topology_modes()
             services["redis"] = {
                 "status": "UP",
                 "role": "state_noeviction",
+                "mode": redis_topo.get("state_redis_mode", "standalone"),
                 "latency_ms": round((time.monotonic() - t0) * 1000, 1),
-                "cluster_mode": False,
+                "cluster_mode": redis_topo.get("cache_redis_mode") == "cluster",
             }
         else:
             services["redis"] = {"status": "DOWN", "detail": "Client unavailable"}
@@ -371,6 +431,16 @@ async def get_system_topology_health(
 
     from observability.load_shedding import get_load_shedding_snapshot
     from observability.storage_monitor import get_storage_health_snapshot
+    from services.compute_executor import get_executor_status
+    from services.http_client import get_bulkheads_snapshot, get_circuit_breakers_snapshot
+
+    db_failover_snap: dict[str, Any] = {}
+    try:
+        from database.postgres import get_db_failover_status
+
+        db_failover_snap = get_db_failover_status()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("DB failover snapshot skipped: %s", exc)
 
     storage_snap = get_storage_health_snapshot()
     load_shedding_snap = get_load_shedding_snapshot()
@@ -388,6 +458,12 @@ async def get_system_topology_health(
         "services": services,
         "storage_telemetry": storage_snap,
         "load_shedding": load_shedding_snap,
+        "resilience": {
+            "circuit_breakers": get_circuit_breakers_snapshot(),
+            "outbound_bulkheads": get_bulkheads_snapshot(),
+            "compute_executors": get_executor_status(),
+            "db_failover": db_failover_snap,
+        },
     }
 
 

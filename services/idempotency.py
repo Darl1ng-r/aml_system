@@ -75,6 +75,13 @@ async def check_idempotency(
     l1_acquired = False
 
     # ── L1: Redis Fast Path ───────────────────────────────────────────────────
+    from config import settings as _cfg
+
+    stale_in_flight_secs = max(
+        30,
+        int(getattr(_cfg, "idempotency_in_flight_stale_seconds", 300)),
+    )
+    l1_in_flight_ttl = max(30, min(int(ttl_seconds), stale_in_flight_secs))
     try:
         redis_client = await get_async_redis_client()
         if redis_client:
@@ -86,7 +93,7 @@ async def check_idempotency(
                 redis_key,
                 json.dumps(in_flight_payload),
                 nx=True,
-                ex=ttl_seconds,
+                ex=l1_in_flight_ttl,
             )
 
             if acquired:
@@ -126,9 +133,19 @@ async def check_idempotency(
         ttl_seconds=ttl_seconds,
     )
 
-    if outcome == "SKIPPED" and not l1_acquired:
-        from config import settings as _cfg
+    if outcome == "STALE_RECLAIMED":
+        record_idempotency_event("postgres", "stale_reclaimed")
+        if redis_client:
+            try:
+                await redis_client.set(
+                    redis_key,
+                    json.dumps({"status": "IN_FLIGHT", **({"request_hash": request_hash} if request_hash else {})}),
+                    ex=l1_in_flight_ttl,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("L1 Redis stale IN_FLIGHT refresh skipped: %s", exc)
 
+    if outcome == "SKIPPED" and not l1_acquired:
         if getattr(_cfg, "is_hardened", _cfg.is_production):
             record_idempotency_event("postgres", "dual_fail_closed_503")
             raise HTTPException(

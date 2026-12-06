@@ -121,6 +121,26 @@ class ConnectionManager:
         except Exception as e:  # noqa: BLE001
             logger.debug("Redis Pub/Sub broadcast skipped/non-fatal: %s", e)
 
+    async def close_all_connections(self, code: int = 1001, reason: str = "Server shutting down") -> int:
+        """Closes all local WebSocket clients with RFC 6455 1001 Going Away during graceful shutdown."""
+        items = list(self.active_connections.items())
+        closed = 0
+        for conn, info in items:
+            try:
+                await asyncio.wait_for(conn.close(code=code, reason=reason), timeout=1.5)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("WebSocket graceful close skipped: %s", exc)
+            self.disconnect(conn)
+            uid = str(info.get("user_id") or "")
+            peer_ip = str(info.get("ip") or "")
+            if uid and peer_ip:
+                try:
+                    await _release_distributed_ws_slot(uid, peer_ip)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("WebSocket slot release during shutdown skipped: %s", exc)
+            closed += 1
+        return closed
+
 
 _WS_INSTANCE_ID = str(_ws_uuid.uuid4())
 ws_manager = ConnectionManager()

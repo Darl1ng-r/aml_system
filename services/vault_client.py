@@ -15,7 +15,11 @@ from typing import Any
 
 import httpx
 
-from services.http_client import full_jitter_backoff
+from services.http_client import (
+    BulkheadRejectedError,
+    CircuitOpenError,
+    request_with_resilience,
+)
 
 _HTTPX_AVAILABLE = True
 
@@ -86,23 +90,23 @@ class VaultClient:
 
     async def _request_with_retry(self, method: str, url: str, *, retries: int = 2, **kwargs: Any) -> httpx.Response:
         client = self._get_client()
-        last_exc: Exception | None = None
-        for attempt in range(retries + 1):
-            try:
-                resp = await client.request(method, url, **kwargs)
-                if resp.status_code in (429, 500, 502, 503, 504) and attempt < retries:
-                    await asyncio.sleep(full_jitter_backoff(0.3, attempt, cap=3.0))
-                    continue
-                return resp
-            except httpx.RequestError as exc:
-                last_exc = exc
-                if attempt < retries:
-                    await asyncio.sleep(full_jitter_backoff(0.3, attempt, cap=3.0))
-                    continue
-                raise
-        if last_exc is not None:
-            raise last_exc
-        raise RuntimeError("VaultClient request failed without capturing an exception.")
+        return await request_with_resilience(
+            method,
+            url,
+            target="vault",
+            timeout=httpx.Timeout(connect=min(3.0, self.timeout), read=self.timeout, write=self.timeout, pool=2.0),
+            follow_redirects=False,
+            retries=retries,
+            retry_base=0.3,
+            retry_statuses=(429, 500, 502, 503, 504),
+            retry_non_idempotent=True,
+            max_elapsed_seconds=max(5.0, float(self.timeout) * 2.5),
+            use_circuit_breaker=True,
+            use_bulkhead=True,
+            max_concurrent=10,
+            client=client,
+            **kwargs,
+        )
 
     # ── Authentication ────────────────────────────────────────────────────
 
@@ -121,7 +125,7 @@ class VaultClient:
 
         try:
             resp = await self._request_with_retry("POST", url, json=payload)
-        except httpx.RequestError as exc:
+        except (httpx.RequestError, CircuitOpenError, BulkheadRejectedError) as exc:
             raise VaultAuthError(f"VaultClient: network error during AppRole login: {exc}") from exc
 
         if resp.status_code != 200:
@@ -144,7 +148,7 @@ class VaultClient:
 
         try:
             resp = await self._request_with_retry("GET", url, headers=headers)
-        except httpx.RequestError as exc:
+        except (httpx.RequestError, CircuitOpenError, BulkheadRejectedError) as exc:
             raise VaultSecretError(f"VaultClient: network error reading secret '{path}': {exc}") from exc
 
         # Transparent AppRole re-authentication if token expired
@@ -154,7 +158,7 @@ class VaultClient:
             headers = {"X-Vault-Token": self._token or ""}
             try:
                 resp = await self._request_with_retry("GET", url, headers=headers, retries=1)
-            except httpx.RequestError as exc:
+            except (httpx.RequestError, CircuitOpenError, BulkheadRejectedError) as exc:
                 raise VaultSecretError(f"VaultClient: network error re-reading secret '{path}': {exc}") from exc
 
         if resp.status_code == 404:
@@ -179,7 +183,7 @@ class VaultClient:
 
         try:
             resp = await self._request_with_retry("POST", url, headers=headers, retries=1)
-        except httpx.RequestError as exc:
+        except (httpx.RequestError, CircuitOpenError, BulkheadRejectedError) as exc:
             logger.warning("VaultClient: token renewal network error: %s", exc)
             return
 

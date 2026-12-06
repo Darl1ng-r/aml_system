@@ -11,12 +11,16 @@ from __future__ import annotations
 
 import logging
 import uuid
+from typing import cast
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import Field, field_validator
 
 from observability.logging import log_audit_event
 from observability.sanitizer import sanitize_text
+from services.idempotency import run_idempotent_operation
+
+_DEFAULT_REQUEST: Request = cast(Request, None)
 from schemas.base import StrictBaseModel
 from schemas.responses import (
     APIKeyCreateResponse,
@@ -77,6 +81,7 @@ async def get_supported_scopes(
 )
 async def create_api_key_endpoint(
     payload: APIKeyCreateRequest,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=3600)),
 ):
@@ -84,39 +89,51 @@ async def create_api_key_endpoint(
     tenant_id = enforce_tenant_data_scope(current_user)
     actor_id = str(current_user.get("id") or "")
 
-    try:
-        metadata, raw_key = await generate_api_key(
-            tenant_id=str(tenant_id),
-            name=payload.name,
-            scopes=payload.scopes,
-            created_by=actor_id or None,
-            expires_in_days=payload.expires_in_days,
-            require_signing=payload.require_signing,
-        )
-    except ValueError as err:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(err))
+    async def _execute_create_key():
+        try:
+            metadata, raw_key = await generate_api_key(
+                tenant_id=str(tenant_id),
+                name=payload.name,
+                scopes=payload.scopes,
+                created_by=actor_id or None,
+                expires_in_days=payload.expires_in_days,
+                require_signing=payload.require_signing,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(err))
 
-    log_audit_event(
-        event_type="API_KEY_CREATED",
-        actor_id=actor_id,
-        actor_role=str(current_user.get("role") or "ADMIN"),
-        action="CREATE_API_KEY",
-        resource_type="API_KEY",
-        resource_id=metadata["id"],
+        log_audit_event(
+            event_type="API_KEY_CREATED",
+            actor_id=actor_id,
+            actor_role=str(current_user.get("role") or "ADMIN"),
+            action="CREATE_API_KEY",
+            resource_type="API_KEY",
+            resource_id=metadata["id"],
+            tenant_id=str(tenant_id),
+            details={
+                "name": metadata["name"],
+                "key_prefix": metadata["key_prefix"],
+                "scopes": metadata["scopes"],
+                "require_signing": metadata["require_signing"],
+                "expires_at": metadata["expires_at"],
+            },
+        )
+        return {
+            **metadata,
+            "api_key": raw_key,
+            "warning": "Store this API key and signing_secret securely now. They will not be shown again.",
+        }
+
+    return await run_idempotent_operation(
+        request=request,
         tenant_id=str(tenant_id),
-        details={
-            "name": metadata["name"],
-            "key_prefix": metadata["key_prefix"],
-            "scopes": metadata["scopes"],
-            "require_signing": metadata["require_signing"],
-            "expires_at": metadata["expires_at"],
-        },
+        scope="api_keys:create",
+        body=payload.model_dump(mode="json"),
+        handler=_execute_create_key,
+        success_status_code=status.HTTP_201_CREATED,
+        required=False,
+        redact_cached_fields=("api_key", "raw_key", "signing_secret"),
     )
-    return {
-        **metadata,
-        "api_key": raw_key,
-        "warning": "Store this API key and signing_secret securely now. They will not be shown again.",
-    }
 
 
 @router.get("", response_model=APIKeyListResponse, summary="List tenant M2M API keys (secrets redacted)")

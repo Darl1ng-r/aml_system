@@ -506,12 +506,40 @@ async def main(shutdown_event: asyncio.Event | None = None):
     """
     Main entry point for the sync worker.
 
-    1. Waits for Neo4j to be ready.
-    2. Attempts to connect to Redpanda and run the Kafka consumer.
-    3. If Redpanda is unavailable, falls back to PostgreSQL polling.
+    1. Registers SIGTERM/SIGINT graceful shutdown handlers when standalone.
+    2. Waits for Neo4j to be ready and writes `/tmp/sync_worker.{hb,ready}` probe markers.
+    3. Attempts to connect to Redpanda and run the Kafka consumer.
+    4. If Redpanda is unavailable, falls back to PostgreSQL polling.
     """
+    import contextlib
+    import tempfile
+
+    from services.worker_health import (
+        clear_worker_ready,
+        install_shutdown_signal_handlers,
+        mark_worker_ready,
+        touch_heartbeat,
+    )
+
+    standalone = shutdown_event is None
     if shutdown_event is None:
         shutdown_event = asyncio.Event()
+
+    heartbeat_path = os.getenv(
+        "WORKER_HEARTBEAT_FILE",
+        os.path.join(tempfile.gettempdir(), "sync_worker.hb"),
+    )
+    ready_path = os.getenv(
+        "WORKER_READY_FILE",
+        os.path.join(tempfile.gettempdir(), "sync_worker.ready"),
+    )
+    if standalone:
+        install_shutdown_signal_handlers(
+            shutdown_event,
+            ready_path=ready_path,
+            worker_logger=logger,
+            worker_name="sync_worker",
+        )
 
     logger.info("Initializing AML Graph Sync Worker...")
     await asyncio.sleep(3)  # give databases time to be ready on startup
@@ -529,7 +557,14 @@ async def main(shutdown_event: asyncio.Event | None = None):
         logger.info("Neo4j connection established.")
     except Exception:
         logger.exception("Cannot connect to Neo4j — worker cannot start")
+        clear_worker_ready(ready_path)
         return
+
+    async def _hb_loop() -> None:
+        while not shutdown_event.is_set():
+            await asyncio.to_thread(touch_heartbeat, heartbeat_path)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(shutdown_event.wait(), timeout=15.0)
 
     # Probe Redpanda availability before committing to the consumer
     use_kafka = False
@@ -548,27 +583,43 @@ async def main(shutdown_event: asyncio.Event | None = None):
     except Exception as e:  # noqa: BLE001
         logger.warning("Redpanda unreachable (%s). Falling back to PostgreSQL polling sync.", e)
 
+    await asyncio.to_thread(touch_heartbeat, heartbeat_path)
+    await asyncio.to_thread(mark_worker_ready, ready_path)
+    hb_task = asyncio.create_task(_hb_loop())
     attempt = 0
-    if use_kafka:
-        while not shutdown_event.is_set():
-            try:
-                await run_kafka_consumer(neo4j_driver, shutdown_event)
-                break
-            except Exception:
-                delay = full_jitter_backoff(2.0, attempt, cap=30.0)
-                attempt += 1
-                logger.exception("Redpanda consumer crashed. Reconnecting in %.1fs...", delay)
-                await asyncio.sleep(delay)
-    else:
-        while not shutdown_event.is_set():
-            try:
-                await run_postgres_poll_fallback(neo4j_driver, shutdown_event)
-                break
-            except Exception:
-                delay = full_jitter_backoff(2.0, attempt, cap=30.0)
-                attempt += 1
-                logger.exception("PostgreSQL polling worker crashed. Reconnecting in %.1fs...", delay)
-                await asyncio.sleep(delay)
+    try:
+        if use_kafka:
+            while not shutdown_event.is_set():
+                try:
+                    await run_kafka_consumer(neo4j_driver, shutdown_event)
+                    break
+                except Exception:
+                    delay = full_jitter_backoff(2.0, attempt, cap=30.0)
+                    attempt += 1
+                    logger.exception("Redpanda consumer crashed. Reconnecting in %.1fs...", delay)
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(shutdown_event.wait(), timeout=delay)
+        else:
+            while not shutdown_event.is_set():
+                try:
+                    await run_postgres_poll_fallback(neo4j_driver, shutdown_event)
+                    break
+                except Exception:
+                    delay = full_jitter_backoff(2.0, attempt, cap=30.0)
+                    attempt += 1
+                    logger.exception("PostgreSQL polling worker crashed. Reconnecting in %.1fs...", delay)
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(shutdown_event.wait(), timeout=delay)
+    finally:
+        clear_worker_ready(ready_path)
+        shutdown_event.set()
+        hb_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await hb_task
+        if standalone:
+            with contextlib.suppress(Exception):
+                await VaultSecretsLoader.shutdown()
+            logger.info("AML Graph Sync Worker exited cleanly.")
 
 
 if __name__ == "__main__":

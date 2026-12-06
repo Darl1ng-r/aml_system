@@ -8,13 +8,17 @@ All PostgreSQL SQL lives in `repositories/customer_privacy_repo.py`.
 
 import logging
 import uuid
+from typing import cast
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import Field
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.logging import log_audit_event
 from observability.sanitizer import sanitize_text
+from services.idempotency import run_idempotent_operation
+
+_DEFAULT_REQUEST: Request = cast(Request, None)
 from repositories.customer_privacy_repo import (
     create_legal_hold_repo,
     execute_gdpr_erasure_atomic,
@@ -161,6 +165,7 @@ async def list_legal_holds(
 @router.post("/legal-holds", status_code=status.HTTP_201_CREATED)
 async def create_legal_hold(
     payload: LegalHoldCreate,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
@@ -171,29 +176,41 @@ async def create_legal_hold(
         raise HTTPException(status_code=400, detail="Invalid account_id or case_id format.")
 
     tenant_id = enforce_tenant_data_scope(current_user)
-    hold_id = await create_legal_hold_repo(
-        tenant_id=str(tenant_id),
-        acc_uuid=acc_uuid,
-        case_uuid=case_uuid,
-        reference_number=payload.reference_number,
-        reason=payload.reason,
-        username=current_user.get("username", "mlro"),
-        conn_factory=get_async_db_conn,
-    )
 
-    logger.info(
-        "LEGAL HOLD placed on account %s by %s: Ref %s",
-        payload.account_id,
-        current_user.get("username"),
-        payload.reference_number,
+    async def _execute_hold():
+        hold_id = await create_legal_hold_repo(
+            tenant_id=str(tenant_id),
+            acc_uuid=acc_uuid,
+            case_uuid=case_uuid,
+            reference_number=payload.reference_number,
+            reason=payload.reason,
+            username=current_user.get("username", "mlro"),
+            conn_factory=get_async_db_conn,
+        )
+
+        logger.info(
+            "LEGAL HOLD placed on account %s by %s: Ref %s",
+            payload.account_id,
+            current_user.get("username"),
+            payload.reference_number,
+        )
+        return {
+            "hold_id": str(hold_id),
+            "account_id": payload.account_id,
+            "reference_number": payload.reference_number,
+            "status": "ACTIVE",
+            "message": "Legal hold established. Automated data purge/erasure is blocked.",
+        }
+
+    return await run_idempotent_operation(
+        request=request,
+        tenant_id=str(tenant_id),
+        scope="privacy:legal_hold",
+        body=payload.model_dump(mode="json"),
+        handler=_execute_hold,
+        success_status_code=status.HTTP_201_CREATED,
+        required=False,
     )
-    return {
-        "hold_id": str(hold_id),
-        "account_id": payload.account_id,
-        "reference_number": payload.reference_number,
-        "status": "ACTIVE",
-        "message": "Legal hold established. Automated data purge/erasure is blocked.",
-    }
 
 
 @router.delete("/legal-holds/{id}")
@@ -221,43 +238,56 @@ async def release_legal_hold(
 @router.post("/erasure")
 async def execute_gdpr_erasure(
     payload: ErasureRequest,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):
     """Executes GDPR Article 17 Right to Erasure honoring legal holds and 5-year BSA retention."""
     tenant_id = enforce_tenant_data_scope(current_user)
     safe_reason = sanitize_text(payload.reason)
-    res = await execute_gdpr_erasure_atomic(
-        account_number=payload.account_number,
-        safe_reason=safe_reason,
-        tenant_id=str(tenant_id),
-        conn_factory=get_async_db_conn,
-    )
-    if res["already_erased"]:
+
+    async def _execute_erasure():
+        res = await execute_gdpr_erasure_atomic(
+            account_number=payload.account_number,
+            safe_reason=safe_reason,
+            tenant_id=str(tenant_id),
+            conn_factory=get_async_db_conn,
+        )
+        if res["already_erased"]:
+            return {
+                "account_number": payload.account_number,
+                "status": "ALREADY_ERASED",
+                "erased_at": res["erased_at"],
+            }
+
+        log_audit_event(
+            event_type="GDPR_ERASURE_EXECUTED",
+            actor_id=str(current_user.get("id", "")),
+            actor_role=current_user.get("role", "MLRO"),
+            action="GDPR_ARTICLE_17_ERASURE",
+            resource_type="ACCOUNT",
+            resource_id=res["acc_id"],
+            tenant_id=str(tenant_id),
+            details={
+                "account_number": payload.account_number,
+                "pseudonym": res["pseudonym"],
+                "reason": safe_reason,
+            },
+        )
+
         return {
             "account_number": payload.account_number,
-            "status": "ALREADY_ERASED",
-            "erased_at": res["erased_at"],
+            "status": "ERASED_PSEUDONYMIZED",
+            "pseudonym": res["pseudonym"],
+            "message": "Customer PII irreversibly pseudonymized in compliance with GDPR Art. 17.",
         }
 
-    log_audit_event(
-        event_type="GDPR_ERASURE_EXECUTED",
-        actor_id=str(current_user.get("id", "")),
-        actor_role=current_user.get("role", "MLRO"),
-        action="GDPR_ARTICLE_17_ERASURE",
-        resource_type="ACCOUNT",
-        resource_id=res["acc_id"],
+    return await run_idempotent_operation(
+        request=request,
         tenant_id=str(tenant_id),
-        details={
-            "account_number": payload.account_number,
-            "pseudonym": res["pseudonym"],
-            "reason": safe_reason,
-        },
+        scope="privacy:erasure",
+        body=payload.model_dump(mode="json"),
+        handler=_execute_erasure,
+        success_status_code=status.HTTP_200_OK,
+        required=False,
     )
-
-    return {
-        "account_number": payload.account_number,
-        "status": "ERASED_PSEUDONYMIZED",
-        "pseudonym": res["pseudonym"],
-        "message": "Customer PII irreversibly pseudonymized in compliance with GDPR Art. 17.",
-    }

@@ -280,3 +280,38 @@ def queue_audit_event(
     except RuntimeError:
         # No running event loop (e.g. sync unit test without loop)
         pass
+
+
+async def drain_pending_audit_events(timeout: float = 5.0) -> dict[str, int]:
+    """
+    Awaits in-flight detached `queue_audit_event()` tasks during graceful shutdown
+    BEFORE database pools close so regulatory WORM audit records are never dropped
+    on SIGTERM (Audit H10).
+    """
+    pending = {t for t in list(_audit_tasks) if not t.done()}
+    if not pending:
+        return {"drained": 0, "timed_out": 0, "errors": 0}
+
+    safe_timeout = max(0.05, float(timeout))
+    done, still_pending = await asyncio.wait(pending, timeout=safe_timeout)
+    errors = 0
+    for task in done:
+        if task.cancelled():
+            continue
+        exc = task.exception()
+        if exc is not None:
+            errors += 1
+            logger.warning("Detached audit task completed with error during shutdown drain: %s", exc)
+
+    timed_out = len(still_pending)
+    if still_pending:
+        logger.error(
+            "Graceful audit drain timed out after %.1fs with %d pending task(s); cancelling remainder.",
+            safe_timeout,
+            timed_out,
+        )
+        for task in still_pending:
+            task.cancel()
+        await asyncio.gather(*still_pending, return_exceptions=True)
+
+    return {"drained": len(done) - errors, "timed_out": timed_out, "errors": errors}

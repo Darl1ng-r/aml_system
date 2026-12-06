@@ -352,7 +352,9 @@ _outbox_relay_task: asyncio.Task | None = None
 async def lifespan(app_instance: FastAPI):
     global _outbox_relay_task
     health.reset_server_draining()
+    health.reset_server_started()
     await startup_db_clients(app_instance)
+    health.mark_server_started()
 
     # P2-21: Consistent single source of truth via settings.run_embedded_worker
     run_embedded = bool(getattr(settings, "run_embedded_worker", False))
@@ -383,12 +385,41 @@ async def lifespan(app_instance: FastAPI):
 
     yield
 
-    # Immediately flip /health/ready -> 503 {"status": "draining"} while keeping /health/live -> 200
-    # so ingress/Service endpoints deregister this pod cleanly before resources close.
+    # 1. Immediately flip /health/ready & /health/region -> 503 {"status": "draining"} while keeping
+    # /health/live -> 200 so ingress/Service endpoints deregister this pod cleanly before resources close.
     health.mark_server_draining()
     logger.info("Server entering graceful drain mode (/health/ready -> 503).")
 
-    # Stop Event-Loop Lag Watchdog, Storage Monitor & compute bulkhead executors cleanly
+    # 2. Gracefully close active WebSocket streams (1001 Going Away) so clients reconnect to healthy pods.
+    try:
+        from routers.metrics import ws_manager
+
+        closed_ws = await ws_manager.close_all_connections(code=1001, reason="Server shutting down")
+        if closed_ws:
+            logger.info("Closed %d active WebSocket connection(s) with code 1001.", closed_ws)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("WebSocket graceful close warning: %s", e)
+
+    # 3. Wait for active in-flight HTTP requests to complete before tearing down compute & DB pools.
+    try:
+        from observability.load_shedding import wait_for_in_flight_drain
+
+        drain_timeout = (
+            0.25
+            if os.getenv("PYTEST_CURRENT_TEST")
+            else float(getattr(settings, "shutdown_drain_timeout_seconds", 10.0))
+        )
+        remaining_reqs = await wait_for_in_flight_drain(timeout=drain_timeout)
+        if remaining_reqs > 0:
+            logger.warning(
+                "HTTP in-flight drain timed out after %.1fs with %d request(s) still active.",
+                drain_timeout,
+                remaining_reqs,
+            )
+    except Exception as e:  # noqa: BLE001
+        logger.debug("HTTP in-flight drain warning: %s", e)
+
+    # 4. Stop Event-Loop Lag Watchdog, Storage Monitor & compute bulkhead executors cleanly
     if _storage_monitor_task is not None and not _storage_monitor_task.done():
         _storage_monitor_task.cancel()
         try:
@@ -440,6 +471,17 @@ async def lifespan(app_instance: FastAPI):
             VaultSecretsLoader._renewal_task = None
     except Exception as e:  # noqa: BLE001
         logger.debug("Vault renewal cleanup warning: %s", e)
+
+    # 5. Drain detached `queue_audit_event()` tasks BEFORE closing DB pools (Audit H10 — zero lost WORM logs)
+    try:
+        from services.audit import drain_pending_audit_events
+
+        audit_timeout = float(getattr(settings, "audit_shutdown_drain_timeout_seconds", 5.0))
+        audit_stats = await drain_pending_audit_events(timeout=audit_timeout)
+        if audit_stats["drained"] or audit_stats["timed_out"] or audit_stats["errors"]:
+            logger.info("Detached audit shutdown drain summary: %s", audit_stats)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Detached audit drain warning: %s", e)
 
     await shutdown_db_clients()
 

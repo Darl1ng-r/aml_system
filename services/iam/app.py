@@ -35,10 +35,25 @@ from services.trusted_proxy import TrustedProxyMiddleware
 
 logger = logging.getLogger(__name__)
 
+_iam_draining: bool = False
+
+
+def mark_iam_draining() -> None:
+    """Marks the IAM microservice as draining so /health/ready immediately returns 503."""
+    global _iam_draining
+    _iam_draining = True
+
+
+def reset_iam_draining() -> None:
+    """Clears the IAM draining flag on startup and between tests."""
+    global _iam_draining
+    _iam_draining = False
+
 
 @asynccontextmanager
 async def iam_lifespan(app: FastAPI):
     """Lifecycle manager for the IAM microservice."""
+    reset_iam_draining()
     setup_json_logging(level=logging.INFO)
     logger.info("Bootstrapping IAM Microservice...")
 
@@ -88,7 +103,18 @@ async def iam_lifespan(app: FastAPI):
 
     yield
 
-    logger.info("Shutting down IAM Microservice connections...")
+    mark_iam_draining()
+    logger.info("IAM Microservice entering graceful drain mode (/health/ready -> 503)...")
+    try:
+        from services.audit import drain_pending_audit_events
+
+        audit_stats = await drain_pending_audit_events(
+            timeout=float(getattr(settings, "audit_shutdown_drain_timeout_seconds", 5.0))
+        )
+        if audit_stats["drained"] or audit_stats["timed_out"]:
+            logger.info("IAM detached audit drain completed: %s", audit_stats)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("IAM audit drain skipped: %s", exc)
     for closer in (close_http_client, close_db_pool, close_redis_client):
         try:
             await closer()
@@ -195,7 +221,14 @@ async def liveness():
 @iam_app.get("/health/ready", tags=["Health"])
 @iam_app.get("/health/readiness", tags=["Health"])
 async def readiness():
-    """Readiness probe: verifies PostgreSQL and Redis without disclosing raw error strings."""
+    """Readiness probe: returns 503 immediately while draining or when core dependencies are down."""
+    if _iam_draining:
+        return Response(
+            content=json.dumps({"status": "DRAINING"}),
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            media_type="application/json",
+        )
+
     from database.postgres import get_db_pool
     from database.redis_db import get_async_redis_client
 

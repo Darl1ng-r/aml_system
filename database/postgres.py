@@ -165,8 +165,73 @@ db_replica_pool: asyncpg.Pool | None = None
 db_outbox_pool: asyncpg.Pool | None = None
 db_replica_pools: list[asyncpg.Pool] = []
 _replica_rr_index: int = 0
+_replica_breakers: dict[str, Any] = {}
+_configured_replica_dsns: list[str] = []
+_replica_pool_by_slot: dict[int, asyncpg.Pool] = {}
+_last_replica_reinit_ts: float = 0.0
 _pool_init_lock: asyncio.Lock | None = None
 _pool_init_lock_loop: asyncio.AbstractEventLoop | None = None
+
+try:
+    from observability.prometheus import _get_or_create_counter
+
+    DB_REPLICA_FAILOVER_COUNTER: Any = _get_or_create_counter(
+        "aml_db_replica_failover_total",
+        "Total PostgreSQL read-replica failover events by reason",
+        ["reason"],
+    )
+except Exception:  # noqa: BLE001  # pragma: no cover
+    DB_REPLICA_FAILOVER_COUNTER = None
+
+
+def _record_replica_failover(reason: str) -> None:
+    if DB_REPLICA_FAILOVER_COUNTER is not None:
+        try:
+            DB_REPLICA_FAILOVER_COUNTER.labels(reason=reason).inc()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Replica failover metric skipped: %s", exc)
+
+
+def _get_replica_breaker(slot_key: str) -> Any:
+    """Returns or creates a per-replica CircuitBreaker protecting read latency."""
+    cb = _replica_breakers.get(slot_key)
+    if cb is None:
+        from services.http_client import CircuitBreaker
+
+        cb = CircuitBreaker(
+            target=f"pg_replica:{slot_key}",
+            failure_threshold=max(1, int(getattr(settings, "pg_replica_cb_failure_threshold", 3))),
+            window_seconds=30.0,
+            recovery_timeout=max(1.0, float(getattr(settings, "pg_replica_cb_recovery_seconds", 15.0))),
+            success_threshold=max(1, int(getattr(settings, "pg_replica_cb_success_threshold", 2))),
+        )
+        _replica_breakers[slot_key] = cb
+    return cb
+
+
+def reset_replica_failover_state() -> None:
+    """Clears replica circuit breaker and re-init throttle state (intended for tests)."""
+    global _last_replica_reinit_ts
+    _replica_breakers.clear()
+    _replica_pool_by_slot.clear()
+    _configured_replica_dsns.clear()
+    _last_replica_reinit_ts = 0.0
+
+
+def get_db_failover_status() -> dict[str, Any]:
+    """Returns diagnostic failover & per-replica circuit breaker telemetry."""
+    active_pools = [p for p in db_replica_pools if p is not None and p is not db_pool]
+    replicas_snap = [
+        {"slot": slot_key, **cb.snapshot()}
+        for slot_key, cb in sorted(_replica_breakers.items())
+    ]
+    return {
+        "primary_initialized": not _pool_needs_init(db_pool),
+        "configured_replica_count": len(_configured_replica_dsns),
+        "active_replica_count": len(active_pools),
+        "open_replica_circuits": sum(1 for r in replicas_snap if r["state"] == "open"),
+        "replicas": replicas_snap,
+    }
 
 
 def _get_pool_lock() -> asyncio.Lock:
@@ -218,7 +283,11 @@ async def init_db_pool():
             )
 
         if _pool_needs_init(db_replica_pool):
+            global _last_replica_reinit_ts
             replica_dsns = get_postgres_replica_dsns()
+            _configured_replica_dsns.clear()
+            _configured_replica_dsns.extend(replica_dsns)
+            _replica_pool_by_slot.clear()
             ssl_ctx = get_ssl_context()
             rep_max = max(1, int(getattr(settings, "postgres_replica_pool_max_size", 4)))
             per_replica_max = max(1, rep_max // max(1, len(replica_dsns))) if len(replica_dsns) > 1 else rep_max
@@ -238,8 +307,10 @@ async def init_db_pool():
                         **pool_kwargs,
                     )
                     initialized_replicas.append(r_pool)
+                    _replica_pool_by_slot[idx] = r_pool
                 except Exception as e:  # noqa: BLE001
                     logger.warning("Read replica #%d pool initialization failed: %s", idx + 1, e)
+            _last_replica_reinit_ts = time.monotonic()
 
             if initialized_replicas:
                 db_replica_pools = initialized_replicas
@@ -313,6 +384,9 @@ async def close_db_pool():
     db_replica_pools = []
     db_replica_pool = None
     _replica_rr_index = 0
+    _replica_pool_by_slot.clear()
+    _replica_breakers.clear()
+    _configured_replica_dsns.clear()
     if db_pool:
         await db_pool.close()
         db_pool = None
@@ -395,6 +469,71 @@ async def get_async_db_conn(tenant_id: str | None = None, auth_lookup: bool = Fa
             yield _SlowQueryConnectionProxy(conn)
 
 
+async def _maybe_reinit_missing_replicas(*, force: bool = False) -> int:
+    """
+    Lazily attempts to initialize any configured read replicas that failed during pod
+    startup so recovered standbys automatically rejoin read rotation without restarting
+    FastAPI pods. Rate-limited by `settings.pg_replica_reinit_interval_seconds`.
+    """
+    global db_replica_pool, db_replica_pools, _last_replica_reinit_ts
+    if not _configured_replica_dsns:
+        return 0
+    if len(_replica_pool_by_slot) >= len(_configured_replica_dsns):
+        return 0
+    if not force:
+        if os.getenv("PYTEST_CURRENT_TEST"):
+            return 0
+        interval = max(5.0, float(getattr(settings, "pg_replica_reinit_interval_seconds", 30.0)))
+        if (time.monotonic() - _last_replica_reinit_ts) < interval:
+            return 0
+
+    lock = _get_pool_lock()
+    if lock.locked() and not force:
+        return 0
+
+    added = 0
+    async with lock:
+        if not force:
+            interval = max(5.0, float(getattr(settings, "pg_replica_reinit_interval_seconds", 30.0)))
+            if (time.monotonic() - _last_replica_reinit_ts) < interval:
+                return 0
+        _last_replica_reinit_ts = time.monotonic()
+        pgbouncer_enabled = os.getenv("PGBOUNCER_ENABLED", "false").lower() == "true"
+        pool_kwargs: dict[str, Any] = {"statement_cache_size": 0} if pgbouncer_enabled else {}
+        ssl_ctx = get_ssl_context()
+        rep_max = max(1, int(getattr(settings, "postgres_replica_pool_max_size", 4)))
+        total_dsns = max(1, len(_configured_replica_dsns))
+        per_replica_max = max(1, rep_max // total_dsns) if total_dsns > 1 else rep_max
+        acq_timeout = min(2.0, max(1.0, float(getattr(settings, "postgres_acquire_timeout_seconds", 5.0))))
+        for idx, replica_dsn in enumerate(list(_configured_replica_dsns)):
+            existing = _replica_pool_by_slot.get(idx)
+            if existing is not None and not _pool_needs_init(existing):
+                continue
+            try:
+                r_pool = await asyncpg.create_pool(
+                    dsn=replica_dsn,
+                    ssl=ssl_ctx,
+                    min_size=1,
+                    max_size=per_replica_max,
+                    timeout=acq_timeout,
+                    command_timeout=15.0,
+                    max_inactive_connection_lifetime=300.0,
+                    max_queries=50000,
+                    **pool_kwargs,
+                )
+                _replica_pool_by_slot[idx] = r_pool
+                _replica_breakers.pop(str(idx), None)
+                added += 1
+                logger.info("Recovered PostgreSQL read replica #%d pool rejoined rotation.", idx + 1)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Deferred read replica #%d recovery attempt failed: %s", idx + 1, exc)
+        if added > 0:
+            ordered = [_replica_pool_by_slot[i] for i in sorted(_replica_pool_by_slot.keys())]
+            db_replica_pools = ordered
+            db_replica_pool = ordered[0]
+    return added
+
+
 def _candidate_replica_pools() -> list:
     """Returns ordered replica pools starting from the next round-robin slot."""
     global _replica_rr_index
@@ -407,6 +546,16 @@ def _candidate_replica_pools() -> list:
     start = _replica_rr_index % len(active)
     _replica_rr_index = (start + 1) % len(active)
     return active[start:] + active[:start]
+
+
+def _slot_key_for_replica_pool(r_pool: Any) -> str:
+    for idx, mapped in _replica_pool_by_slot.items():
+        if mapped is r_pool:
+            return str(idx)
+    for idx, listed in enumerate(db_replica_pools):
+        if listed is r_pool:
+            return str(idx)
+    return f"ext_{id(r_pool)}"
 
 
 @asynccontextmanager
@@ -426,6 +575,8 @@ async def get_async_db_read_conn(
     """
     if _pool_needs_init(db_replica_pool) or _pool_needs_init(db_pool):
         await init_db_pool()
+    elif _configured_replica_dsns and len(_replica_pool_by_slot) < len(_configured_replica_dsns):
+        await _maybe_reinit_missing_replicas()
     primary_pool = db_pool
     if primary_pool is None:
         raise RuntimeError("Primary asyncpg connection pool is not initialized")
@@ -463,20 +614,48 @@ async def get_async_db_read_conn(
         record_db_read_routing("primary", routing_reason)
     else:
         last_err: Exception | None = None
+        skipped_open = 0
         for r_pool in replica_candidates:
+            slot_key = _slot_key_for_replica_pool(r_pool)
+            cb = _get_replica_breaker(slot_key)
+            if not cb.allow_request():
+                skipped_open += 1
+                _record_replica_failover("circuit_open")
+                continue
+            settled = False
             t0 = time.monotonic()
             try:
                 conn = await r_pool.acquire(timeout=acq_timeout)
+                cb.record_success()
+                settled = True
                 target_pool = r_pool
                 _emit_pool_metrics("replica", r_pool, time.monotonic() - t0)
                 record_db_read_routing("replica", routing_reason)
                 break
             except Exception as e:  # noqa: BLE001
+                cb.record_failure()
+                settled = True
                 last_err = e
-                logger.warning("Read replica acquire failed, trying next standby/primary: %s", e)
+                _record_replica_failover("acquire_error")
+                logger.warning(
+                    "Read replica #%s acquire failed (state=%s), trying next standby/primary: %s",
+                    slot_key,
+                    cb.state,
+                    e,
+                )
+            finally:
+                if not settled:
+                    cb.release_probe()
 
         if conn is None:
-            logger.warning("All read replicas failed (%s); falling back to primary pool.", last_err)
+            fallback_reason = "all_circuits_open" if (skipped_open and last_err is None) else "all_replicas_down"
+            _record_replica_failover(fallback_reason)
+            logger.warning(
+                "All read replicas unavailable (reason=%s, open=%d, last_err=%s); falling back to primary pool.",
+                fallback_reason,
+                skipped_open,
+                last_err,
+            )
             target_pool = primary_pool
             t0 = time.monotonic()
             conn = await primary_pool.acquire(timeout=acq_timeout)

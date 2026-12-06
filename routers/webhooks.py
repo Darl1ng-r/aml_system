@@ -9,13 +9,17 @@ All PostgreSQL SQL lives in `repositories/ops_repo.py`.
 import logging
 import uuid
 from datetime import UTC, datetime
+from typing import cast
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import Field, HttpUrl
 
 from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.logging import log_audit_event
 from observability.sanitizer import sanitize_text
+from services.idempotency import run_idempotent_operation
+
+_DEFAULT_REQUEST: Request = cast(Request, None)
 from repositories.ops_repo import (
     create_webhook_repo,
     delete_webhook_atomic,
@@ -97,6 +101,7 @@ async def list_webhooks(
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=WebhookCreateResponse)
 async def create_webhook(
     payload: WebhookCreateRequest,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["ADMIN", "MLRO"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
@@ -114,50 +119,62 @@ async def create_webhook(
             detail=f"Unsupported webhook event types: {invalid}. Allowed: {sorted(SUPPORTED_WEBHOOK_EVENTS)}",
         )
 
-    signing_secret = generate_webhook_secret()
-    encrypted_secret = encrypt_pii(
-        signing_secret,
-        tenant_id=str(tenant_id),
-        aad=f"{tenant_id}:tenant_webhooks:signing_secret_enc",
-    )
-    if not encrypted_secret:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to encrypt webhook signing secret.",
+    async def _execute_create_webhook():
+        signing_secret = generate_webhook_secret()
+        encrypted_secret = encrypt_pii(
+            signing_secret,
+            tenant_id=str(tenant_id),
+            aad=f"{tenant_id}:tenant_webhooks:signing_secret_enc",
         )
-    safe_name = sanitize_text(payload.name)
+        if not encrypted_secret:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to encrypt webhook signing secret.",
+            )
+        safe_name = sanitize_text(payload.name)
 
-    hook_id = await create_webhook_repo(
+        hook_id = await create_webhook_repo(
+            tenant_id=str(tenant_id),
+            safe_name=safe_name,
+            safe_url=safe_url,
+            encrypted_secret=encrypted_secret,
+            normalized_events=normalized_events,
+            enabled=payload.enabled,
+            username=current_user.get("username", "admin"),
+            conn_factory=get_async_db_conn,
+        )
+
+        log_audit_event(
+            event_type="WEBHOOK_CREATED",
+            actor_id=str(current_user.get("id", "")),
+            actor_role=current_user.get("role", "ADMIN"),
+            action="CREATE_WEBHOOK",
+            resource_type="WEBHOOK",
+            resource_id=str(hook_id),
+            tenant_id=str(tenant_id),
+            details={"name": safe_name, "url": safe_url, "events": normalized_events},
+        )
+
+        return {
+            "id": str(hook_id),
+            "name": safe_name,
+            "url": safe_url,
+            "subscribed_events": normalized_events,
+            "enabled": payload.enabled,
+            "signing_secret": signing_secret,
+            "warning": "Store this signing_secret securely; it will not be shown again.",
+        }
+
+    return await run_idempotent_operation(
+        request=request,
         tenant_id=str(tenant_id),
-        safe_name=safe_name,
-        safe_url=safe_url,
-        encrypted_secret=encrypted_secret,
-        normalized_events=normalized_events,
-        enabled=payload.enabled,
-        username=current_user.get("username", "admin"),
-        conn_factory=get_async_db_conn,
+        scope="admin:webhook:create",
+        body=payload.model_dump(mode="json"),
+        handler=_execute_create_webhook,
+        success_status_code=status.HTTP_201_CREATED,
+        required=False,
+        redact_cached_fields=("signing_secret", "secret"),
     )
-
-    log_audit_event(
-        event_type="WEBHOOK_CREATED",
-        actor_id=str(current_user.get("id", "")),
-        actor_role=current_user.get("role", "ADMIN"),
-        action="CREATE_WEBHOOK",
-        resource_type="WEBHOOK",
-        resource_id=str(hook_id),
-        tenant_id=str(tenant_id),
-        details={"name": safe_name, "url": safe_url, "events": normalized_events},
-    )
-
-    return {
-        "id": str(hook_id),
-        "name": safe_name,
-        "url": safe_url,
-        "subscribed_events": normalized_events,
-        "enabled": payload.enabled,
-        "signing_secret": signing_secret,
-        "warning": "Store this signing_secret securely; it will not be shown again.",
-    }
 
 
 @router.post(

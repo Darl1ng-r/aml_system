@@ -12,7 +12,8 @@ from datetime import date as _date
 from decimal import Decimal
 from typing import Any, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import Field, field_validator, model_validator
 
 from config import settings
@@ -20,6 +21,9 @@ from database.elasticsearch_db import get_async_elasticsearch_client
 from database.neo4j_db import get_async_neo4j_driver
 from database.postgres import get_async_db_conn
 from observability.sanitizer import sanitize_text
+from services.idempotency import run_idempotent_operation
+
+_ONBOARD_DEFAULT_REQUEST: Request = cast(Request, None)
 from repositories.customer_privacy_repo import (
     compensating_delete_account_repo,
     get_onboarded_account_by_id_repo,
@@ -89,21 +93,12 @@ class CorporateOnboard(StrictBaseModel):
 @router.post("/individual", status_code=status.HTTP_201_CREATED)
 async def onboard_individual(
     payload: IndividualOnboard,
+    request: Request = _ONBOARD_DEFAULT_REQUEST,
     response: Response = _DEFAULT_RESPONSE,
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
     authorized_tenant_id = enforce_tenant_data_scope(current_user, payload.tenant_id)
-
-    screening_failed = False
-    try:
-        es = await get_async_elasticsearch_client()
-        screen_res = await perform_sanctions_search(payload.name, 0.80, es, tenant_id=str(authorized_tenant_id))
-        risk_score = 0.95 if screen_res["match_found"] else 0.10
-    except Exception:
-        logger.exception("Sanctions screening offline/timed out during onboarding")
-        risk_score = 1.0
-        screening_failed = True
 
     dob_val = None
     if payload.date_of_birth:
@@ -112,33 +107,57 @@ async def onboard_individual(
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid date_of_birth; expected YYYY-MM-DD.")
 
-    persisted_status = "ACTIVE" if (risk_score < 0.8 and not screening_failed) else "HELD_FOR_REVIEW"
-    try:
-        account_id = await onboard_individual_account_repo(
-            authorized_tenant_id=authorized_tenant_id,
-            account_number=payload.account_number,
-            swift_bic=payload.swift_bic,
-            owner_name=payload.name,
-            risk_score=risk_score,
-            dob_val=dob_val,
-            account_status=persisted_status,
-            conn_factory=get_async_db_conn,
-        )
-        if response is not None:
-            response.headers["Location"] = f"/api/v1/onboard/accounts/{account_id}"
+    async def _execute_individual_onboard() -> dict[str, Any]:
+        screening_failed = False
+        try:
+            es = await get_async_elasticsearch_client()
+            screen_res = await perform_sanctions_search(payload.name, 0.80, es, tenant_id=str(authorized_tenant_id))
+            risk_score = 0.95 if screen_res["match_found"] else 0.10
+        except Exception:
+            logger.exception("Sanctions screening offline/timed out during onboarding")
+            risk_score = 1.0
+            screening_failed = True
 
-        return {
-            "account_id": str(account_id),
-            "status": "APPROVED" if (risk_score < 0.8 and not screening_failed) else "HELD_FOR_REVIEW",
-            "risk_score": risk_score,
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception("Onboarding failed")
-        if "unique constraint" in str(e).lower():
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Account number already exists")
-        raise HTTPException(status_code=500, detail="Onboarding failed due to an internal error.")
+        persisted_status = "ACTIVE" if (risk_score < 0.8 and not screening_failed) else "HELD_FOR_REVIEW"
+        try:
+            account_id = await onboard_individual_account_repo(
+                authorized_tenant_id=authorized_tenant_id,
+                account_number=payload.account_number,
+                swift_bic=payload.swift_bic,
+                owner_name=payload.name,
+                risk_score=risk_score,
+                dob_val=dob_val,
+                account_status=persisted_status,
+                conn_factory=get_async_db_conn,
+            )
+            if response is not None:
+                response.headers["Location"] = f"/api/v1/onboard/accounts/{account_id}"
+
+            return {
+                "account_id": str(account_id),
+                "status": "APPROVED" if (risk_score < 0.8 and not screening_failed) else "HELD_FOR_REVIEW",
+                "risk_score": risk_score,
+            }
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.exception("Onboarding failed")
+            if "unique constraint" in str(e).lower():
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Account number already exists")
+            raise HTTPException(status_code=500, detail="Onboarding failed due to an internal error.")
+
+    res = await run_idempotent_operation(
+        request=request,
+        tenant_id=str(authorized_tenant_id),
+        scope="onboard:individual",
+        body=payload.model_dump(mode="json"),
+        handler=_execute_individual_onboard,
+        success_status_code=status.HTTP_201_CREATED,
+        required=False,
+    )
+    if isinstance(res, JSONResponse) and response is not None and "Location" in response.headers:
+        res.headers["Location"] = response.headers["Location"]
+    return res
 
 
 async def _screen_corporate_and_ubos(
@@ -269,49 +288,65 @@ async def _optional_neo4j_driver():
 @router.post("/corporate", status_code=status.HTTP_201_CREATED)
 async def onboard_corporate(
     payload: CorporateOnboard,
+    request: Request = _ONBOARD_DEFAULT_REQUEST,
     response: Response = _DEFAULT_RESPONSE,
     neo4j_driver=Depends(_optional_neo4j_driver),
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
     authorized_tenant_id = enforce_tenant_data_scope(current_user, payload.tenant_id)
-    corp_risk_score, corp_screening_failed = await _screen_corporate_and_ubos(
-        payload.company_name,
-        payload.ubos,
-        tenant_id=str(authorized_tenant_id),
-    )
-    account_id = await _persist_corporate_account(
-        authorized_tenant_id,
-        payload,
-        corp_risk_score,
-        response,
-        corp_screening_failed=corp_screening_failed,
-    )
 
-    try:
-        if neo4j_driver is not None:
-            await _persist_neo4j_corporate_graph(neo4j_driver, account_id, payload, tenant_id=str(authorized_tenant_id))
-        corp_status = "APPROVED" if (corp_risk_score < 0.8 and not corp_screening_failed) else "HELD_FOR_REVIEW"
-        return {
-            "account_id": str(account_id),
-            "status": corp_status,
-            "risk_score": corp_risk_score,
-            "ubo_count": len(payload.ubos),
-            "graph_synced": neo4j_driver is not None,
-        }
-    except HTTPException:
-        raise
-    except Exception:
-        logger.exception("Neo4j corporate onboarding failed")
+    async def _execute_corporate_onboard() -> dict[str, Any]:
+        corp_risk_score, corp_screening_failed = await _screen_corporate_and_ubos(
+            payload.company_name,
+            payload.ubos,
+            tenant_id=str(authorized_tenant_id),
+        )
+        account_id = await _persist_corporate_account(
+            authorized_tenant_id,
+            payload,
+            corp_risk_score,
+            response,
+            corp_screening_failed=corp_screening_failed,
+        )
+
         try:
-            await compensating_delete_account_repo(
-                authorized_tenant_id=authorized_tenant_id,
-                account_id=account_id,
-                conn_factory=get_async_db_conn,
-            )
+            if neo4j_driver is not None:
+                await _persist_neo4j_corporate_graph(neo4j_driver, account_id, payload, tenant_id=str(authorized_tenant_id))
+            corp_status = "APPROVED" if (corp_risk_score < 0.8 and not corp_screening_failed) else "HELD_FOR_REVIEW"
+            return {
+                "account_id": str(account_id),
+                "status": corp_status,
+                "risk_score": corp_risk_score,
+                "ubo_count": len(payload.ubos),
+                "graph_synced": neo4j_driver is not None,
+            }
+        except HTTPException:
+            raise
         except Exception:
-            logger.exception("Compensating Postgres rollback failed")
-        raise HTTPException(status_code=500, detail="Corporate graph registration failed due to an internal error.")
+            logger.exception("Neo4j corporate onboarding failed")
+            try:
+                await compensating_delete_account_repo(
+                    authorized_tenant_id=authorized_tenant_id,
+                    account_id=account_id,
+                    conn_factory=get_async_db_conn,
+                )
+            except Exception:
+                logger.exception("Compensating Postgres rollback failed")
+            raise HTTPException(status_code=500, detail="Corporate graph registration failed due to an internal error.")
+
+    res = await run_idempotent_operation(
+        request=request,
+        tenant_id=str(authorized_tenant_id),
+        scope="onboard:corporate",
+        body=payload.model_dump(mode="json"),
+        handler=_execute_corporate_onboard,
+        success_status_code=status.HTTP_201_CREATED,
+        required=False,
+    )
+    if isinstance(res, JSONResponse) and response is not None and "Location" in response.headers:
+        res.headers["Location"] = response.headers["Location"]
+    return res
 
 
 @router.get("/accounts/{id}")

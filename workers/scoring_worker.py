@@ -344,11 +344,24 @@ async def main():
         "WORKER_HEARTBEAT_FILE",
         os.path.join(tempfile.gettempdir(), "scoring_worker.hb"),
     )
+    ready_path = os.getenv(
+        "WORKER_READY_FILE",
+        os.path.join(tempfile.gettempdir(), "scoring_worker.ready"),
+    )
+    from services.worker_health import (
+        clear_worker_ready,
+        install_shutdown_signal_handlers,
+        mark_worker_ready,
+        touch_heartbeat,
+    )
+
     shutdown_event = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        with contextlib.suppress(NotImplementedError):
-            loop.add_signal_handler(sig, shutdown_event.set)
+    install_shutdown_signal_handlers(
+        shutdown_event,
+        ready_path=ready_path,
+        worker_logger=logger,
+        worker_name="scoring_worker",
+    )
 
     consumer = None
     dlq_producer = None
@@ -377,17 +390,12 @@ async def main():
         )
         await asyncio.wait_for(consumer.start(), timeout=15.0)
         await asyncio.wait_for(dlq_producer.start(), timeout=15.0)
+        await asyncio.to_thread(touch_heartbeat, heartbeat_path)
+        await asyncio.to_thread(mark_worker_ready, ready_path)
         logger.info("Connected to Kafka topic %s at %s", RAW_TRANSACTIONS_TOPIC, KAFKA_BOOTSTRAP_SERVERS)
 
         while not shutdown_event.is_set():
-            try:
-                await asyncio.to_thread(
-                    Path(heartbeat_path).write_text,
-                    str(int(_time.time())),
-                    encoding="utf-8",
-                )
-            except OSError as exc:
-                logger.debug("Failed to update worker heartbeat: %s", exc)
+            await asyncio.to_thread(touch_heartbeat, heartbeat_path)
             try:
                 batch = await asyncio.wait_for(
                     consumer.getmany(timeout_ms=500, max_records=50),
@@ -402,6 +410,7 @@ async def main():
             raise
         logger.warning("Kafka consumer initialization failed (offline dev mode active): %s", e)
     finally:
+        clear_worker_ready(ready_path)
         if consumer is not None:
             try:
                 await consumer.stop()

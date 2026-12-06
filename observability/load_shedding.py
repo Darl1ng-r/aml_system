@@ -187,6 +187,29 @@ def get_load_shedding_snapshot() -> dict[str, Any]:
     }
 
 
+def get_in_flight_request_count() -> int:
+    """Returns current number of active HTTP requests on this worker."""
+    return _in_flight_requests
+
+
+async def wait_for_in_flight_drain(timeout: float = 10.0, poll_interval: float = 0.05) -> int:
+    """
+    Waits until all active HTTP requests complete during SIGTERM graceful shutdown
+    or until `timeout` seconds elapse. Returns remaining in-flight request count (0 = clean).
+    """
+    import asyncio
+    import time
+
+    if _in_flight_requests <= 0:
+        return 0
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    step = max(0.005, float(poll_interval))
+    while _in_flight_requests > 0 and time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        await asyncio.sleep(min(step, max(0.0, remaining)))
+    return _in_flight_requests
+
+
 def reset_load_shedding_state() -> None:
     """Resets in-flight and local shed counters (intended for test isolation)."""
     global _in_flight_requests, _shed_total_local

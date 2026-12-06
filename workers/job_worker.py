@@ -197,15 +197,28 @@ async def main() -> None:
     await VaultSecretsLoader.bootstrap()
     await init_db_pool()
 
+    from services.worker_health import (
+        clear_worker_ready,
+        install_shutdown_signal_handlers,
+        mark_worker_ready,
+        touch_heartbeat,
+    )
+
     heartbeat_path = os.getenv(
         "WORKER_HEARTBEAT_FILE",
         os.path.join(tempfile.gettempdir(), "job_worker.hb"),
     )
+    ready_path = os.getenv(
+        "WORKER_READY_FILE",
+        os.path.join(tempfile.gettempdir(), "job_worker.ready"),
+    )
     shutdown_event = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        with contextlib.suppress(NotImplementedError):
-            loop.add_signal_handler(sig, shutdown_event.set)
+    install_shutdown_signal_handlers(
+        shutdown_event,
+        ready_path=ready_path,
+        worker_logger=logger,
+        worker_name="job_worker",
+    )
 
     consumer = None
     dlq_producer = None
@@ -235,6 +248,8 @@ async def main() -> None:
         )
         await asyncio.wait_for(consumer.start(), timeout=15.0)
         await asyncio.wait_for(dlq_producer.start(), timeout=15.0)
+        await asyncio.to_thread(touch_heartbeat, heartbeat_path)
+        await asyncio.to_thread(mark_worker_ready, ready_path)
         logger.info(
             "Connected job worker to topics [%s, %s] at %s",
             JOBS_EXPORTS_TOPIC,
@@ -243,14 +258,7 @@ async def main() -> None:
         )
 
         while not shutdown_event.is_set():
-            try:
-                await asyncio.to_thread(
-                    Path(heartbeat_path).write_text,
-                    str(int(_time.time())),
-                    encoding="utf-8",
-                )
-            except OSError as exc:
-                logger.debug("Failed to update worker heartbeat: %s", exc)
+            await asyncio.to_thread(touch_heartbeat, heartbeat_path)
             try:
                 batch = await asyncio.wait_for(
                     consumer.getmany(timeout_ms=500, max_records=20),
@@ -265,6 +273,7 @@ async def main() -> None:
             raise
         logger.warning("Async job worker Kafka init failed (offline dev mode): %s", e)
     finally:
+        clear_worker_ready(ready_path)
         if consumer is not None:
             try:
                 await consumer.stop()

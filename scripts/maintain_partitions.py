@@ -90,11 +90,32 @@ async def run_partition_maintenance(
                 "SELECT drop_expired_outbox_partitions($1);",
                 int(outbox_retention_weeks),
             )
+        idempotency_purged = 0
+        if can_see_all_tenants:
+            try:
+                from repositories.idempotency_repo import purge_expired_idempotency_records_repo
+
+                idempotency_purged = await purge_expired_idempotency_records_repo(
+                    batch_size=5000,
+                    max_batches=20,
+                    conn=conn,
+                )
+            except Exception as idem_exc:  # noqa: BLE001
+                logger.warning("Expired idempotency_records purge skipped: %s", idem_exc)
+
+        # Refresh audit_log planner statistics after partition rotation so keyset index-only
+        # scans never regress into Incremental Sort (Audit M-18).
+        try:
+            await conn.execute("ANALYZE audit_log;")
+        except Exception as analyze_exc:  # noqa: BLE001
+            logger.debug("ANALYZE audit_log skipped: %s", analyze_exc)
+
         summary = {
             "outbox_partitions_created": int(outbox_created or 0),
             "audit_partitions_created": int(audit_created or 0),
             "tx_archive_partitions_created": int(tx_archive_created or 0),
             "outbox_partitions_dropped": int(outbox_dropped or 0),
+            "idempotency_records_purged": int(idempotency_purged or 0),
         }
         logger.info("Partition maintenance completed: %s", json.dumps(summary))
         return summary

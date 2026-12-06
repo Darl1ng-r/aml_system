@@ -258,6 +258,7 @@ async def get_case_detail(
 async def add_case_note(
     id: str,
     payload: CaseNoteRequest,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["L1_ANALYST", "L2_INVESTIGATOR", "ANALYST", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
@@ -267,12 +268,20 @@ async def add_case_note(
         raise HTTPException(status_code=400, detail=INVALID_CASE_ID)
 
     tenant_id = enforce_tenant_data_scope(current_user)
-    return await add_case_note_atomic(
-        case_uuid=case_uuid,
+    return await run_idempotent_operation(
+        request=request,
         tenant_id=str(tenant_id),
-        note=payload.note,
-        current_user=current_user,
-        conn_factory=get_async_db_conn,
+        scope=f"cases:note:{case_uuid}",
+        body=payload.model_dump(mode="json"),
+        handler=lambda: add_case_note_atomic(
+            case_uuid=case_uuid,
+            tenant_id=str(tenant_id),
+            note=payload.note,
+            current_user=current_user,
+            conn_factory=get_async_db_conn,
+        ),
+        success_status_code=status.HTTP_200_OK,
+        required=False,
     )
 
 
