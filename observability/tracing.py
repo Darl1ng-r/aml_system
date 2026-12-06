@@ -43,7 +43,7 @@ def _build_otlp_exporter(endpoint: str) -> OTLPSpanExporter:
             private_key=priv_key,
             certificate_chain=cert_chain,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         if getattr(settings, "is_hardened", settings.is_production) or getattr(settings, "strict_mtls", False):
             logger.error("OTLP gRPC mTLS credentials failed in hardened mode (fail-closed): %s", exc)
             raise

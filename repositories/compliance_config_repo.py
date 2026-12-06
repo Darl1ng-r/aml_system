@@ -288,8 +288,8 @@ async def finalize_str_batch_transmission_atomic(
                         batch_id,
                         str(tenant_id),
                     )
-            except Exception:  # noqa: BLE001
-                pass  # Minimal unit mocks without nested transaction support
+            except Exception as sync_err:  # noqa: BLE001
+                logger.debug("Skipping sar_drafts tracking sync in mock/minimal DB context: %s", sync_err)
         await record_audit_event_tx(
             conn=conn,
             action="STR_BATCH_TRANSMITTED",

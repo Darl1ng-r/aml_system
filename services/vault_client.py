@@ -60,7 +60,7 @@ class VaultClient:
                 ssl_ctx = get_ssl_context()
                 if ssl_ctx is not None:
                     verify = ssl_ctx
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 from config import settings as _cfg
 
                 if getattr(_cfg, "is_hardened", _cfg.is_production) or getattr(_cfg, "strict_mtls", False):

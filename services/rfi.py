@@ -104,8 +104,8 @@ async def resume_case_sla_after_rfi(conn: Any, case_uuid: uuid.UUID) -> int:
             )
             if isinstance(remaining_open, int) and remaining_open > 0:
                 return 0
-    except Exception:  # noqa: BLE001
-        pass  # Minimal unit mocks without fetchval result
+    except Exception as rfi_err:  # noqa: BLE001
+        logger.debug("Skipping remaining-open RFI count in minimal mock context: %s", rfi_err)
     delta_secs = compute_sla_pause_delta_seconds(row["sla_paused_at"])
     total_paused = int(row["sla_paused_seconds"] or 0) + delta_secs
     await conn.execute(

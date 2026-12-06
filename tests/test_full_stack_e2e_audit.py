@@ -11,7 +11,6 @@ inside rolled-back transactions leaving zero stale rows).
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import socket
@@ -225,8 +224,8 @@ async def test_audit_live_two_tenant_rls_isolation_and_cleanup():
                 async with conn.transaction():
                     await conn.execute("SELECT set_config('app.current_tenant_id', $1, true);", str(tid))
                     await conn.execute("DELETE FROM accounts WHERE id = $1;", aid)
-            except Exception:  # noqa: BLE001
-                pass
+            except asyncpg.PostgresError:
+                continue
         try:
             async with conn.transaction():
                 await conn.execute("DELETE FROM tenants WHERE id IN ($1, $2);", tenant_a, tenant_b)
@@ -258,14 +257,16 @@ async def test_audit_static_sidecar_blocks_traversal_and_symlinks(tmp_path: Path
         "query_string": b"",
     }
 
-    # Traversal path must NOT return secret_gz
-    with pytest.raises(Exception):
-        resp = await handler.get_response("dist/../../secret.txt", scope)
-        assert resp.status_code != 200
-
-    # Symlink escaping dist/ must NOT be served as a precompressed sidecar
     from starlette.exceptions import HTTPException as StarletteHTTPException
 
+    # Traversal path must NOT return secret_gz
+    try:
+        resp_trav = await handler.get_response("dist/../../secret.txt", scope)
+        assert resp_trav.status_code != 200
+    except (StarletteHTTPException, ValueError):
+        pass
+
+    # Symlink escaping dist/ must NOT be served as a precompressed sidecar
     try:
         resp_sym = await handler.get_response("dist/escape.js", scope)
         assert resp_sym.status_code == 404
@@ -657,7 +658,7 @@ def test_audit_log_scrubber_prometheus_path_and_strict_schemas():
         UBOEdgeCreateRequest(
             parent_entity_name="Alice",
             child_company_name="Acme Corp",
-            ownership_pct=Decimal("50"),
+            ownership_pct=Decimal(50),
             unexpected_extra="injected",  # type: ignore[call-arg]
         )
     with pytest.raises(ValidationError):
@@ -800,14 +801,17 @@ async def test_audit_logs_keyset_pagination_emits_non_null_next_cursor():
             "before_state": None,
             "after_state": None,
             "details": "{}",
-            "ip_address": "127.0.0.1",
+            "actor_ip": "127.0.0.1",
+            "actor_user_agent": "pytest",
+            "session_id": None,
             "created_at": now - timedelta(seconds=i),
             "record_hash": "a" * 64,
             "previous_hash": "0" * 64,
         }
-        for i in range(3)
+        for i in range(2)
     ]
     mock_conn = AsyncMock()
+    mock_conn.fetchval = AsyncMock(return_value=5)
     mock_conn.fetch = AsyncMock(return_value=fake_rows)
     ctx = AsyncMock()
     ctx.__aenter__.return_value = mock_conn
@@ -824,4 +828,65 @@ async def test_audit_logs_keyset_pagination_emits_non_null_next_cursor():
             body = r.json()
             assert body["has_more"] is True
             assert body["next_cursor"] is not None and len(body["next_cursor"]) > 8
-            assert len(body["logs"]) == 2
+            assert r.headers.get("X-Next-Cursor") == body["next_cursor"]
+            assert len(body["items"]) == 2
+
+
+@pytest.mark.anyio
+async def test_audit_case_close_ownership_and_sar_deadline_anchored_to_alert_created_at():
+    """F-03 & H4: Non-assignee cannot close another investigator's case (403); SAR 30d clock anchors to alerts.created_at."""
+    from repositories.case_repo import close_case_atomic
+    from repositories.fincen_repo import create_sar_draft_atomic
+
+    owner_id = uuid.uuid4()
+    other_id = uuid.uuid4()
+    case_id = uuid.uuid4()
+    tenant_id = "00000000-0000-0000-0000-000000000001"
+
+    c_case = AsyncMock()
+    c_case.fetchrow = AsyncMock(
+        return_value={"id": case_id, "status": "INVESTIGATING", "assigned_to": owner_id, "subject_account_id": None}
+    )
+    ctx_case = AsyncMock()
+    ctx_case.__aenter__.return_value = c_case
+    ctx_case.__aexit__.return_value = None
+
+    with pytest.raises(HTTPException) as exc_own:
+        await close_case_atomic(
+            case_uuid=case_id,
+            tenant_id=tenant_id,
+            closure_reason="FALSE_POSITIVE",
+            closing_notes="Unauthorized close attempt",
+            current_user={"id": str(other_id), "role": "L2_INVESTIGATOR", "username": "other_inv"},
+            conn_factory=lambda **_kw: ctx_case,
+        )
+    assert exc_own.value.status_code == 403
+
+    # SAR statutory deadline anchored to alerts.created_at (12 days ago -> deadline is +18 days, not +30)
+    detected = datetime(2026, 11, 1, 12, 0, 0, tzinfo=UTC)
+    now_utc = datetime(2026, 11, 13, 12, 0, 0, tzinfo=UTC)
+    draft_id = uuid.uuid4()
+    c_sar = AsyncMock()
+    c_sar.fetchval = AsyncMock(side_effect=[detected, draft_id])
+    ctx_sar = AsyncMock()
+    ctx_sar.__aenter__.return_value = c_sar
+    ctx_sar.__aexit__.return_value = None
+
+    returned_id = await create_sar_draft_atomic(
+        tenant_id=tenant_id,
+        alert_uuid=uuid.uuid4(),
+        case_uuid=None,
+        user_uuid=owner_id,
+        username="analyst1",
+        draft_status="PENDING_MLRO_REVIEW",
+        narrative="Structured cash deposits across multiple branches.",
+        xml_payload="<SAR/>",
+        now_utc=now_utc,
+        statutory_deadline=now_utc + timedelta(days=30),
+        xsd_ok=False,
+        conn_factory=lambda **_kw: ctx_sar,
+    )
+    assert returned_id == draft_id
+    insert_call_args = c_sar.fetchval.await_args_list[1].args
+    assert detected in insert_call_args
+    assert (detected + timedelta(days=30)) in insert_call_args

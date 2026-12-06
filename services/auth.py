@@ -661,7 +661,7 @@ async def _verify_supabase_user(resolved_token: str, credentials_exception: HTTP
                                 raise credentials_exception
             except HTTPException:
                 raise
-            except Exception as sb_db_err:  # noqa: BLE001
+            except Exception as sb_db_err:
                 if settings.is_hardened:
                     logger.error("Supabase DB revocation check failed (fail-closed): %s", sb_db_err)
                     raise credentials_exception from sb_db_err

@@ -13,7 +13,7 @@ import logging
 import re
 import uuid
 from collections.abc import Callable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -459,8 +459,8 @@ async def create_sar_draft_atomic(
                 det_utc = detected_at.replace(tzinfo=UTC) if detected_at.tzinfo is None else detected_at.astimezone(UTC)
                 effective_detection = det_utc
                 effective_deadline = det_utc + timedelta(days=30)
-        except Exception:  # noqa: BLE001
-            pass  # Mock DB fallback
+        except Exception as det_err:  # noqa: BLE001
+            logger.debug("Falling back to draft creation time for SAR statutory deadline: %s", det_err)
         return await conn.fetchval(
             """
             INSERT INTO sar_drafts (

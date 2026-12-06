@@ -30,7 +30,6 @@ from repositories.auth_repo import (
     bump_user_token_version_on_compromise_repo,
     change_user_password_atomic,
     check_username_exists_repo,
-    consume_auth_action_token_atomic,
     consume_email_token_and_verify_atomic,
     consume_reset_token_and_update_password_atomic,
     create_auth_action_token_repo,
@@ -45,11 +44,9 @@ from repositories.auth_repo import (
     find_user_for_password_reset_repo,
     list_tenant_users_repo,
     list_user_sessions_repo,
-    mark_user_email_verified_atomic,
     revoke_all_user_sessions_repo,
     revoke_single_user_session_repo,
     touch_and_validate_user_session_repo,
-    update_user_password_atomic,
     update_user_recovery_codes_tx,
     update_user_role_atomic,
     upsert_supabase_login_user_atomic,
@@ -2473,7 +2470,7 @@ async def confirm_password_reset(
         tenant_id=tenant_id,
         details={"new_token_version": new_ver},
     )
-    notify_to = user_email or str(consumed.get("target_email") or "")
+    notify_to = user_email or str(reset_res.get("target_email") or "")
     if notify_to:
         try:
             await send_security_email(

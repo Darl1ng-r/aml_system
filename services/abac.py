@@ -226,7 +226,7 @@ async def enforce_ethical_wall(
                         linked_acc_id = val if isinstance(val, uuid.UUID) else uuid.UUID(str(val))
             except StopAsyncIteration:
                 logger.debug("Ethical-wall mock fetchrow exhausted; skipped in unit mock")
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 if is_hardened:
                     logger.error("Ethical-wall linked_account_id lookup failed (fail-closed): %s", exc)
                     raise HTTPException(
@@ -280,7 +280,7 @@ async def enforce_ethical_wall(
         except StopAsyncIteration:
             logger.debug("Ethical-wall mock fetch exhausted; skipped in unit mock")
             acc_rows = []
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             if is_hardened:
                 logger.error("Ethical-wall sensitivity_tier lookup failed (fail-closed): %s", exc)
                 raise HTTPException(

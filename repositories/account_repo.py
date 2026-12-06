@@ -177,7 +177,7 @@ async def freeze_account_atomic(
                     after_state={"status": "FROZEN", "reason": reason, "ref": freezing_order_ref},
                     details={"account_number": acc["account_number"]},
                 )
-        except Exception as audit_err:  # noqa: BLE001
+        except Exception as audit_err:
             if getattr(_cfg, "is_hardened", _cfg.is_production):
                 logger.error("Mandatory WORM audit log failed in freeze_account (rolling back): %s", audit_err)
                 raise HTTPException(
@@ -289,7 +289,7 @@ async def unfreeze_account_atomic(
                 raise
             except StopAsyncIteration:
                 logger.debug("Four-Eyes audit lookup mock exhausted in unit test")
-            except Exception as fe_err:  # noqa: BLE001
+            except Exception as fe_err:
                 if getattr(_cfg, "is_hardened", _cfg.is_production) and stored_frozen_by is None:
                     logger.error("Four-Eyes unfreeze audit lookup failed (fail-closed): %s", fe_err)
                     raise HTTPException(
@@ -594,7 +594,7 @@ async def decide_edd_request_atomic(
                     after_state={"status": "RESOLVED", "decision": decision, "account_status": new_account_status},
                     details={"account_id": str(edd_row["account_id"]), "decision": decision},
                 )
-        except Exception as audit_err:  # noqa: BLE001
+        except Exception as audit_err:
             from config import settings as _cfg
 
             if getattr(_cfg, "is_hardened", _cfg.is_production):

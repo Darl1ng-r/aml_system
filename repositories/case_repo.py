@@ -602,6 +602,8 @@ async def close_case_atomic(
             raise HTTPException(status_code=404, detail=CASE_NOT_FOUND)
 
         # Audit F-03: Enforce assignee ownership + ABAC ethical wall on case closure
+        from services.auth import COMPLIANCE_SUPERVISORY_ROLES
+
         caller_id = str(current_user.get("id") or "")
         caller_role = str(current_user.get("role") or "")
         existing_assignee = str(case_row.get("assigned_to") or "") if hasattr(case_row, "get") else ""

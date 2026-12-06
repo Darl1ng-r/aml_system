@@ -79,7 +79,7 @@ class CorporateOnboard(StrictBaseModel):
 
     @model_validator(mode="after")
     def validate_total_ubo_ownership(self) -> "CorporateOnboard":
-        total = sum((u.ownership_percentage for u in self.ubos), Decimal("0"))
+        total = sum((u.ownership_percentage for u in self.ubos), Decimal(0))
         if total > Decimal("100.00"):
             raise ValueError(f"Total UBO ownership percentage ({total}%) cannot exceed 100%.")
         return self
