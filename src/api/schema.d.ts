@@ -678,6 +678,7 @@ export type ApiEndpoints = {
   "/api/v1/fincen/sars": "POST";
   "/api/v1/fincen/sars/{id}": "GET";
   "/api/v1/fincen/sars/{id}/status": "GET";
+  "/api/v1/health/slo": "GET";
   "/api/v1/health/system": "GET";
   "/api/v1/jobs": "GET" | "POST";
   "/api/v1/jobs/{job_id}": "GET";

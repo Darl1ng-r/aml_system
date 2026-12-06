@@ -1,9 +1,15 @@
 # ════════════════════════════════════════════════════════════════════════════
-# Prometheus Multi-Window SLO Burn-Rate & Resilience Alerting Rules
+# Prometheus Multi-Window SLO Burn-Rate, Compliance SLA & Resilience Alerts
 # ════════════════════════════════════════════════════════════════════════════
-# Enforces 99.95% availability SLO (error budget: 0.05%) on critical AML APIs,
-# p99 scoring latency SLO, circuit-breaker health, adaptive load shedding,
-# PostgreSQL streaming replica lag, and Transactional Outbox backlog.
+# Enforces 99.95% availability SLO (error budget: 0.05% = 21.6m / 30d) using
+# Google SRE multi-window burn-rate alerting (fast 14.4x, medium 6x, slow 1x),
+# p99 scoring latency SLO, circuit-breaker/bulkhead/retry-budget health,
+# adaptive load shedding, PostgreSQL replica lag & failover, transactional
+# outbox backlog, worker heartbeats, compliance SLA/SAR deadlines, audit hash
+# chain integrity, and a dead-man's-switch Watchdog heartbeat.
+#
+# NOTE: Every rule entry in this manifest MUST remain an `alert:` rule.
+# Precomputed `record:` rules live in `prometheus-recording-rules.yaml`.
 # ════════════════════════════════════════════════════════════════════════════
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -34,24 +40,86 @@ spec:
       for: 2m
       labels:
         severity: critical
+        tier: slo
         slo: availability-99.95
       annotations:
         summary: "AML API fast error-budget burn (>14.4x on 99.95% SLO)"
-        description: "HTTP 5xx error ratio exceeded 14.4x burn rate across 5m and 1h windows."
+        description: "HTTP 5xx error ratio exceeded 14.4x burn rate across 5m and 1h windows (2% of 30d budget consumed per hour). Freeze non-emergency deployments."
+        runbook_url: "docs/runbooks/SRE-RB-044-observability-slo-and-log-retention.md#slo-burn-rate-triage"
+
+    - alert: AMLHighErrorBurnRateMedium
+      expr: |
+        (
+          sum(rate(http_requests_total{status=~"5.."}[30m]))
+          /
+          clamp_min(sum(rate(http_requests_total[30m])), 1)
+        ) > (6 * 0.0005)
+        and
+        (
+          sum(rate(http_requests_total{status=~"5.."}[6h]))
+          /
+          clamp_min(sum(rate(http_requests_total[6h])), 1)
+        ) > (6 * 0.0005)
+      for: 5m
+      labels:
+        severity: critical
+        tier: slo
+        slo: availability-99.95
+      annotations:
+        summary: "AML API medium error-budget burn (>6x on 99.95% SLO)"
+        description: "HTTP 5xx error ratio exceeded 6x burn rate across 30m and 6h windows (5% of 30d budget consumed in 6 hours)."
+        runbook_url: "docs/runbooks/SRE-RB-044-observability-slo-and-log-retention.md#slo-burn-rate-triage"
+
+    - alert: AMLHighErrorBurnRateSlow
+      expr: |
+        (
+          sum(rate(http_requests_total{status=~"5.."}[6h]))
+          /
+          clamp_min(sum(rate(http_requests_total[6h])), 1)
+        ) > (1 * 0.0005)
+        and
+        (
+          sum(rate(http_requests_total{status=~"5.."}[3d]))
+          /
+          clamp_min(sum(rate(http_requests_total[3d])), 1)
+        ) > (1 * 0.0005)
+      for: 30m
+      labels:
+        severity: warning
+        tier: slo
+        slo: availability-99.95
+      annotations:
+        summary: "AML API slow error-budget burn (>1x sustained over 3d)"
+        description: "Sustained HTTP 5xx error rate will exhaust the 30-day 99.95% error budget before window reset."
+        runbook_url: "docs/runbooks/SRE-RB-044-observability-slo-and-log-retention.md#slo-burn-rate-triage"
 
     - alert: AMLScoreLatencyP99Breach
       expr: |
         histogram_quantile(
           0.99,
-          sum by (le) (rate(http_request_duration_seconds_bucket{path="/api/v1/transactions/score"}[5m]))
+          sum by (le) (rate(http_request_duration_seconds_bucket{endpoint="/api/v1/transactions/score"}[5m]))
         ) > 0.5
       for: 5m
       labels:
         severity: warning
+        tier: slo
         slo: latency-p99-500ms
       annotations:
         summary: "Transaction scoring p99 latency exceeded 500ms"
         description: "p99 latency on POST /api/v1/transactions/score has exceeded 500ms for 5 minutes."
+        runbook_url: "docs/runbooks/SRE-RB-044-observability-slo-and-log-retention.md#latency-slo-investigation"
+
+    - alert: AMLUnhandledExceptionSpike
+      expr: sum by (service) (rate(aml_unhandled_exceptions_total[5m])) > 0.2
+      for: 2m
+      labels:
+        severity: warning
+        tier: api
+        component: error-tracking
+      annotations:
+        summary: "Elevated unhandled exceptions in {{ $labels.service }}"
+        description: "Service {{ $labels.service }} is recording >0.2 unhandled exceptions/sec over 5m; inspect Sentry & correlation logs."
+        runbook_url: "docs/runbooks/SRE-RB-044-observability-slo-and-log-retention.md#distributed-trace-debugging"
 
   - name: aml.resilience.dependencies
     interval: 30s
@@ -61,87 +129,169 @@ spec:
       for: 2m
       labels:
         severity: critical
+        tier: resilience
         component: outbound-http
       annotations:
         summary: "Outbound HTTP circuit breaker OPEN for {{ $labels.target }}"
         description: "Circuit breaker for target {{ $labels.target }} has remained OPEN for >2 minutes."
+        runbook_url: "docs/runbooks/SRE-RB-043-disaster-recovery-and-failover.md"
 
     - alert: AMLAdaptiveLoadSheddingActive
       expr: sum(rate(aml_load_shed_total[5m])) > 0.5
       for: 2m
       labels:
         severity: warning
+        tier: resilience
         component: load-shedding
       annotations:
         summary: "Adaptive load shedding actively rejecting low-priority traffic"
         description: "FastAPI pods are shedding P2/P3 traffic due to concurrency, event-loop lag, or DB pool pressure."
+        runbook_url: "docs/runbooks/SRE-RB-043-disaster-recovery-and-failover.md"
 
     - alert: AMLReadReplicaLagHigh
-      expr: max(aml_db_replica_replay_lag_seconds) > 1.5
+      expr: max(pg_replication_lag_seconds) > 1.5
       for: 2m
       labels:
         severity: warning
+        tier: database
         component: postgres-replica
       annotations:
         summary: "PostgreSQL Read Replica lag approaching failover threshold (>1.5s)"
         description: "Streaming replication lag exceeded 1.5s; automatic failover to Primary occurs at 2.0s."
+        runbook_url: "docs/runbooks/SRE-RB-043-disaster-recovery-and-failover.md"
 
     - alert: AMLOutboxBacklogGrowing
-      expr: sum(aml_outbox_pending_events) > 500
+      expr: sum(outbox_pending_events) > 500
       for: 5m
       labels:
         severity: warning
+        tier: worker
         component: outbox-relay
       annotations:
         summary: "Transactional Outbox pending events > 500"
         description: "Outbox relay lag is elevated; verify KEDA scaling and Redpanda broker health."
+        runbook_url: "docs/runbooks/SRE-RB-042-outbox-partition-recovery.md"
 
     - alert: OutboundCircuitBreakerOpen
       expr: max by (target) (aml_outbound_circuit_breaker_state) == 2
       for: 1m
       labels:
         severity: warning
+        tier: resilience
         component: resilience
       annotations:
         summary: "Outbound circuit breaker OPEN for target {{ $labels.target }}"
         description: "Repeated transient errors tripped the circuit breaker; failing fast to protect worker pools."
+        runbook_url: "docs/runbooks/SRE-RB-043-disaster-recovery-and-failover.md"
 
     - alert: BulkheadRejectionSpike
       expr: sum by (pool) (rate(aml_bulkhead_rejected_total[5m])) > 0.2
       for: 2m
       labels:
         severity: warning
+        tier: resilience
         component: resilience
       annotations:
         summary: "Bulkhead fast-failing requests in pool {{ $labels.pool }}"
         description: "Concurrency/queue ceiling reached for {{ $labels.pool }}; inspect slow downstream latency or scale replicas."
+        runbook_url: "docs/runbooks/SRE-RB-043-disaster-recovery-and-failover.md"
 
     - alert: PostgresReplicaFailoverActive
       expr: sum by (reason) (rate(aml_db_replica_failover_total[5m])) > 0.1
       for: 2m
       labels:
         severity: critical
+        tier: database
         component: postgres-replica
       annotations:
         summary: "PostgreSQL read-replica circuit failover active ({{ $labels.reason }})"
         description: "Read traffic is failing over to sibling standbys or Primary; inspect replica pod health and replication lag."
+        runbook_url: "docs/runbooks/SRE-RB-043-disaster-recovery-and-failover.md"
 
     - alert: IdempotencyStaleReclaimSpike
-      expr: sum(rate(aml_idempotency_events_total{event="stale_reclaimed"}[15m])) > 0.05
+      expr: sum(rate(logic_idempotency_conflicts_total{outcome="stale_reclaimed"}[15m])) > 0.05
       for: 5m
       labels:
         severity: warning
+        tier: resilience
         component: idempotency
       annotations:
         summary: "Stale IN_FLIGHT idempotency records are being reclaimed"
         description: "Elevated stale IN_FLIGHT reclaims indicate pods terminated mid-request (OOMKill/SIGKILL) before cleanup."
+        runbook_url: "docs/runbooks/SRE-RB-043-disaster-recovery-and-failover.md"
 
     - alert: OutboundRetryBudgetExhausted
       expr: sum by (target) (rate(aml_outbound_retry_budget_rejected_total[5m])) > 0.5
       for: 2m
       labels:
         severity: warning
+        tier: resilience
         component: resilience
       annotations:
         summary: "Outbound retry budget exhausted for {{ $labels.target }}"
         description: "Retries are capped at 20% of traffic to prevent cascading retry storms against {{ $labels.target }}."
+        runbook_url: "docs/runbooks/SRE-RB-043-disaster-recovery-and-failover.md"
+
+    - alert: AMLWorkerHeartbeatStale
+      expr: (time() - aml_worker_last_heartbeat_timestamp_seconds) > 120
+      for: 2m
+      labels:
+        severity: critical
+        tier: resilience
+        component: worker
+      annotations:
+        summary: "Background worker {{ $labels.worker }} heartbeat is stale (>120s)"
+        description: "Worker {{ $labels.worker }} has not updated its heartbeat gauge for over 120 seconds."
+        runbook_url: "docs/runbooks/SRE-RB-042-outbox-partition-recovery.md"
+
+  - name: aml.compliance.sla.and.audit
+    interval: 60s
+    rules:
+    - alert: AMLComplianceSLABreachActive
+      expr: sum by (category) (aml_sla_active_breaches) > 0
+      for: 15m
+      labels:
+        severity: warning
+        tier: compliance
+        component: sla-monitor
+      annotations:
+        summary: "Active AML compliance SLA breaches in {{ $labels.category }}"
+        description: "{{ $value }} unresolved {{ $labels.category }} compliance SLA breach(es) detected in the latest sweep."
+        runbook_url: "docs/runbooks/SRE-RB-044-observability-slo-and-log-retention.md#compliance-sla-escalations"
+
+    - alert: AMLSARDeadlineImminent
+      expr: aml_sar_deadline_days_remaining_min <= 3
+      for: 10m
+      labels:
+        severity: critical
+        tier: compliance
+        component: bsa-sar
+      annotations:
+        summary: "BSA 30-day SAR statutory filing deadline <= 3 days ({{ $value }}d left)"
+        description: "At least one unfiled SAR draft is within 3 days of (or past) its mandatory 30-day FinCEN BSA filing deadline."
+        runbook_url: "docs/runbooks/SRE-RB-044-observability-slo-and-log-retention.md#compliance-sla-escalations"
+
+    - alert: AMLAuditHashChainTampered
+      expr: min by (tenant_scope) (aml_audit_chain_valid) == 0
+      for: 0m
+      labels:
+        severity: critical
+        tier: security
+        component: worm-audit
+      annotations:
+        summary: "CRITICAL: Audit log SHA-256 hash chain tamper detected ({{ $labels.tenant_scope }})"
+        description: "Cryptographic verification of `audit_log` returned TAMPERED for tenant scope {{ $labels.tenant_scope }}. Initiate incident response immediately."
+        runbook_url: "docs/runbooks/SRE-RB-044-observability-slo-and-log-retention.md#audit-hash-chain-tamper-response"
+
+  - name: aml.monitoring.watchdog
+    interval: 30s
+    rules:
+    - alert: Watchdog
+      expr: vector(1)
+      labels:
+        severity: none
+        tier: watchdog
+      annotations:
+        summary: "Alerting pipeline dead-man's-switch heartbeat"
+        description: "Always-firing alert confirming Prometheus rule evaluation and Alertmanager delivery remain operational."
+        runbook_url: "docs/runbooks/SRE-RB-044-observability-slo-and-log-retention.md#watchdog-silence-response"

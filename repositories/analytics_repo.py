@@ -626,6 +626,15 @@ async def search_accounts_global_repo(*, tenant_id: str, pattern: str, limit: in
         )
 
 
+async def fetch_sla_breaches_repo(
+    *, tenant_id: str, read_conn_factory: Any = None
+) -> dict[str, Any]:
+    """Fetches tenant-scoped open-alert SLA breach counts & oldest breaches via read pool."""
+    factory = _read_factory(read_conn_factory)
+    async with factory(tenant_id=tenant_id) as conn:
+        return await fetch_executive_sla_breaches_tx(conn)
+
+
 async def search_cases_global_repo(*, tenant_id: str, pattern: str, limit: int, read_conn_factory: Any = None):
     factory = _read_factory(read_conn_factory)
     async with factory(tenant_id=tenant_id) as conn:

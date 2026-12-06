@@ -17,7 +17,7 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request, Response, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -30,6 +30,7 @@ from observability.middleware import CorrelationIdMiddleware, correlation_id_var
 from routers import auth, jwks, sso
 from services.body_limit import RequestBodySizeLimitMiddleware
 from services.csrf import CSRFProtectionMiddleware
+from services.rate_limiter import RateLimiter
 from services.security_headers import SecurityHeadersMiddleware
 from services.trusted_proxy import TrustedProxyMiddleware
 
@@ -54,14 +55,33 @@ def reset_iam_draining() -> None:
 async def iam_lifespan(app: FastAPI):
     """Lifecycle manager for the IAM microservice."""
     reset_iam_draining()
-    setup_json_logging(level=logging.INFO)
+    setup_json_logging(service_name="aml-iam-service")
     logger.info("Bootstrapping IAM Microservice...")
+
+    import os
+    import sys
+
+    if "pytest" not in sys.modules and not os.getenv("PYTEST_CURRENT_TEST"):
+        try:
+            from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+
+            from observability.tracing import init_tracer
+
+            init_tracer(service_name="aml-iam-service", endpoint=settings.otel_exporter_endpoint)
+            FastAPIInstrumentor.instrument_app(app)
+        except Exception as trace_exc:  # noqa: BLE001
+            logger.warning("IAM OpenTelemetry init skipped (non-fatal): %s", trace_exc)
+
+    try:
+        from observability.error_tracking import init_error_tracking
+
+        init_error_tracking("aml-iam-service")
+    except Exception as err_exc:  # noqa: BLE001
+        logger.warning("IAM Sentry init skipped (non-fatal): %s", err_exc)
 
     is_hardened = getattr(settings, "is_hardened", settings.is_production)
 
     # 0a. Fail fast in hardened environments if transactional email transport is unconfigured or 'log'
-    import os
-
     if is_hardened and not os.getenv("PYTEST_CURRENT_TEST"):
         from services.email_delivery import get_email_transport
 
@@ -125,6 +145,18 @@ async def iam_lifespan(app: FastAPI):
         await VaultSecretsLoader.shutdown()
     except Exception as exc:  # noqa: BLE001
         logger.debug("IAM VaultSecretsLoader shutdown skipped: %s", exc)
+    try:
+        from observability.tracing import shutdown_tracer
+
+        shutdown_tracer()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("IAM tracer shutdown skipped: %s", exc)
+    try:
+        from observability.error_tracking import flush_error_tracking
+
+        flush_error_tracking()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("IAM Sentry flush skipped: %s", exc)
 
 
 _is_hardened = getattr(settings, "is_hardened", settings.is_production)
@@ -162,7 +194,7 @@ iam_app.add_middleware(
     ],
 )
 iam_app.add_middleware(SecurityHeadersMiddleware)
-iam_app.add_middleware(CorrelationIdMiddleware)
+iam_app.add_middleware(CorrelationIdMiddleware, service_name="aml-iam-service")
 iam_app.add_middleware(TrustedProxyMiddleware)
 
 
@@ -200,9 +232,37 @@ async def iam_http_exception_handler(request: Request, exc: StarletteHTTPExcepti
 async def iam_global_exception_handler(request: Request, exc: Exception):
     cid = correlation_id_var.get("")
     logger.error("Unhandled IAM exception: %s", exc, exc_info=exc, extra={"correlation_id": cid})
+    from observability.error_tracking import capture_exception_safe
+
+    capture_exception_safe(
+        exc,
+        service="aml-iam-service",
+        context={"correlation_id": cid, "path": request.url.path},
+    )
     return JSONResponse(
         status_code=500,
         content={"detail": "An internal server error occurred.", "correlation_id": cid},
+    )
+
+
+@iam_app.get("/metrics", tags=["Observability"], summary="IAM Prometheus Metrics Scrape Endpoint")
+def iam_prometheus_metrics(
+    authorization: str | None = Header(None),
+    x_metrics_token: str | None = Header(None),
+    _rate_limit=Depends(RateLimiter(limit=120, window=60, ip_only=True)),
+):
+    """Exposes IAM service Prometheus metrics using identical fail-closed scrape authentication."""
+    from observability.prometheus import generate_metrics_text, verify_metrics_scrape_auth
+
+    if not verify_metrics_scrape_auth(authorization, x_metrics_token):
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized metrics scrape access.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return Response(
+        content=generate_metrics_text(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
     )
 
 

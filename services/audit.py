@@ -32,13 +32,60 @@ def compute_audit_record_hash(
     resource_id: Any,
     details: Any
 ) -> str:
-    """Computes deterministic SHA-256 chain hash for an immutable audit_log row."""
+    """Computes legacy v1 deterministic SHA-256 chain hash for an immutable audit_log row."""
     det_str = (
         json.dumps(details, sort_keys=True)
         if isinstance(details, dict)
         else str(details or "{}")
     )
     payload = f"{prev_hash}:{created_at_iso}:{actor_id}:{action}:{resource_type}:{resource_id}:{det_str}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _canonical_audit_json(value: Any, *, none_literal: str = "null") -> str:
+    """Produces deterministic JSON invariant across Python objects and PostgreSQL JSONB round-trips."""
+    if value is None:
+        return none_literal
+    parsed = value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return none_literal
+        try:
+            parsed = json.loads(stripped)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return json.dumps(value, separators=(",", ":"))
+    normalized = json.loads(json.dumps(parsed, default=str))
+    return json.dumps(normalized, sort_keys=True, separators=(",", ":"))
+
+
+def compute_audit_record_hash_v2(
+    prev_hash: str,
+    created_at_iso: str,
+    tenant_id: Any,
+    actor_id: Any,
+    actor_role: Any,
+    action: str,
+    resource_type: Any,
+    resource_id: Any,
+    before_state: Any,
+    after_state: Any,
+    details: Any,
+) -> str:
+    """
+    Computes full-record v2 SHA-256 chain hash (Audit H10) binding `tenant_id`,
+    `actor_role`, `before_state`, and `after_state` into the 64-char hex digest.
+    Fits the existing `audit_log.record_hash VARCHAR(64)` column with zero migration.
+    """
+    tid_str = "" if tenant_id is None else str(tenant_id)
+    role_str = "" if actor_role is None else str(actor_role)
+    before_str = _canonical_audit_json(before_state, none_literal="null")
+    after_str = _canonical_audit_json(after_state, none_literal="null")
+    details_str = _canonical_audit_json(details if details is not None else {}, none_literal="{}")
+    payload = (
+        f"v2:{prev_hash}:{created_at_iso}:{tid_str}:{actor_id}:{role_str}:"
+        f"{action}:{resource_type}:{resource_id}:{before_str}:{after_str}:{details_str}"
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -129,15 +176,20 @@ async def record_audit_event_tx(
 
     # Compute created_at AFTER acquiring the advisory lock so timestamps are strictly ordered
     created_at = datetime.now(UTC)
+    details["_hv"] = 2
 
-    record_hash = compute_audit_record_hash(
+    record_hash = compute_audit_record_hash_v2(
         prev_hash=prev_hash,
         created_at_iso=created_at.isoformat(),
+        tenant_id=str(t_uuid) if t_uuid is not None else "",
         actor_id=str(actor_id),
+        actor_role=str(actor_role),
         action=action,
         resource_type=resource_type,
         resource_id=str(resource_id),
-        details=details or {}
+        before_state=before_state,
+        after_state=after_state,
+        details=details,
     )
 
     try:
@@ -162,9 +214,9 @@ async def record_audit_event_tx(
                 action,
                 resource_type,
                 str(resource_id),
-                json.dumps(before_state) if before_state is not None else None,
-                json.dumps(after_state) if after_state is not None else None,
-                json.dumps(details or {}),
+                json.dumps(before_state, default=str) if before_state is not None else None,
+                json.dumps(after_state, default=str) if after_state is not None else None,
+                json.dumps(details or {}, default=str),
                 created_at,
                 prev_hash,
                 record_hash
@@ -192,10 +244,17 @@ async def record_audit_event_tx(
             action,
             resource_type,
             str(resource_id),
-            json.dumps(before_state) if before_state is not None else None,
-            json.dumps(after_state) if after_state is not None else None,
-            json.dumps(details or {})
+            json.dumps(before_state, default=str) if before_state is not None else None,
+            json.dumps(after_state, default=str) if after_state is not None else None,
+            json.dumps(details or {}, default=str)
         )
+    if not kwargs.get("skip_prometheus_metric"):
+        try:
+            from observability.prometheus import record_audit_event
+
+            record_audit_event(action)
+        except Exception as metric_exc:  # noqa: BLE001
+            logger.debug("Transactional audit Prometheus metric skipped: %s", metric_exc)
 
 
 async def record_audit_event_async(
@@ -211,7 +270,8 @@ async def record_audit_event_async(
     session_id: str | None = None,
     before_state: dict[str, Any] | None = None,
     after_state: dict[str, Any] | None = None,
-    details: dict[str, Any] | None = None
+    details: dict[str, Any] | None = None,
+    skip_prometheus_metric: bool = False,
 ) -> None:
     """
     Inserts an immutable record into the append-only audit_log table in PostgreSQL.
@@ -232,7 +292,8 @@ async def record_audit_event_async(
                 session_id=session_id,
                 before_state=before_state,
                 after_state=after_state,
-                details=details
+                details=details,
+                skip_prometheus_metric=skip_prometheus_metric,
             )
     except Exception as e:  # noqa: BLE001
         logger.warning(f"Failed to persist audit event to PostgreSQL audit_log: {e}")
@@ -251,7 +312,8 @@ def queue_audit_event(
     session_id: str | None = None,
     before_state: dict[str, Any] | None = None,
     after_state: dict[str, Any] | None = None,
-    details: dict[str, Any] | None = None
+    details: dict[str, Any] | None = None,
+    skip_prometheus_metric: bool = False,
 ) -> None:
     """
     Schedules asynchronous insertion into PostgreSQL audit_log if an active event loop exists.
@@ -272,7 +334,8 @@ def queue_audit_event(
                 session_id=session_id,
                 before_state=before_state,
                 after_state=after_state,
-                details=details
+                details=details,
+                skip_prometheus_metric=skip_prometheus_metric,
             )
         )
         _audit_tasks.add(task)

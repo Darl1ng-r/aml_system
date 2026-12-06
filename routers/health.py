@@ -584,3 +584,47 @@ async def get_queue_health(
     if outbox_error:
         res["error"] = outbox_error
     return res
+
+
+@router.get(
+    "/api/v1/health/slo",
+    summary="Platform SLO, Error Budget & Compliance SLA Posture",
+)
+async def get_slo_and_sla_posture(
+    current_user: dict = Depends(
+        RoleChecker(["ADMIN", "SUPER_ADMIN", "MLRO", "AUDITOR", "GLOBAL_AUDITOR"])
+    ),
+    _rate_limit=Depends(RateLimiter(limit=60, window=60)),
+):
+    """
+    Returns live rolling platform availability/latency SLOs, 30-day error-budget
+    remaining ratio, multi-window burn rates, release-freeze policy, and
+    tenant-scoped compliance alert / BSA 30-day SAR SLA posture.
+    """
+    from observability.slo import slo_tracker
+    from repositories.analytics_repo import fetch_sla_breaches_repo
+    from services.notifications import (
+        BSA_SAR_STATUTORY_DAYS,
+        SLA_HOURS_BY_THREAT,
+        get_last_sla_sweep_summary,
+    )
+
+    tenant_id = enforce_tenant_data_scope(current_user)
+    slo_snapshot = slo_tracker.evaluate(publish_metrics=True)
+
+    live_sla_breaches: dict[str, Any] | None = None
+    try:
+        live_sla_breaches = await fetch_sla_breaches_repo(tenant_id=str(tenant_id))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Live compliance SLA DB snapshot unavailable: %s", exc)
+
+    return {
+        "checked_at": datetime.now(UTC).isoformat(),
+        **slo_snapshot,
+        "compliance_sla": {
+            "alert_triage_targets_hours": dict(SLA_HOURS_BY_THREAT),
+            "sar_statutory_filing_days": BSA_SAR_STATUTORY_DAYS,
+            "live_alert_breaches": live_sla_breaches,
+            "last_escalation_sweep": get_last_sla_sweep_summary(tenant_id=str(tenant_id)),
+        },
+    }

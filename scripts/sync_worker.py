@@ -22,10 +22,12 @@ Fallback:
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import sys
+import time
 from datetime import UTC, datetime
 
 # Add parent directory to sys.path so we can import project modules
@@ -255,6 +257,14 @@ def _decode_sync_payload(raw_value) -> tuple[dict | None, str | None]:
 
 
 async def _process_single_message_with_outcome(msg, tp, neo4j_driver, dlq_producer, consumer) -> MessageOutcome:
+    from observability.prometheus import (
+        record_worker_batch_duration,
+        record_worker_dlq_message,
+        record_worker_message,
+    )
+    from observability.tracing import bind_message_trace_context
+
+    t0 = time.monotonic()
     tx_payload, decode_err = _decode_sync_payload(msg.value)
     if decode_err or tx_payload is None:
         raw_repr = (
@@ -266,34 +276,52 @@ async def _process_single_message_with_outcome(msg, tp, neo4j_driver, dlq_produc
         dlq_ok = await send_to_dlq(
             dlq_producer, {"transaction_id": "poison_pill", "raw_payload": raw_repr}, decode_err or "Malformed payload"
         )
+        record_worker_batch_duration("sync_worker", time.monotonic() - t0)
         if not dlq_ok:
+            record_worker_message("sync_worker", "blocked")
             return MessageOutcome.BLOCKED
+        record_worker_dlq_message("sync_worker", "poison_pill")
+        record_worker_message("sync_worker", "dlq")
         await consumer.commit({tp: msg.offset + 1})
         return MessageOutcome.DLQ_COMMITTED
 
     tx_id = tx_payload.get("transaction_id", "unknown")
-    trace_ctx = _extract_trace_context(msg.headers)
+    msg_headers = getattr(msg, "headers", None)
+    trace_ctx = _extract_trace_context(msg_headers)
     tracer = _get_tracer()
 
-    success, last_error = await _sync_with_retries(tx_payload, neo4j_driver, tracer, trace_ctx)
-    if not success:
-        logger.error(
-            f"[PERMANENT FAILURE] tx={tx_id} after "
-            f"{MAX_RETRY_ATTEMPTS} attempts. Routing to DLQ."
-        )
-        dlq_ok = await send_to_dlq(dlq_producer, tx_payload, last_error or "Unknown failure")
-        if not dlq_ok:
-            # T-02: Never commit offset if BOTH Neo4j and DLQ failed — guarantee zero silent message loss!
-            logger.critical(
-                f"[ZERO-LOSS GUARD] Refusing to commit offset {msg.offset} on {tp} for tx={tx_id}: "
-                f"both Neo4j write and DLQ delivery failed."
+    with bind_message_trace_context(
+        msg_headers,
+        payload=tx_payload,
+        span_name="sync_worker.process_message",
+        attributes={"tx.id": str(tx_id)},
+        tenant_id=tx_payload.get("tenant_id"),
+        tracer_name="aml.sync_worker",
+    ):
+        success, last_error = await _sync_with_retries(tx_payload, neo4j_driver, tracer, trace_ctx)
+        record_worker_batch_duration("sync_worker", time.monotonic() - t0)
+        if not success:
+            logger.error(
+                f"[PERMANENT FAILURE] tx={tx_id} after "
+                f"{MAX_RETRY_ATTEMPTS} attempts. Routing to DLQ."
             )
-            return MessageOutcome.BLOCKED
-        await consumer.commit({tp: msg.offset + 1})
-        return MessageOutcome.DLQ_COMMITTED
+            dlq_ok = await send_to_dlq(dlq_producer, tx_payload, last_error or "Unknown failure")
+            if not dlq_ok:
+                # T-02: Never commit offset if BOTH Neo4j and DLQ failed — guarantee zero silent message loss!
+                logger.critical(
+                    f"[ZERO-LOSS GUARD] Refusing to commit offset {msg.offset} on {tp} for tx={tx_id}: "
+                    f"both Neo4j write and DLQ delivery failed."
+                )
+                record_worker_message("sync_worker", "blocked")
+                return MessageOutcome.BLOCKED
+            record_worker_dlq_message("sync_worker", "max_retries_exceeded")
+            record_worker_message("sync_worker", "dlq")
+            await consumer.commit({tp: msg.offset + 1})
+            return MessageOutcome.DLQ_COMMITTED
 
-    await consumer.commit({tp: msg.offset + 1})
-    return MessageOutcome.COMMITTED
+        record_worker_message("sync_worker", "committed")
+        await consumer.commit({tp: msg.offset + 1})
+        return MessageOutcome.COMMITTED
 
 
 async def _process_single_message(msg, tp, neo4j_driver, dlq_producer, consumer) -> bool:
@@ -511,19 +539,36 @@ async def main(shutdown_event: asyncio.Event | None = None):
     3. Attempts to connect to Redpanda and run the Kafka consumer.
     4. If Redpanda is unavailable, falls back to PostgreSQL polling.
     """
-    import contextlib
     import tempfile
 
     from services.worker_health import (
         clear_worker_ready,
         install_shutdown_signal_handlers,
         mark_worker_ready,
+        start_worker_metrics_server,
         touch_heartbeat,
     )
 
     standalone = shutdown_event is None
     if shutdown_event is None:
         shutdown_event = asyncio.Event()
+
+    metrics_srv = None
+    if standalone:
+        with contextlib.suppress(Exception):
+            from observability.logging import setup_json_logging as _setup_log
+
+            _setup_log(service_name="aml-sync-worker")
+        if "pytest" not in sys.modules and not os.getenv("PYTEST_CURRENT_TEST"):
+            with contextlib.suppress(Exception):
+                from observability.tracing import init_tracer
+
+                init_tracer(service_name="aml-sync-worker")
+        with contextlib.suppress(Exception):
+            from observability.error_tracking import init_error_tracking
+
+            init_error_tracking("aml-sync-worker")
+        metrics_srv = start_worker_metrics_server("sync_worker")
 
     heartbeat_path = os.getenv(
         "WORKER_HEARTBEAT_FILE",
@@ -617,8 +662,18 @@ async def main(shutdown_event: asyncio.Event | None = None):
         with contextlib.suppress(asyncio.CancelledError):
             await hb_task
         if standalone:
+            if metrics_srv is not None:
+                metrics_srv.stop()
             with contextlib.suppress(Exception):
                 await VaultSecretsLoader.shutdown()
+            with contextlib.suppress(Exception):
+                from observability.tracing import shutdown_tracer
+
+                shutdown_tracer()
+            with contextlib.suppress(Exception):
+                from observability.error_tracking import flush_error_tracking
+
+                flush_error_tracking()
             logger.info("AML Graph Sync Worker exited cleanly.")
 
 

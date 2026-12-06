@@ -108,8 +108,8 @@
       "type": "piechart",
       "targets": [
         {
-          "expr": "sum(increase(rules_triggered_total[1h])) by (rule_id)",
-          "legendFormat": "{{rule_id}}",
+          "expr": "sum(increase(rules_triggered_total[1h])) by (rule_name)",
+          "legendFormat": "{{rule_name}}",
           "refId": "A"
         }
       ]

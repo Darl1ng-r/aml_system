@@ -1,7 +1,25 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Prometheus Server Configuration (Multi-Service Scrape + SLO Rule Files)
+# ════════════════════════════════════════════════════════════════════════════
+# Runtime flags recommended in production Deployment/StatefulSet:
+#   --storage.tsdb.retention.time=30d
+#   --storage.tsdb.retention.size=50GB
+#   (Long-term 400d downsampled retention via Thanos / remote_write;
+#    see deployments/monitoring/log-retention-policy.yaml.)
+# In strict mTLS production clusters, set `scheme: https` with mounted cluster CA.
+# ════════════════════════════════════════════════════════════════════════════
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
   scrape_timeout: 10s
+  external_labels:
+    cluster: "aml-prod"
+    platform: "aml-sentinel"
+
+rule_files:
+  - "/etc/prometheus/rules/prometheus-recording-rules.yaml"
+  - "/etc/prometheus/rules/prometheus-rules.yaml"
+  - "/etc/prometheus/rules/prometheus-slo-rules.yaml"
 
 alerting:
   alertmanagers:
@@ -12,8 +30,13 @@ alerting:
 scrape_configs:
   - job_name: "aml-fastapi-app"
     metrics_path: "/metrics"
-    scheme: "http"
-    bearer_token_file: "/var/run/secrets/monitoring/metrics_secret"
+    scheme: "https"
+    tls_config:
+      ca_file: "/var/run/secrets/monitoring/ca.crt"
+      insecure_skip_verify: false
+    authorization:
+      type: "Bearer"
+      credentials_file: "/var/run/secrets/monitoring/metrics_secret"
     kubernetes_sd_configs:
       - role: pod
         namespaces:
@@ -31,6 +54,62 @@ scrape_configs:
         action: replace
         target_label: instance
 
+  - job_name: "aml-iam-service"
+    metrics_path: "/metrics"
+    scheme: "https"
+    tls_config:
+      ca_file: "/var/run/secrets/monitoring/ca.crt"
+      insecure_skip_verify: false
+    authorization:
+      type: "Bearer"
+      credentials_file: "/var/run/secrets/monitoring/metrics_secret"
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names:
+            - aml-system
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        action: keep
+        regex: aml-iam-service
+      - source_labels: [__meta_kubernetes_pod_ip]
+        action: replace
+        target_label: __address__
+        replacement: $1:8001
+      - source_labels: [__meta_kubernetes_pod_name]
+        action: replace
+        target_label: instance
+
+  - job_name: "aml-workers"
+    metrics_path: "/metrics"
+    scheme: "http"
+    authorization:
+      type: "Bearer"
+      credentials_file: "/var/run/secrets/monitoring/metrics_secret"
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names:
+            - aml-system
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        action: keep
+        regex: "true"
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        action: keep
+        regex: "aml-(outbox-relay|scoring-worker|job-worker|sync-worker)"
+      - source_labels: [__meta_kubernetes_pod_ip, __meta_kubernetes_pod_annotation_prometheus_io_port]
+        action: replace
+        regex: "([^:]+)(?::\\d+)?;(\\d+)"
+        replacement: "$1:$2"
+        target_label: __address__
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        action: replace
+        target_label: worker_app
+      - source_labels: [__meta_kubernetes_pod_name]
+        action: replace
+        target_label: instance
+
   - job_name: "postgres-exporter"
     scrape_interval: 15s
     static_configs:
@@ -38,6 +117,14 @@ scrape_configs:
         labels:
           tier: "database"
           service: "postgres"
+
+  - job_name: "pgbouncer-exporter"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["pgbouncer-exporter.monitoring.svc.cluster.local:9127"]
+        labels:
+          tier: "database"
+          service: "pgbouncer"
 
   - job_name: "redis-exporter"
     scrape_interval: 15s

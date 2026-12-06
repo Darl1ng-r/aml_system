@@ -28,6 +28,9 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
+access_logger = logging.getLogger("aml.access")
+
+_QUIET_ACCESS_PATHS = frozenset({"/health/live", "/health/liveness", "/metrics"})
 
 # ContextVar accessible from logging filters, services, etc.
 correlation_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
@@ -112,14 +115,50 @@ def _extract_header_from_scope(scope: Scope, target_name: bytes) -> str | None:
 class CorrelationIdMiddleware:
     """
     Pure-ASGI FastAPI / Starlette middleware that:
-    1. Reads ``X-Correlation-ID`` from the request (or generates a UUID4).
+    1. Reads ``X-Correlation-ID`` (falling back to validated ``X-Request-ID`` when absent,
+       or generating a UUID4).
     2. Stores ``correlation_id_var``, ``tenant_id_var``, and ``user_id_var`` in contextvars.
-    3. Echoes ``X-Correlation-ID`` back in response headers without buffering streams.
-    4. Records Prometheus HTTP request counts and latency metrics.
+    3. Echoes ``X-Correlation-ID`` and active ``X-Trace-ID`` (when an OTel span is active)
+       back in response headers without buffering streams.
+    4. Records Prometheus HTTP request counts/latency, rolling SLO/error-budget SLIs,
+       Sentry isolation-scope tags, and optional structured JSON access logs.
     """
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, service_name: str = "aml-api-engine") -> None:
         self.app = app
+        self.service_name = service_name
+
+    @staticmethod
+    def _emit_access_log(
+        method: str,
+        endpoint: str,
+        status_code: int,
+        duration_seconds: float,
+        response_bytes: int,
+    ) -> None:
+        try:
+            from config import settings
+
+            if not getattr(settings, "structured_access_logs_enabled", True):
+                return
+            duration_ms = round(duration_seconds * 1000.0, 2)
+            extra = {
+                "http_method": method,
+                "http_endpoint": endpoint,
+                "http_status": status_code,
+                "duration_ms": duration_ms,
+                "response_bytes": response_bytes,
+                "user_role": user_role_var.get(""),
+            }
+            msg = f"HTTP {method} {endpoint} -> {status_code} ({duration_ms:.2f}ms)"
+            if endpoint in _QUIET_ACCESS_PATHS and status_code < 400:
+                access_logger.debug(msg, extra=extra)
+            elif status_code >= 500:
+                access_logger.error(msg, extra=extra)
+            else:
+                access_logger.info(msg, extra=extra)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Structured access log skipped: %s", exc)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -127,6 +166,8 @@ class CorrelationIdMiddleware:
             return
 
         raw_cid = _extract_header_from_scope(scope, b"x-correlation-id")
+        if raw_cid is None:
+            raw_cid = _extract_header_from_scope(scope, b"x-request-id")
         cid = sanitize_correlation_id(raw_cid)
 
         # Security: Never trust raw unauthenticated X-Tenant-ID headers in log context.
@@ -137,26 +178,71 @@ class CorrelationIdMiddleware:
 
         t0 = time.monotonic()
         status_code = 500
+        response_bytes = 0
+
+        try:
+            from observability.error_tracking import bind_request_error_context
+
+            bind_request_error_context(
+                correlation_id=cid,
+                trace_id=get_current_trace_id(),
+                route=_normalize_scope_path(scope),
+            )
+        except Exception as scope_exc:  # noqa: BLE001
+            logger.debug("Error tracking scope bind skipped: %s", scope_exc)
 
         async def send_wrapper(message: Message) -> None:
-            nonlocal status_code
+            nonlocal status_code, response_bytes
             if message["type"] == "http.response.start":
                 status_code = int(message.get("status", 200))
                 headers = MutableHeaders(scope=message)
                 headers["X-Correlation-ID"] = cid
+                trace_id = get_current_trace_id()
+                if trace_id:
+                    headers["X-Trace-ID"] = trace_id
+            elif message["type"] == "http.response.body":
+                response_bytes += len(message.get("body") or b"")
             await send(message)
 
         try:
             await self.app(scope, receive, send_wrapper)
+        except Exception as exc:
+            try:
+                from observability.error_tracking import capture_exception_safe
+
+                capture_exception_safe(
+                    exc,
+                    service=self.service_name,
+                    context={"correlation_id": cid, "endpoint": _normalize_scope_path(scope)},
+                )
+            except Exception as cap_exc:  # noqa: BLE001
+                logger.debug("Error capture in middleware skipped: %s", cap_exc)
+            raise
         finally:
             duration = time.monotonic() - t0
             endpoint = _normalize_scope_path(scope)
             method = scope.get("method", "GET")
             try:
                 from observability.prometheus import record_http_request
+
                 record_http_request(method, endpoint, status_code, duration)
             except Exception as metric_exc:  # noqa: BLE001
                 logger.debug("HTTP request metric recording skipped: %s", metric_exc)
+            try:
+                from observability.slo import slo_tracker
+
+                slo_tracker.record_request(endpoint, status_code, duration)
+            except Exception as slo_exc:  # noqa: BLE001
+                logger.debug("SLO tracker recording skipped: %s", slo_exc)
+            try:
+                tid_ctx = tenant_id_var.get("")
+                if tid_ctx:
+                    from observability.error_tracking import bind_request_error_context
+
+                    bind_request_error_context(tenant_id=tid_ctx, route=endpoint)
+            except Exception as scope_exc:  # noqa: BLE001
+                logger.debug("Post-auth error tracking scope update skipped: %s", scope_exc)
+            self._emit_access_log(method, endpoint, status_code, duration, response_bytes)
             correlation_id_var.reset(tok_cid)
             tenant_id_var.reset(tok_tid)
             user_id_var.reset(tok_uid)
@@ -168,7 +254,10 @@ class CorrelationIdMiddleware:
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         """Backward-compatible helper for unit tests invoking `.dispatch()` directly."""
-        cid = sanitize_correlation_id(request.headers.get("x-correlation-id"))
+        raw_cid = request.headers.get("x-correlation-id")
+        if raw_cid is None:
+            raw_cid = request.headers.get("x-request-id")
+        cid = sanitize_correlation_id(raw_cid)
         correlation_id_var.set(cid)
         tenant_id_var.set("")
         user_id_var.set("")
@@ -179,17 +268,28 @@ class CorrelationIdMiddleware:
             duration = time.monotonic() - t0
             endpoint = normalize_metric_path(request)
             response.headers["X-Correlation-ID"] = cid
+            trace_id = get_current_trace_id()
+            if trace_id:
+                response.headers["X-Trace-ID"] = trace_id
             try:
                 from observability.prometheus import record_http_request
+
                 record_http_request(request.method, endpoint, response.status_code, duration)
             except Exception as metric_exc:  # noqa: BLE001
                 logger.debug("HTTP request metric recording skipped: %s", metric_exc)
+            try:
+                from observability.slo import slo_tracker
+
+                slo_tracker.record_request(endpoint, response.status_code, duration)
+            except Exception as slo_exc:  # noqa: BLE001
+                logger.debug("SLO tracker recording skipped: %s", slo_exc)
             return response
         except Exception:
             duration = time.monotonic() - t0
             endpoint = normalize_metric_path(request)
             try:
                 from observability.prometheus import record_http_request
+
                 record_http_request(request.method, endpoint, 500, duration)
             except Exception as metric_exc:  # noqa: BLE001
                 logger.debug("HTTP error metric recording skipped: %s", metric_exc)

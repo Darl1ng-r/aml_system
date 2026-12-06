@@ -39,13 +39,15 @@ async def _heartbeat_loop(shutdown_event: asyncio.Event) -> None:
     from services.worker_health import touch_heartbeat
 
     while not shutdown_event.is_set():
-        await asyncio.to_thread(touch_heartbeat, HEARTBEAT_FILE)
+        await asyncio.to_thread(touch_heartbeat, HEARTBEAT_FILE, worker_name="outbox_relay")
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(shutdown_event.wait(), timeout=15.0)
 
 
 async def run_worker() -> None:
-    setup_json_logging(level=logging.INFO)
+    setup_json_logging(service_name="aml-outbox-relay")
+    from observability.error_tracking import flush_error_tracking, init_error_tracking
+    from observability.tracing import init_tracer, shutdown_tracer
     from services.http_client import close_http_client
     from services.redpanda import close_producer
     from services.vault_loader import VaultSecretsLoader
@@ -53,8 +55,15 @@ async def run_worker() -> None:
         clear_worker_ready,
         install_shutdown_signal_handlers,
         mark_worker_ready,
+        start_worker_metrics_server,
         touch_heartbeat,
     )
+
+    if "pytest" not in sys.modules and not os.getenv("PYTEST_CURRENT_TEST"):
+        with contextlib.suppress(Exception):
+            init_tracer(service_name="aml-outbox-relay")
+    init_error_tracking("aml-outbox-relay")
+    metrics_srv = start_worker_metrics_server("outbox_relay")
 
     await VaultSecretsLoader.bootstrap()
 
@@ -75,7 +84,7 @@ async def run_worker() -> None:
         worker_logger=logger,
         worker_name="outbox_relay",
     )
-    await asyncio.to_thread(touch_heartbeat, HEARTBEAT_FILE)
+    await asyncio.to_thread(touch_heartbeat, HEARTBEAT_FILE, worker_name="outbox_relay")
     await asyncio.to_thread(mark_worker_ready, READY_FILE)
 
     hb_task = asyncio.create_task(_heartbeat_loop(shutdown_event))
@@ -90,11 +99,15 @@ async def run_worker() -> None:
         clear_worker_ready(READY_FILE)
         shutdown_event.set()
         hb_task.cancel()
+        if metrics_srv is not None:
+            metrics_srv.stop()
         for closer in (close_producer, close_http_client, close_db_pool, VaultSecretsLoader.shutdown):
             try:
                 await closer()
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Shutdown hook warning: %s", exc)
+        shutdown_tracer()
+        flush_error_tracking()
         logger.info("Dedicated Outbox Relay Worker exited cleanly.")
 
 

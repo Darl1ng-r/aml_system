@@ -1,0 +1,137 @@
+# ════════════════════════════════════════════════════════════════════════════
+# AML Sentinel — Multi-Tier Log, Telemetry & WORM Audit Retention Policy
+# ════════════════════════════════════════════════════════════════════════════
+# Regulatory alignment:
+#   - Bank Secrecy Act (BSA) 31 CFR § 1010.430: minimum 5-year (1825d) retention
+#   - EU AMLD6 (Directive 2024/1640): minimum 5-year immutable audit trail
+#   - FFIEC IT Examination Handbook: tamper-evident SIEM & log lifecycle controls
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aml-log-retention-policy
+  namespace: aml-system
+  labels:
+    app.kubernetes.io/name: aml-platform
+    app.kubernetes.io/component: observability-retention
+data:
+  policy-summary.yaml: |
+    schema_version: "1.0"
+    regulatory_basis:
+      - "BSA 31 CFR 1010.430 (5-year immutable retention)"
+      - "EU AMLD6 (5-year immutable audit records)"
+      - "FFIEC Information Security & Audit Trail Controls"
+    tiers:
+      debug_and_access_logs:
+        retention_days: 30
+        store: loki
+        selector: '{logger="aml.access"} or {level="DEBUG"}'
+      application_json_logs:
+        retention_days: 90
+        store: loki
+        selector: '{namespace="aml-system", audit_event!="true"}'
+      security_and_auth_logs:
+        retention_days: 365
+        store: loki
+        selector: '{service="aml-iam-service"} or {tier="security"}'
+      metrics_tsdb_hot:
+        retention_days: 30
+        max_size_gb: 50
+        store: prometheus
+      metrics_long_term:
+        retention_days: 400
+        store: thanos_object_storage
+        downsampling: "5m after 30d, 1h after 90d"
+      audit_log_worm_online:
+        retention_days: 365
+        store: postgresql_partitioned_worm
+        table: audit_log
+      audit_log_worm_archive:
+        retention_days: 1825
+        store: s3_object_lock
+        object_lock_mode: COMPLIANCE
+        checksum_algorithm: SHA-256
+        archiver_script: scripts/export_audit_archive.py
+
+  loki-retention.yaml: |
+    compactor:
+      working_directory: /var/loki/compactor
+      retention_enabled: true
+      retention_delete_delay: 2h
+      retention_delete_worker_count: 150
+      delete_request_store: s3
+    limits_config:
+      retention_period: 2160h # 90d default for application JSON logs
+      retention_stream:
+        - selector: '{namespace="aml-system", logger="aml.access"}'
+          priority: 1
+          period: 720h # 30d HTTP access logs
+        - selector: '{namespace="aml-system", level="DEBUG"}'
+          priority: 1
+          period: 720h # 30d debug logs
+        - selector: '{namespace="aml-system", service="aml-iam-service"}'
+          priority: 2
+          period: 8760h # 365d IAM & authentication logs
+        - selector: '{namespace="aml-system", audit_event="true"}'
+          priority: 3
+          period: 43800h # 1825d (5 years) BSA/AMLD6 audit log mirror
+
+  elasticsearch-ilm-policy.json: |
+    {
+      "policy": {
+        "phases": {
+          "hot": {
+            "min_age": "0ms",
+            "actions": {
+              "rollover": { "max_age": "7d", "max_primary_shard_size": "30gb" },
+              "set_priority": { "priority": 100 }
+            }
+          },
+          "warm": {
+            "min_age": "30d",
+            "actions": {
+              "shrink": { "number_of_shards": 1 },
+              "forcemerge": { "max_num_segments": 1 },
+              "readonly": {},
+              "set_priority": { "priority": 50 }
+            }
+          },
+          "cold": {
+            "min_age": "90d",
+            "actions": {
+              "searchable_snapshot": { "snapshot_repository": "aml-logs-s3-repo" },
+              "set_priority": { "priority": 0 }
+            }
+          },
+          "delete": {
+            "min_age": "365d",
+            "actions": { "delete": {} }
+          }
+        }
+      }
+    }
+
+  s3-audit-worm-lifecycle.json: |
+    {
+      "BucketObjectLockEnabled": true,
+      "DefaultRetention": {
+        "Mode": "COMPLIANCE",
+        "Days": 1825
+      },
+      "ServerSideEncryption": {
+        "SSEAlgorithm": "aws:kms",
+        "BucketKeyEnabled": true
+      },
+      "Rules": [
+        {
+          "ID": "aml-audit-worm-glacier-transition",
+          "Status": "Enabled",
+          "Filter": { "Prefix": "audit-archives/" },
+          "Transitions": [
+            { "Days": 90, "StorageClass": "STANDARD_IA" },
+            { "Days": 365, "StorageClass": "GLACIER_IR" }
+          ],
+          "Expiration": { "Days": 1825 }
+        }
+      ]
+    }

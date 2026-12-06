@@ -154,9 +154,13 @@ async def verify_audit_hash_chain(
             read_conn_factory=get_async_db_read_conn,
         )
         if not rows:
+            from observability.prometheus import set_audit_chain_valid
+
+            set_audit_chain_valid(str(tenant_id), True)
             return {
                 "status": "VALID",
                 "verified_records": 0,
+                "hash_versions": {"v1": 0, "v2": 0},
                 "genesis_hash": "GENESIS_EMPTY_CHAIN_00000000000000000000000000000000",
                 "chain_head": "GENESIS_EMPTY_CHAIN_00000000000000000000000000000000",
                 "tampered": False,
@@ -168,12 +172,18 @@ async def verify_audit_hash_chain(
         if truncated:
             rows = rows[:5000]
 
-        from services.audit import GENESIS_AUDIT_HASH, compute_audit_record_hash
+        from observability.prometheus import set_audit_chain_valid
+        from services.audit import (
+            GENESIS_AUDIT_HASH,
+            compute_audit_record_hash,
+            compute_audit_record_hash_v2,
+        )
 
         prev_hash = GENESIS_AUDIT_HASH
         genesis_hash = prev_hash
         persisted_hash_count = 0
         unhashed_records = 0
+        hash_versions = {"v1": 0, "v2": 0}
 
         for r in rows:
             stored_prev = r.get("prev_hash", None)
@@ -192,20 +202,41 @@ async def verify_audit_hash_chain(
                 except (json.JSONDecodeError, TypeError, ValueError):
                     logger.debug("Audit record %s details is non-JSON string; hashing raw string", r["id"])
             created_iso = r["created_at"].isoformat() if r["created_at"] else ""
-            expected_hash = compute_audit_record_hash(
-                prev_hash=prev_hash,
-                created_at_iso=created_iso,
-                actor_id=r["actor_id"],
-                action=r["action"],
-                resource_type=r["resource_type"],
-                resource_id=r["resource_id"],
-                details=raw_details,
-            )
+            is_v2 = isinstance(raw_details, dict) and raw_details.get("_hv") == 2
+            if is_v2:
+                hash_versions["v2"] += 1
+                row_tenant = r.get("tenant_id")
+                expected_hash = compute_audit_record_hash_v2(
+                    prev_hash=prev_hash,
+                    created_at_iso=created_iso,
+                    tenant_id=str(row_tenant) if row_tenant is not None else str(tenant_id),
+                    actor_id=r["actor_id"],
+                    actor_role=r.get("actor_role", ""),
+                    action=r["action"],
+                    resource_type=r["resource_type"],
+                    resource_id=r["resource_id"],
+                    before_state=r.get("before_state"),
+                    after_state=r.get("after_state"),
+                    details=raw_details,
+                )
+            else:
+                hash_versions["v1"] += 1
+                expected_hash = compute_audit_record_hash(
+                    prev_hash=prev_hash,
+                    created_at_iso=created_iso,
+                    actor_id=r["actor_id"],
+                    action=r["action"],
+                    resource_type=r["resource_type"],
+                    resource_id=r["resource_id"],
+                    details=raw_details,
+                )
 
             if stored_prev is not None and stored_prev != prev_hash:
+                set_audit_chain_valid(str(tenant_id), False)
                 return {
                     "status": "TAMPERED",
                     "verified_records": len(rows),
+                    "hash_versions": hash_versions,
                     "genesis_hash": genesis_hash,
                     "chain_head": prev_hash,
                     "tampered": True,
@@ -216,24 +247,32 @@ async def verify_audit_hash_chain(
             if stored_hash is not None:
                 persisted_hash_count += 1
                 if stored_hash != expected_hash:
+                    set_audit_chain_valid(str(tenant_id), False)
                     return {
                         "status": "TAMPERED",
                         "verified_records": len(rows),
+                        "hash_versions": hash_versions,
                         "genesis_hash": genesis_hash,
                         "chain_head": prev_hash,
                         "tampered": True,
                         "tampered_record_id": str(r["id"]),
-                        "reason": "Stored SHA-256 record_hash mismatch",
+                        "reason": (
+                            "Stored SHA-256 v2 record_hash mismatch"
+                            if is_v2
+                            else "Stored SHA-256 record_hash mismatch"
+                        ),
                         "verified_at": datetime.now(UTC).isoformat(),
                     }
             prev_hash = expected_hash
 
+        set_audit_chain_valid(str(tenant_id), True)
         return {
             "status": "PARTIAL_VALID" if truncated else "VALID",
             "verified_records": len(rows),
             "truncated": truncated,
             "persisted_hashes_verified": persisted_hash_count,
             "unhashed_legacy_records": unhashed_records,
+            "hash_versions": hash_versions,
             "genesis_hash": genesis_hash,
             "chain_head": prev_hash,
             "tampered": False,

@@ -1,5 +1,4 @@
 import asyncio
-import hmac
 import json
 import logging
 import os
@@ -59,7 +58,7 @@ from services.csrf import CSRFProtectionMiddleware
 from services.trusted_proxy import TrustedProxyMiddleware
 
 # ── Structured JSON logging (called early; re-applied after Alembic in startup) ──
-setup_json_logging(level=logging.INFO)
+setup_json_logging(service_name="aml-api-engine")
 logger = logging.getLogger(__name__)
 
 MIME_TEXT_HTML = "text/html"
@@ -104,22 +103,13 @@ def _init_observability(app_instance: FastAPI) -> None:
         except Exception as e:  # noqa: BLE001
             logger.warning(f"OpenTelemetry init skipped (non-fatal): {e}")
 
-    # 0d. Initialise Sentry error tracking with mandatory PII/SAR before_send scrubber
-    if getattr(settings, "sentry_dsn", None):
-        try:
-            import sentry_sdk
+    # 0d. Initialise Sentry error tracking with mandatory PII/SAR before_send & before_breadcrumb scrubbers
+    try:
+        from observability.error_tracking import init_error_tracking
 
-            from observability.logging import sentry_before_send_scrubber
-            sentry_sdk.init(
-                dsn=settings.sentry_dsn,
-                environment=settings.environment,
-                traces_sample_rate=settings.sentry_traces_sample_rate,
-                send_default_pii=False,
-                before_send=sentry_before_send_scrubber,
-            )
-            logger.info("Sentry APM & error tracking initialized (PII scrubbing enabled).")
-        except Exception as e:  # noqa: BLE001
-            logger.warning(f"Sentry init skipped (non-fatal): {e}")
+        init_error_tracking("aml-api-engine")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Sentry init skipped (non-fatal): {e}")
 
 
 async def _init_postgres_and_migrations(allow_offline: bool) -> bool:
@@ -141,7 +131,7 @@ async def _init_postgres_and_migrations(allow_offline: bool) -> bool:
             from alembic.config import Config as AlembicConfig
             alembic_cfg = AlembicConfig("alembic.ini")
             await asyncio.to_thread(alembic_command.upgrade, alembic_cfg, "head")
-            setup_json_logging(level=logging.INFO)
+            setup_json_logging(service_name="aml-api-engine")
             logger.info("Alembic database migrations applied successfully.")
         except Exception as e:
             logger.critical(f"CRITICAL: Alembic migration failed: {e}")
@@ -333,15 +323,19 @@ async def shutdown_db_clients():
     except Exception as e:  # noqa: BLE001
         logger.debug("Vault lease renewal shutdown warning: %s", e)
 
-    # Shutdown OpenTelemetry tracer
+    # Shutdown OpenTelemetry tracer & flush Sentry error tracking
     try:
-        from opentelemetry import trace
-        provider = trace.get_tracer_provider()
-        shutdown_fn = getattr(provider, "shutdown", None)
-        if callable(shutdown_fn):
-            shutdown_fn()
+        from observability.tracing import shutdown_tracer
+
+        shutdown_tracer()
     except Exception as e:  # noqa: BLE001
         logger.debug("OpenTelemetry tracer shutdown warning: %s", e)
+    try:
+        from observability.error_tracking import flush_error_tracking
+
+        flush_error_tracking()
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Sentry flush warning: %s", e)
 
 
 _outbox_shutdown_event = asyncio.Event()
@@ -627,23 +621,15 @@ def prometheus_metrics(
     _rate_limit=Depends(RateLimiter(limit=120, window=60, ip_only=True)),
 ):
     """Exposes internal compliance, SLO, and performance metrics in Prometheus exposition format."""
-    metrics_secret = getattr(settings, "metrics_secret", "") or os.getenv("METRICS_SECRET", "")
-    is_hardened_now = getattr(settings, "is_hardened", settings.is_production)
-    # PRR: Fail-closed in production & staging or whenever METRICS_SECRET is configured
-    if is_hardened_now or metrics_secret:
-        token = None
-        if authorization and authorization.startswith("Bearer "):
-            token = authorization[7:].strip()
-        elif x_metrics_token:
-            token = x_metrics_token.strip()
-        if not metrics_secret or not token or not hmac.compare_digest(token, metrics_secret):
-            raise HTTPException(
-                status_code=401,
-                detail="Unauthorized metrics scrape access.",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+    from observability.prometheus import generate_metrics_text, verify_metrics_scrape_auth
 
-    from observability.prometheus import generate_metrics_text
+    if not verify_metrics_scrape_auth(authorization, x_metrics_token):
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized metrics scrape access.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     return Response(
         content=generate_metrics_text(),
         media_type="text/plain; version=0.0.4; charset=utf-8"
@@ -939,6 +925,16 @@ async def global_exception_handler(request: Request, exc: Exception):
         exc_info=exc,
         extra={"correlation_id": correlation_id, "trace_id": trace_id}
     )
+    try:
+        from observability.error_tracking import capture_exception_safe
+
+        capture_exception_safe(
+            exc,
+            service="aml-api-engine",
+            context={"correlation_id": correlation_id, "trace_id": trace_id, "path": request.url.path},
+        )
+    except Exception as cap_exc:  # noqa: BLE001
+        logger.debug("Error tracking capture skipped: %s", cap_exc)
     accept = request.headers.get("accept", "")
     if MIME_TEXT_HTML in accept and os.path.exists("static/500.html"):
         err_headers = {"X-Correlation-ID": correlation_id}

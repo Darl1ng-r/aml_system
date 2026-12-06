@@ -653,13 +653,13 @@ async def close_http_client() -> None:
 
 
 def _inject_trace_headers(headers: dict[str, str] | None) -> dict[str, str]:
-    merged = dict(headers or {})
     try:
-        from opentelemetry.propagate import inject
-        inject(merged)
+        from observability.tracing import inject_trace_and_correlation_headers
+
+        return inject_trace_and_correlation_headers(headers)
     except Exception as exc:  # noqa: BLE001
-        logger.debug("Trace header injection skipped: %s", exc)
-    return merged
+        logger.debug("Trace/correlation header injection skipped: %s", exc)
+        return dict(headers or {})
 
 
 def is_outbound_egress_allowed(target: str) -> bool:

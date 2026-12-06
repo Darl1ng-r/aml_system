@@ -22,7 +22,18 @@ SLA_HOURS_BY_THREAT = {
     "HIGH": 72,
     "MEDIUM": 168,
 }
+BSA_SAR_STATUTORY_DAYS = 30
 DEDUP_WINDOW_HOURS = 12
+
+_last_sla_sweep_by_tenant: dict[str, dict[str, Any]] = {}
+
+
+def get_last_sla_sweep_summary(tenant_id: str | uuid.UUID | None = None) -> dict[str, Any] | None:
+    """Returns the most recent cached compliance SLA sweep summary scoped strictly to `tenant_id`."""
+    if not tenant_id:
+        return None
+    snap = _last_sla_sweep_by_tenant.get(str(tenant_id))
+    return dict(snap) if snap is not None else None
 
 
 async def create_notification(
@@ -162,6 +173,7 @@ async def run_sla_escalation_sweep(
         LIMIT 50;
         """
     )
+    min_sar_days_remaining: int | None = None
     now_utc = datetime.now(UTC)
     for s in (urgent_sars or []):
         sid = str(s["id"])
@@ -169,6 +181,8 @@ async def run_sla_escalation_sweep(
         if dl.tzinfo is None:
             dl = dl.replace(tzinfo=UTC)
         days_left = int((dl - now_utc).total_seconds() // 86400)
+        if min_sar_days_remaining is None or days_left < min_sar_days_remaining:
+            min_sar_days_remaining = days_left
         is_overdue = days_left < 0
         title = (
             f"OVERDUE BSA SAR Filing ({abs(days_left)}d past deadline)"
@@ -190,6 +204,15 @@ async def run_sla_escalation_sweep(
         if nid:
             sar_escalations += 1
             created_ids.append(nid)
+            try:
+                from observability.prometheus import record_sla_breach
+
+                record_sla_breach(
+                    "sar_deadline",
+                    "CRITICAL" if is_overdue or days_left <= 2 else "WARNING",
+                )
+            except Exception as metric_exc:  # noqa: BLE001
+                logger.debug("SAR SLA metric increment skipped: %s", metric_exc)
             await enqueue_webhook_event_tx(
                 conn=conn,
                 tenant_id=str(tenant_uuid),
@@ -203,10 +226,37 @@ async def run_sla_escalation_sweep(
                 },
             )
 
-    return {
+    active_alert_breaches = len(breached_alerts or [])
+    active_sar_urgent = len(urgent_sars or [])
+    try:
+        from observability.prometheus import (
+            record_sla_breach,
+            set_sar_deadline_days_remaining_min,
+            set_sla_active_breaches,
+        )
+
+        set_sla_active_breaches("alert_triage", active_alert_breaches)
+        set_sla_active_breaches("sar_deadline", active_sar_urgent)
+        if min_sar_days_remaining is not None:
+            set_sar_deadline_days_remaining_min(float(min_sar_days_remaining))
+        if alert_escalations > 0:
+            record_sla_breach("alert_triage", "ESCALATED", count=alert_escalations)
+    except Exception as metric_exc:  # noqa: BLE001
+        logger.debug("SLA gauge update skipped: %s", metric_exc)
+
+    summary = {
         "checked_at": now_utc.isoformat(),
         "alert_sla_escalations": alert_escalations,
         "sar_deadline_escalations": sar_escalations,
+        "active_alert_breaches": active_alert_breaches,
+        "active_urgent_sars": active_sar_urgent,
+        "min_sar_days_remaining": min_sar_days_remaining,
         "total_notifications_created": len(created_ids),
         "notification_ids": created_ids,
     }
+    if len(_last_sla_sweep_by_tenant) > 512:
+        _last_sla_sweep_by_tenant.clear()
+    _last_sla_sweep_by_tenant[str(tenant_uuid)] = {
+        k: v for k, v in summary.items() if k != "notification_ids"
+    }
+    return summary

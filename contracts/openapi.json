@@ -10360,6 +10360,31 @@
         ]
       }
     },
+    "/api/v1/health/slo": {
+      "get": {
+        "description": "Returns live rolling platform availability/latency SLOs, 30-day error-budget\nremaining ratio, multi-window burn rates, release-freeze policy, and\ntenant-scoped compliance alert / BSA 30-day SAR SLA posture.",
+        "operationId": "get_slo_and_sla_posture_api_v1_health_slo_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Platform SLO, Error Budget & Compliance SLA Posture",
+        "tags": [
+          "Health"
+        ]
+      }
+    },
     "/api/v1/health/system": {
       "get": {
         "description": "Exposes institutional component health, pool utilization, and latencies.",

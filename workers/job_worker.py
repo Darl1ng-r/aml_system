@@ -10,11 +10,13 @@ commit offsets when both execution and DLQ publishing fail (zero-loss guarantee)
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import sys
 import tempfile
+import time
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -88,9 +90,20 @@ def _decode_job_payload(raw_value: Any) -> tuple[dict | None, str | None]:
 async def process_job_message_with_outcome(msg, tp, dlq_producer, consumer) -> MessageOutcome:
     """
     Executes one Kafka job message with safe per-message JSON decode, bounded retries,
-    DLQ fallback, and manual offset commit. Returns 3-state `MessageOutcome` so the
-    partition loop seeks and breaks on `BLOCKED` (true zero-loss guarantee).
+    DLQ fallback, distributed trace + correlation-ID parenting, and manual offset commit.
+    Returns 3-state `MessageOutcome` so the partition loop seeks and breaks on `BLOCKED`
+    (true zero-loss guarantee).
     """
+    from observability.error_tracking import capture_exception_safe
+    from observability.prometheus import (
+        record_worker_batch_duration,
+        record_worker_dlq_message,
+        record_worker_message,
+    )
+    from observability.tracing import bind_message_trace_context
+
+    t0 = time.monotonic()
+    msg_headers = getattr(msg, "headers", None)
     source_topic = getattr(tp, "topic", JOBS_EXPORTS_TOPIC)
     payload, decode_err = _decode_job_payload(msg.value)
     if decode_err or payload is None:
@@ -103,59 +116,89 @@ async def process_job_message_with_outcome(msg, tp, dlq_producer, consumer) -> M
         dlq_ok = await send_job_to_dlq(
             dlq_producer, source_topic, {"job_id": "poison_pill", "raw_payload": raw_repr}, decode_err or "Malformed payload"
         )
+        record_worker_batch_duration("job_worker", time.monotonic() - t0)
         if not dlq_ok:
+            record_worker_message("job_worker", "blocked")
             return MessageOutcome.BLOCKED
+        record_worker_dlq_message("job_worker", "poison_pill")
+        record_worker_message("job_worker", "dlq")
         await consumer.commit({tp: msg.offset + 1})
         return MessageOutcome.DLQ_COMMITTED
 
     job_id = payload.get("job_id", "unknown")
     tenant_id = payload.get("tenant_id")
     last_error = "Unknown async job error"
+    last_exc: Exception | None = None
 
-    for attempt in range(1, MAX_RETRY_ATTEMPTS + 1):
-        try:
-            await execute_async_job(payload)
-            await consumer.commit({tp: msg.offset + 1})
-            return MessageOutcome.COMMITTED
-        except Exception as exc:  # noqa: BLE001
-            last_error = f"{type(exc).__name__}: {exc}"
-            logger.warning(
-                "[JOB RETRY %d/%d] job=%s failed: %s",
-                attempt,
-                MAX_RETRY_ATTEMPTS,
+    with bind_message_trace_context(
+        msg_headers,
+        payload=payload,
+        span_name="job_worker.process_message",
+        attributes={
+            "job.id": str(job_id),
+            "job.type": str(payload.get("job_type") or ""),
+            "kafka.topic": str(source_topic),
+        },
+        tenant_id=str(tenant_id) if tenant_id else None,
+        tracer_name="aml.job_worker",
+    ):
+        for attempt in range(1, MAX_RETRY_ATTEMPTS + 1):
+            try:
+                await execute_async_job(payload)
+                await consumer.commit({tp: msg.offset + 1})
+                record_worker_batch_duration("job_worker", time.monotonic() - t0)
+                record_worker_message("job_worker", "committed")
+                return MessageOutcome.COMMITTED
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                last_error = f"{type(exc).__name__}: {exc}"
+                logger.warning(
+                    "[JOB RETRY %d/%d] job=%s failed: %s",
+                    attempt,
+                    MAX_RETRY_ATTEMPTS,
+                    job_id,
+                    last_error,
+                )
+                if attempt < MAX_RETRY_ATTEMPTS:
+                    from services.http_client import full_jitter_backoff
+
+                    await asyncio.sleep(full_jitter_backoff(0.5, attempt - 1, cap=10.0))
+
+        logger.error("[JOB PERMANENT FAILURE] job=%s after %d attempts; routing to DLQ.", job_id, MAX_RETRY_ATTEMPTS)
+        if last_exc is not None:
+            capture_exception_safe(
+                last_exc,
+                service="aml-job-worker",
+                context={"job_id": str(job_id), "topic": str(source_topic)},
+            )
+        dlq_ok = await send_job_to_dlq(dlq_producer, source_topic, payload, last_error)
+        record_worker_batch_duration("job_worker", time.monotonic() - t0)
+        if not dlq_ok:
+            logger.critical(
+                "[ZERO-LOSS GUARD] Refusing to commit offset %s on %s for job=%s: both execution and DLQ failed.",
+                msg.offset,
+                tp,
                 job_id,
-                last_error,
             )
-            if attempt < MAX_RETRY_ATTEMPTS:
-                from services.http_client import full_jitter_backoff
+            record_worker_message("job_worker", "blocked")
+            return MessageOutcome.BLOCKED
 
-                await asyncio.sleep(full_jitter_backoff(0.5, attempt - 1, cap=10.0))
+        record_worker_dlq_message("job_worker", "max_retries_exceeded")
+        record_worker_message("job_worker", "dlq")
+        if tenant_id and job_id != "unknown":
+            try:
+                await fail_async_job_repo(
+                    tenant_id=str(tenant_id),
+                    job_id=uuid.UUID(str(job_id)),
+                    error_message=last_error,
+                    dead_lettered=True,
+                    increment_retry=False,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Could not update DEAD_LETTERED status for job=%s: %s", job_id, exc)
 
-    logger.error("[JOB PERMANENT FAILURE] job=%s after %d attempts; routing to DLQ.", job_id, MAX_RETRY_ATTEMPTS)
-    dlq_ok = await send_job_to_dlq(dlq_producer, source_topic, payload, last_error)
-    if not dlq_ok:
-        logger.critical(
-            "[ZERO-LOSS GUARD] Refusing to commit offset %s on %s for job=%s: both execution and DLQ failed.",
-            msg.offset,
-            tp,
-            job_id,
-        )
-        return MessageOutcome.BLOCKED
-
-    if tenant_id and job_id != "unknown":
-        try:
-            await fail_async_job_repo(
-                tenant_id=str(tenant_id),
-                job_id=uuid.UUID(str(job_id)),
-                error_message=last_error,
-                dead_lettered=True,
-                increment_retry=False,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Could not update DEAD_LETTERED status for job=%s: %s", job_id, exc)
-
-    await consumer.commit({tp: msg.offset + 1})
-    return MessageOutcome.DLQ_COMMITTED
+        await consumer.commit({tp: msg.offset + 1})
+        return MessageOutcome.DLQ_COMMITTED
 
 
 async def process_job_message(msg, tp, dlq_producer, consumer) -> bool:
@@ -183,12 +226,19 @@ async def process_job_partition_batch(batch: dict, dlq_producer, consumer) -> di
 
 async def main() -> None:
 
-    setup_json_logging(level=logging.INFO)
+    setup_json_logging(service_name="aml-job-worker")
     logger.info("Starting AML Async Export & Notification Job Worker...")
+    from observability.error_tracking import flush_error_tracking, init_error_tracking
+    from observability.tracing import init_tracer, shutdown_tracer
     from services.compute_executor import shutdown_compute_executors
     from services.http_client import close_http_client
     from services.redpanda import build_kafka_security_kwargs
     from services.vault_loader import VaultSecretsLoader
+
+    if "pytest" not in sys.modules and not os.getenv("PYTEST_CURRENT_TEST"):
+        with contextlib.suppress(Exception):
+            init_tracer(service_name="aml-job-worker")
+    init_error_tracking("aml-job-worker")
 
     await VaultSecretsLoader.bootstrap()
     await init_db_pool()
@@ -197,8 +247,11 @@ async def main() -> None:
         clear_worker_ready,
         install_shutdown_signal_handlers,
         mark_worker_ready,
+        start_worker_metrics_server,
         touch_heartbeat,
     )
+
+    metrics_srv = start_worker_metrics_server("job_worker")
 
     heartbeat_path = os.getenv(
         "WORKER_HEARTBEAT_FILE",
@@ -281,11 +334,15 @@ async def main() -> None:
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Job worker DLQ producer stop warning: %s", exc)
         shutdown_compute_executors(wait=False)
+        if metrics_srv is not None:
+            metrics_srv.stop()
         for closer in (close_http_client, close_db_pool, VaultSecretsLoader.shutdown):
             try:
                 await closer()
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Shutdown hook warning: %s", exc)
+        shutdown_tracer()
+        flush_error_tracking()
         logger.info("AML Async Job Worker stopped cleanly.")
 
 

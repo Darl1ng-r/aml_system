@@ -19,7 +19,9 @@ Provides standard Prometheus metrics tracking for compliance, SLOs, and alerting
 Supports shared-memory multi-process mode via PROMETHEUS_MULTIPROC_DIR.
 """
 
+import hmac
 import os
+import time
 from typing import cast
 
 from prometheus_client import (
@@ -297,6 +299,74 @@ db_query_duration_seconds = _get_or_create_histogram(
     buckets=(0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 15.0),
 )
 
+# ── Section 8: Worker, Error Tracking, Compliance SLA, Audit & SLO Metrics ───
+
+aml_worker_messages_processed_total = _get_or_create_counter(
+    "aml_worker_messages_processed_total",
+    "Total background worker messages/jobs processed by worker and outcome.",
+    ["worker", "outcome"],
+)
+
+aml_worker_batch_duration_seconds = _get_or_create_histogram(
+    "aml_worker_batch_duration_seconds",
+    "Background worker batch or message execution duration in seconds.",
+    ["worker"],
+    buckets=DURATION_BUCKETS,
+)
+
+aml_worker_dlq_messages_total = _get_or_create_counter(
+    "aml_worker_dlq_messages_total",
+    "Total background worker messages routed to dead-letter handling by worker and reason.",
+    ["worker", "reason"],
+)
+
+aml_worker_last_heartbeat_timestamp_seconds = _get_or_create_gauge(
+    "aml_worker_last_heartbeat_timestamp_seconds",
+    "Unix epoch timestamp of the most recent background worker heartbeat tick.",
+    ["worker"],
+)
+
+aml_unhandled_exceptions_total = _get_or_create_counter(
+    "aml_unhandled_exceptions_total",
+    "Total unhandled exceptions captured across API, IAM, and background workers.",
+    ["service", "exception_type"],
+)
+
+aml_sla_breaches_total = _get_or_create_counter(
+    "aml_sla_breaches_total",
+    "Total compliance SLA escalations emitted by category and severity.",
+    ["category", "severity"],
+)
+
+aml_sla_active_breaches = _get_or_create_gauge(
+    "aml_sla_active_breaches",
+    "Active unresolved compliance SLA breaches observed on the most recent sweep.",
+    ["category"],
+)
+
+aml_sar_deadline_days_remaining_min = _get_or_create_gauge(
+    "aml_sar_deadline_days_remaining_min",
+    "Minimum remaining days until the 30-day BSA SAR filing deadline across active drafts.",
+)
+
+aml_audit_chain_valid = _get_or_create_gauge(
+    "aml_audit_chain_valid",
+    "Cryptographic audit_log SHA-256 hash chain verification result (1=valid, 0=tampered).",
+    ["tenant_scope"],
+)
+
+aml_slo_error_budget_remaining_ratio = _get_or_create_gauge(
+    "aml_slo_error_budget_remaining_ratio",
+    "Projected 30-day SLO error budget remaining ratio (1.0=full budget, 0.0=exhausted).",
+    ["slo"],
+)
+
+aml_slo_burn_rate = _get_or_create_gauge(
+    "aml_slo_burn_rate",
+    "Current SLO error-budget burn rate multiplier by SLO name and evaluation window.",
+    ["slo", "window"],
+)
+
 
 def record_http_request(method: str, endpoint: str, status_code: int, duration_seconds: float):
     """Records an incoming HTTP request execution."""
@@ -471,6 +541,97 @@ def record_auth_login_failure(reason: str):
 def record_auth_lockout(trigger: str):
     if auth_account_lockouts_total:
         auth_account_lockouts_total.labels(trigger=str(trigger)).inc()
+
+
+def record_worker_message(worker: str, outcome: str = "success"):
+    if aml_worker_messages_processed_total:
+        aml_worker_messages_processed_total.labels(
+            worker=str(worker)[:48], outcome=str(outcome)[:32]
+        ).inc()
+
+
+def record_worker_batch_duration(worker: str, duration_seconds: float):
+    if aml_worker_batch_duration_seconds:
+        aml_worker_batch_duration_seconds.labels(worker=str(worker)[:48]).observe(
+            max(0.0, float(duration_seconds))
+        )
+
+
+def record_worker_dlq_message(worker: str, reason: str = "unknown"):
+    if aml_worker_dlq_messages_total:
+        aml_worker_dlq_messages_total.labels(
+            worker=str(worker)[:48], reason=str(reason)[:48]
+        ).inc()
+
+
+def set_worker_heartbeat(worker: str, timestamp_seconds: float | None = None):
+    if aml_worker_last_heartbeat_timestamp_seconds:
+        ts = time.time() if timestamp_seconds is None else float(timestamp_seconds)
+        aml_worker_last_heartbeat_timestamp_seconds.labels(worker=str(worker)[:48]).set(max(0.0, ts))
+
+
+def record_unhandled_exception(service: str, exception_type: str):
+    if aml_unhandled_exceptions_total:
+        aml_unhandled_exceptions_total.labels(
+            service=str(service)[:48], exception_type=str(exception_type)[:64]
+        ).inc()
+
+
+def record_sla_breach(category: str, severity: str, count: int = 1):
+    if aml_sla_breaches_total and count > 0:
+        aml_sla_breaches_total.labels(
+            category=str(category)[:48], severity=str(severity)[:32]
+        ).inc(int(count))
+
+
+def set_sla_active_breaches(category: str, count: int):
+    if aml_sla_active_breaches:
+        aml_sla_active_breaches.labels(category=str(category)[:48]).set(max(0, int(count)))
+
+
+def set_sar_deadline_days_remaining_min(days: float):
+    if aml_sar_deadline_days_remaining_min:
+        aml_sar_deadline_days_remaining_min.set(float(days))
+
+
+def set_audit_chain_valid(tenant_scope: str, valid: bool):
+    if aml_audit_chain_valid:
+        aml_audit_chain_valid.labels(tenant_scope=str(tenant_scope)[:64]).set(1.0 if valid else 0.0)
+
+
+def set_slo_budget_metrics(slo: str, remaining_ratio: float, burn_rates: dict[str, float]):
+    slo_label = str(slo)[:48]
+    if aml_slo_error_budget_remaining_ratio:
+        aml_slo_error_budget_remaining_ratio.labels(slo=slo_label).set(
+            max(0.0, min(1.0, float(remaining_ratio)))
+        )
+    if aml_slo_burn_rate:
+        for window, rate_val in burn_rates.items():
+            aml_slo_burn_rate.labels(slo=slo_label, window=str(window)[:16]).set(
+                max(0.0, float(rate_val))
+            )
+
+
+def verify_metrics_scrape_auth(
+    authorization: str | None = None,
+    x_metrics_token: str | None = None,
+) -> bool:
+    """
+    Fail-closed Prometheus scrape authentication helper shared by Core API, IAM,
+    and standalone background worker metrics servers.
+    """
+    from config import settings
+
+    metrics_secret = getattr(settings, "metrics_secret", "") or os.getenv("METRICS_SECRET", "")
+    is_hardened_now = getattr(settings, "is_hardened", settings.is_production)
+    if not (is_hardened_now or metrics_secret):
+        return True
+    token = None
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization[7:].strip()
+    elif x_metrics_token:
+        token = x_metrics_token.strip()
+    return bool(metrics_secret and token and hmac.compare_digest(token, metrics_secret))
 
 
 def generate_metrics_text() -> str:

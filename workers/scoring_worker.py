@@ -13,11 +13,13 @@ single authoritative `services.transaction_ingestion.TransactionIngestionService
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import sys
 import tempfile
+import time
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -236,9 +238,20 @@ def _decode_kafka_payload(raw_value: Any) -> tuple[dict | None, str | None]:
 async def process_raw_message_with_outcome(msg, tp, dlq_producer, consumer) -> MessageOutcome:
     """
     Scores one Kafka message with per-message poison-pill decoding, bounded retries,
-    DLQ fallback, and manual offset commit. Returns 3-state `MessageOutcome` so the
-    partition loop can `seek(tp, msg.offset)` and `break` on `BLOCKED` (true zero-loss).
+    DLQ fallback, distributed trace + correlation-ID parenting, and manual offset commit.
+    Returns 3-state `MessageOutcome` so the partition loop can `seek(tp, msg.offset)`
+    and `break` on `BLOCKED` (true zero-loss).
     """
+    from observability.error_tracking import capture_exception_safe
+    from observability.prometheus import (
+        record_worker_batch_duration,
+        record_worker_dlq_message,
+        record_worker_message,
+    )
+    from observability.tracing import bind_message_trace_context
+
+    t0 = time.monotonic()
+    msg_headers = getattr(msg, "headers", None)
     payload, decode_err = _decode_kafka_payload(msg.value)
     if decode_err or payload is None:
         raw_repr = (
@@ -252,47 +265,76 @@ async def process_raw_message_with_outcome(msg, tp, dlq_producer, consumer) -> M
             {"transaction_id": "poison_pill", "raw_payload": raw_repr},
             decode_err or "Malformed payload",
         )
+        record_worker_batch_duration("scoring_worker", time.monotonic() - t0)
         if not dlq_ok:
             logger.critical("[ZERO-LOSS GUARD] Refusing to commit poison-pill offset %s on %s: DLQ failed.", msg.offset, tp)
+            record_worker_message("scoring_worker", "blocked")
             return MessageOutcome.BLOCKED
+        record_worker_dlq_message("scoring_worker", "poison_pill")
+        record_worker_message("scoring_worker", "dlq")
         await consumer.commit({tp: msg.offset + 1})
         return MessageOutcome.DLQ_COMMITTED
 
     tx_id = payload.get("transaction_id", "unknown")
     last_error = "Unknown scoring error"
+    last_exc: Exception | None = None
 
-    for attempt in range(1, MAX_RETRY_ATTEMPTS + 1):
-        try:
-            await score_transaction(payload)
-            await consumer.commit({tp: msg.offset + 1})
-            return MessageOutcome.COMMITTED
-        except Exception as exc:  # noqa: BLE001
-            last_error = f"{type(exc).__name__}: {exc}"
-            logger.warning(
-                "[SCORING RETRY %d/%d] tx=%s failed: %s",
-                attempt,
-                MAX_RETRY_ATTEMPTS,
-                tx_id,
-                last_error,
+    with bind_message_trace_context(
+        msg_headers,
+        payload=payload,
+        span_name="scoring_worker.process_message",
+        attributes={
+            "tx.id": str(tx_id),
+            "kafka.topic": str(getattr(tp, "topic", RAW_TRANSACTIONS_TOPIC)),
+        },
+        tenant_id=payload.get("tenant_id"),
+        tracer_name="aml.scoring_worker",
+    ):
+        for attempt in range(1, MAX_RETRY_ATTEMPTS + 1):
+            try:
+                await score_transaction(payload)
+                await consumer.commit({tp: msg.offset + 1})
+                record_worker_batch_duration("scoring_worker", time.monotonic() - t0)
+                record_worker_message("scoring_worker", "committed")
+                return MessageOutcome.COMMITTED
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                last_error = f"{type(exc).__name__}: {exc}"
+                logger.warning(
+                    "[SCORING RETRY %d/%d] tx=%s failed: %s",
+                    attempt,
+                    MAX_RETRY_ATTEMPTS,
+                    tx_id,
+                    last_error,
+                )
+                if attempt < MAX_RETRY_ATTEMPTS:
+                    from services.http_client import full_jitter_backoff
+
+                    await asyncio.sleep(full_jitter_backoff(0.5, attempt - 1, cap=10.0))
+
+        logger.error("[SCORING PERMANENT FAILURE] tx=%s after %d attempts; routing to DLQ.", tx_id, MAX_RETRY_ATTEMPTS)
+        if last_exc is not None:
+            capture_exception_safe(
+                last_exc,
+                service="aml-scoring-worker",
+                context={"transaction_id": str(tx_id), "topic": str(getattr(tp, "topic", RAW_TRANSACTIONS_TOPIC))},
             )
-            if attempt < MAX_RETRY_ATTEMPTS:
-                from services.http_client import full_jitter_backoff
+        dlq_ok = await send_raw_to_dlq(dlq_producer, payload, last_error)
+        record_worker_batch_duration("scoring_worker", time.monotonic() - t0)
+        if not dlq_ok:
+            logger.critical(
+                "[ZERO-LOSS GUARD] Refusing to commit offset %s on %s for tx=%s: both scoring and DLQ failed.",
+                msg.offset,
+                tp,
+                tx_id,
+            )
+            record_worker_message("scoring_worker", "blocked")
+            return MessageOutcome.BLOCKED
 
-                await asyncio.sleep(full_jitter_backoff(0.5, attempt - 1, cap=10.0))
-
-    logger.error("[SCORING PERMANENT FAILURE] tx=%s after %d attempts; routing to DLQ.", tx_id, MAX_RETRY_ATTEMPTS)
-    dlq_ok = await send_raw_to_dlq(dlq_producer, payload, last_error)
-    if not dlq_ok:
-        logger.critical(
-            "[ZERO-LOSS GUARD] Refusing to commit offset %s on %s for tx=%s: both scoring and DLQ failed.",
-            msg.offset,
-            tp,
-            tx_id,
-        )
-        return MessageOutcome.BLOCKED
-
-    await consumer.commit({tp: msg.offset + 1})
-    return MessageOutcome.DLQ_COMMITTED
+        record_worker_dlq_message("scoring_worker", "max_retries_exceeded")
+        record_worker_message("scoring_worker", "dlq")
+        await consumer.commit({tp: msg.offset + 1})
+        return MessageOutcome.DLQ_COMMITTED
 
 
 async def process_raw_message(msg, tp, dlq_producer, consumer) -> bool:
@@ -326,12 +368,19 @@ async def process_partition_batch(batch: dict, dlq_producer, consumer) -> dict[s
 
 async def main():
 
-    setup_json_logging(level=logging.INFO)
+    setup_json_logging(service_name="aml-scoring-worker")
     logger.info("Starting AML Async Transaction Scoring Worker...")
+    from observability.error_tracking import flush_error_tracking, init_error_tracking
+    from observability.tracing import init_tracer, shutdown_tracer
     from services.compute_executor import shutdown_compute_executors
     from services.http_client import close_http_client
     from services.redpanda import build_kafka_security_kwargs
     from services.vault_loader import VaultSecretsLoader
+
+    if "pytest" not in sys.modules and not os.getenv("PYTEST_CURRENT_TEST"):
+        with contextlib.suppress(Exception):
+            init_tracer(service_name="aml-scoring-worker")
+    init_error_tracking("aml-scoring-worker")
 
     await VaultSecretsLoader.bootstrap()
     await init_db_pool()
@@ -348,9 +397,11 @@ async def main():
         clear_worker_ready,
         install_shutdown_signal_handlers,
         mark_worker_ready,
+        start_worker_metrics_server,
         touch_heartbeat,
     )
 
+    metrics_srv = start_worker_metrics_server("scoring_worker")
     shutdown_event = asyncio.Event()
     install_shutdown_signal_handlers(
         shutdown_event,
@@ -418,11 +469,15 @@ async def main():
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Scoring worker DLQ producer stop warning: %s", exc)
         shutdown_compute_executors(wait=False)
+        if metrics_srv is not None:
+            metrics_srv.stop()
         for closer in (close_http_client, close_db_pool, VaultSecretsLoader.shutdown):
             try:
                 await closer()
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Shutdown hook warning: %s", exc)
+        shutdown_tracer()
+        flush_error_tracking()
         logger.info("AML Async Transaction Scoring Worker stopped cleanly.")
 
 

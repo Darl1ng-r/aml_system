@@ -149,7 +149,8 @@ async def fetch_audit_chain_rows_repo(
             async with conn.transaction():
                 rows = await conn.fetch(
                     """
-                    SELECT id, created_at, actor_id, action, resource_type, resource_id, details,
+                    SELECT id, tenant_id, created_at, actor_id, actor_role, action,
+                           resource_type, resource_id, before_state, after_state, details,
                            prev_hash, record_hash
                     FROM audit_log
                     WHERE tenant_id = $1

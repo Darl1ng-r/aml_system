@@ -252,6 +252,17 @@ class Settings(BaseSettings):
     idempotency_in_flight_stale_seconds: int = 300
     chaos_testing_enabled: bool = False
 
+    # Section 8: Monitoring & Observability Controls (logging, worker metrics, SLO/error budgets, retention)
+    log_level: str = "INFO"
+    service_version: str = "1.0.0"
+    structured_access_logs_enabled: bool = True
+    worker_metrics_port: int = 0
+    worker_metrics_host: str = "127.0.0.1"
+    slo_availability_target: float = 0.9995
+    slo_latency_p99_target_seconds: float = 0.5
+    slo_error_budget_window_days: int = 30
+    audit_archive_retention_days: int = 1825
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

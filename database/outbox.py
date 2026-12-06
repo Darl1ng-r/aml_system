@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
 import uuid
 from typing import Any
 
@@ -43,17 +44,20 @@ async def record_outbox_event(
             if cid:
                 headers_dict["correlation_id"] = cid
 
-    # Automatically capture OpenTelemetry traceparent if not explicitly supplied
-    if "traceparent" not in headers_dict:
-        try:
-            from opentelemetry import trace
-            span = trace.get_current_span()
-            ctx = span.get_span_context()
-            if ctx.is_valid:
-                traceparent = f"00-{ctx.trace_id:032x}-{ctx.span_id:016x}-{ctx.trace_flags:02x}"
-                headers_dict["traceparent"] = traceparent
-        except Exception as trace_exc:  # noqa: BLE001
-            logger.debug("Skipping outbox traceparent injection: %s", trace_exc)
+    # Automatically capture OpenTelemetry W3C trace headers & correlation_id if not explicitly supplied
+    try:
+        from observability.tracing import inject_trace_and_correlation_headers
+
+        injected = inject_trace_and_correlation_headers(
+            {}, correlation_id=headers_dict.get("correlation_id")
+        )
+        for tk in ("traceparent", "tracestate", "baggage"):
+            if tk in injected and tk not in headers_dict:
+                headers_dict[tk] = injected[tk]
+        if "correlation_id" not in headers_dict and injected.get("X-Correlation-ID"):
+            headers_dict["correlation_id"] = injected["X-Correlation-ID"]
+    except Exception as trace_exc:  # noqa: BLE001
+        logger.debug("Skipping outbox trace context injection: %s", trace_exc)
 
     # Section 6: Stamp canonical event-envelope metadata (schema_version, cell_id, region, partition_key)
     with contextlib.suppress(ImportError, AttributeError):
@@ -213,6 +217,10 @@ async def mark_outbox_event_failed(
             f"[OUTBOX-DLQ] Outbox event {event_id} marked as FAILED after {row['retry_count']} retries. "
             f"Dead-letter condition triggered: {error_msg}"
         )
+        with contextlib.suppress(Exception):
+            from observability.prometheus import record_worker_dlq_message
+
+            record_worker_dlq_message("outbox_relay", "max_retries_exceeded")
         if row.get("aggregate_type") == "ASYNC_JOB_DISPATCH" and row.get("aggregate_id"):
             try:
                 async with conn.transaction():
@@ -298,71 +306,90 @@ class OutboxRelayEngine:
 
     @staticmethod
     async def _publish_single_event(event: dict) -> tuple[str, bool, str | None]:
+        from observability.tracing import bind_message_trace_context
         from services.redpanda import publish_transaction_async
+
         event_id = event["id"]
-        try:
-            # P0-2: Route core-banking outbound webhook outbox rows to signed HTTP dispatcher
-            if event.get("aggregate_type") == "WEBHOOK_DISPATCH":
-                from services.webhooks import dispatch_webhook_outbox_event
-                ok, err = await dispatch_webhook_outbox_event(event)
-                return event_id, ok, err
+        raw_headers = event.get("headers") or {}
+        raw_payload = event.get("payload")
+        agg_type = str(event.get("aggregate_type") or "event")
 
-            # P3 / V-03: Route durable SIEM compliance outbox rows to signed HTTPS forwarder
-            if event.get("aggregate_type") == "SIEM_DISPATCH":
-                from services.siem_forwarder import dispatch_siem_outbox_event
-                ok, err = await dispatch_siem_outbox_event(event)
-                return event_id, ok, err
+        with bind_message_trace_context(
+            raw_headers,
+            payload=raw_payload if isinstance(raw_payload, dict) else None,
+            span_name=f"outbox.relay.{agg_type.lower()}",
+            attributes={
+                "outbox.event_id": str(event_id),
+                "outbox.event_type": str(event.get("event_type") or ""),
+                "outbox.aggregate_type": agg_type,
+            },
+            tenant_id=event.get("tenant_id"),
+            tracer_name="aml.outbox_relay",
+        ):
+            try:
+                # P0-2: Route core-banking outbound webhook outbox rows to signed HTTP dispatcher
+                if agg_type == "WEBHOOK_DISPATCH":
+                    from services.webhooks import dispatch_webhook_outbox_event
+                    ok, err = await dispatch_webhook_outbox_event(event)
+                    return event_id, ok, err
 
-            # Storage Pillar: Crash-safe post-commit Cache Redis invalidation
-            if event.get("aggregate_type") == "CACHE_INVALIDATION":
-                from services.cache_aside import dispatch_cache_invalidation_outbox_event
-                ok, err = await dispatch_cache_invalidation_outbox_event(event)
-                return event_id, ok, err
+                # P3 / V-03: Route durable SIEM compliance outbox rows to signed HTTPS forwarder
+                if agg_type == "SIEM_DISPATCH":
+                    from services.siem_forwarder import dispatch_siem_outbox_event
+                    ok, err = await dispatch_siem_outbox_event(event)
+                    return event_id, ok, err
 
-            payload = event["payload"]
-            # Partition by sender account when present (eliminates single-tenant hot partitions),
-            # falling back to tenant_id then aggregate_id for non-account domain events
-            partition_key = (
-                payload.get("sender_account_id")
-                or payload.get("sender_id")
-                or payload.get("sender_account")
-                or event.get("tenant_id")
-                or payload.get("tenant_id")
-                or event.get("aggregate_id")
-            )
-            headers = event.get("headers") or {}
-            topic = headers.get("topic")
-            if not topic and event.get("aggregate_type") == "ASYNC_JOB_DISPATCH":
-                from services.async_jobs import resolve_topic_for_job_type
+                # Storage Pillar: Crash-safe post-commit Cache Redis invalidation
+                if agg_type == "CACHE_INVALIDATION":
+                    from services.cache_aside import dispatch_cache_invalidation_outbox_event
+                    ok, err = await dispatch_cache_invalidation_outbox_event(event)
+                    return event_id, ok, err
 
-                topic = resolve_topic_for_job_type(payload.get("job_type", ""))
-            if not topic and event.get("event_type") == "aml.core.transaction.buffered.v1":
-                topic = "aml.transactions.raw"
+                payload = event["payload"]
+                # Partition by sender account when present (eliminates single-tenant hot partitions),
+                # falling back to tenant_id then aggregate_id for non-account domain events
+                partition_key = (
+                    payload.get("sender_account_id")
+                    or payload.get("sender_id")
+                    or payload.get("sender_account")
+                    or event.get("tenant_id")
+                    or payload.get("tenant_id")
+                    or event.get("aggregate_id")
+                )
+                headers = raw_headers
+                topic = headers.get("topic")
+                if not topic and agg_type == "ASYNC_JOB_DISPATCH":
+                    from services.async_jobs import resolve_topic_for_job_type
 
-            # Propagate W3C traceparent and Correlation-ID into payload envelope if present in outbox headers
-            if isinstance(payload, dict):
-                enriched = None
-                if headers.get("traceparent") and "_traceparent" not in payload:
-                    enriched = {**(enriched or payload), "_traceparent": headers["traceparent"]}
-                if headers.get("correlation_id") and "_correlation_id" not in payload:
-                    enriched = {**(enriched or payload), "_correlation_id": headers["correlation_id"]}
-                if enriched is not None:
-                    payload = enriched
+                    topic = resolve_topic_for_job_type(payload.get("job_type", ""))
+                if not topic and event.get("event_type") == "aml.core.transaction.buffered.v1":
+                    topic = "aml.transactions.raw"
 
-            pub_kwargs: dict[str, Any] = {
-                "key": str(partition_key) if partition_key else None,
-                "topic": topic,
-            }
-            if headers.get("correlation_id"):
-                pub_kwargs["correlation_id"] = headers["correlation_id"]
+                # Propagate W3C trace headers and Correlation-ID into payload envelope if present
+                if isinstance(payload, dict):
+                    enriched = None
+                    for tk in ("traceparent", "tracestate", "baggage"):
+                        if headers.get(tk) and f"_{tk}" not in payload:
+                            enriched = {**(enriched or payload), f"_{tk}": headers[tk]}
+                    if headers.get("correlation_id") and "_correlation_id" not in payload:
+                        enriched = {**(enriched or payload), "_correlation_id": headers["correlation_id"]}
+                    if enriched is not None:
+                        payload = enriched
 
-            success = await publish_transaction_async(payload, **pub_kwargs)
-            if success:
-                return event_id, True, None
-            return event_id, False, "Broker publish returned False"
-        except Exception as pub_exc:
-            logger.exception("Error publishing outbox event %s", event_id)
-            return event_id, False, str(pub_exc)
+                pub_kwargs: dict[str, Any] = {
+                    "key": str(partition_key) if partition_key else None,
+                    "topic": topic,
+                }
+                if headers.get("correlation_id"):
+                    pub_kwargs["correlation_id"] = headers["correlation_id"]
+
+                success = await publish_transaction_async(payload, **pub_kwargs)
+                if success:
+                    return event_id, True, None
+                return event_id, False, "Broker publish returned False"
+            except Exception as pub_exc:
+                logger.exception("Error publishing outbox event %s", event_id)
+                return event_id, False, str(pub_exc)
 
     async def _persist_event_statuses(
         self,
@@ -403,16 +430,25 @@ class OutboxRelayEngine:
                     logger.warning("Outbox event %s dispatch timed out after 15s", eid)
                     return eid, False, "Event dispatch timed out after 15s"
 
+        t_batch = time.monotonic()
         results = await asyncio.gather(*(_guarded_dispatch(ev) for ev in events))
         published_ids: list[str] = []
         failed_records: list[tuple[str, str]] = []
         for eid, ok, err in results:
+            with contextlib.suppress(Exception):
+                from observability.prometheus import record_worker_message
+
+                record_worker_message("outbox_relay", "success" if ok else "failed")
             if ok:
                 published_ids.append(eid)
             else:
                 failed_records.append((eid, err or "Unknown publish failure"))
 
         await self._persist_event_statuses(pool, published_ids, failed_records)
+        with contextlib.suppress(Exception):
+            from observability.prometheus import record_worker_batch_duration
+
+            record_worker_batch_duration("outbox_relay", time.monotonic() - t_batch)
         return len(published_ids)
 
     async def _maybe_prune_retention(self, pool: Any) -> None:
