@@ -56,7 +56,7 @@ aiokafka==0.12.0
 alembic==1.14.1
 sqlalchemy[asyncio]==2.0.37
 # Observability — Structured Logging
-python-json-logger==3.2.1
+python-json-logger==4.2.0
 # Observability — Distributed Tracing (OpenTelemetry)
 opentelemetry-api==1.29.0
 opentelemetry-sdk==1.29.0
