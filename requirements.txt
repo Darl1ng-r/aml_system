@@ -63,7 +63,7 @@ opentelemetry-sdk==1.29.0
 opentelemetry-exporter-otlp-proto-grpc==1.29.0
 opentelemetry-instrumentation-fastapi==0.50b0
 # Authentication — Password Hashing & TOTP
-argon2-cffi==23.1.0
+argon2-cffi==25.1.0
 pyotp==2.9.0
 # Observability — Prometheus Metrics
 prometheus-client==0.21.1
