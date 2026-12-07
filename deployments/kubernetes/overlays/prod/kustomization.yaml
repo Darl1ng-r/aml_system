@@ -6,6 +6,7 @@ resources:
 - ../../rbac.yaml
 - ../../vault-secret-store.yaml
 - ../../admission-policies.yaml
+- ../../image-signature-policy.yaml
 - ../../aml-config.yaml
 - ../../aml-secrets.yaml
 - ../../mtls-mesh.yaml

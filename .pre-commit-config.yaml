@@ -1,0 +1,48 @@
+# ════════════════════════════════════════════════════════════════════════════
+# AML Sentinel — Developer Shift-Left Pre-Commit Guardrails (Section 12)
+# Install locally: `pre-commit install`
+# ════════════════════════════════════════════════════════════════════════════
+
+default_stages: [pre-commit]
+fail_fast: false
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: no-commit-to-branch
+        name: Block direct commits to protected branches (main/master)
+        args: [--branch, main, --branch, master]
+      - id: detect-private-key
+        name: Detect PEM / SSH private keys
+      - id: check-yaml
+        args: [--allow-multiple-documents]
+        exclude: ^deployments/kubernetes/overlays/
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.21.2
+    hooks:
+      - id: gitleaks
+        name: Secret Scanning (Gitleaks + .gitleaks.toml)
+        args: ["--config=.gitleaks.toml", "--redact"]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.9.6
+    hooks:
+      - id: ruff
+        name: Python Lint & Security Checks (Ruff)
+        args: [--fix, --exit-non-zero-on-fix]
+
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.8.3
+    hooks:
+      - id: bandit
+        name: Python SAST (Bandit Medium/High)
+        args: ["-ll", "-q"]
+        exclude: ^tests/

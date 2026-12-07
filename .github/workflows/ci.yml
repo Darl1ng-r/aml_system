@@ -6,41 +6,61 @@ on:
   pull_request:
     branches: [ main, master ]
 
-# P1-11: Minimal default permissions at workflow root (write scoped per job)
+# Least-privilege default permissions at workflow root (write strictly scoped per job)
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint-and-audit:
-    name: Code Quality, SAST, Secrets & Manifest Validation
+    name: Code Quality, SAST, Secrets, SCA & Manifest Validation
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     permissions:
       contents: read
+      pull-requests: read
       security-events: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
-      - name: Secret Scanning (Gitleaks)
-        uses: gitleaks/gitleaks-action@v2
+      - name: Secret Scanning — Gitleaks (Custom AML Rules + SARIF)
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+      - name: Secret Scanning — TruffleHog Verified Detector
+        uses: trufflesecurity/trufflehog@3bd2b5887eb0efb8fa18bfd1d296032924e4ffdc # v3.99.9
+        with:
+          extra_args: --results=verified,unknown --fail
+
+      - name: Pull Request Dependency & License Review Gate
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+        with:
+          fail-on-severity: high
+          deny-licenses: GPL-2.0, GPL-3.0, AGPL-3.0, LGPL-3.0
+          comment-summary-in-pr: on-failure
 
       - name: Dockerfile Lint — Primary Slim Runtime (Hadolint)
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@54c9adbab1582c2ef04b2016b760714a4bfde3cf # v3.1.0
         with:
           dockerfile: Dockerfile
           failure-threshold: warning
 
       - name: Dockerfile Lint — Shell-Less Distroless Runtime (Hadolint)
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@54c9adbab1582c2ef04b2016b760714a4bfde3cf # v3.1.0
         with:
           dockerfile: Dockerfile.distroless
           failure-threshold: warning
 
       - name: Dockerfile Lint — Envoy Gateway (Hadolint)
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@54c9adbab1582c2ef04b2016b760714a4bfde3cf # v3.1.0
         with:
           dockerfile: deployments/docker/envoy/Dockerfile
           failure-threshold: warning
@@ -57,11 +77,11 @@ jobs:
           tar -xzf /tmp/kubeconform.tar.gz -C /usr/local/bin kubeconform
           rm -f /tmp/kubeconform.tar.gz /tmp/CHECKSUMS
           kubeconform -kubernetes-version 1.30.0 -summary -ignore-missing-schemas \
-            -skip ExternalSecret,ClusterSecretStore,ScaledObject,TriggerAuthentication,VerticalPodAutoscaler,NodePool,Certificate,ClusterIssuer,Issuer,EncryptionConfiguration \
+            -skip ExternalSecret,ClusterSecretStore,ClusterImagePolicy,ScaledObject,TriggerAuthentication,VerticalPodAutoscaler,NodePool,Certificate,ClusterIssuer,Issuer,EncryptionConfiguration \
             deployments/kubernetes/
 
       - name: Kubernetes & IaC Misconfiguration Scan (Trivy Config, Fail on HIGH & CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: "config"
           scan-ref: "deployments/kubernetes/"
@@ -72,48 +92,134 @@ jobs:
 
       - name: Upload K8s IaC Scan SARIF to GitHub Security
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
         with:
           sarif_file: "trivy-k8s-config.sarif"
           category: "trivy-k8s-config"
 
+      - name: Filesystem SCA, Secret & License Scan (Trivy FS)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          scanners: "vuln,secret,license"
+          format: "sarif"
+          output: "trivy-fs-sca.sarif"
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: "HIGH,CRITICAL"
+
+      - name: Upload Filesystem SCA SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          sarif_file: "trivy-fs-sca.sarif"
+          category: "trivy-fs-sca"
+
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Install Quality & SAST Tools
+      - name: Set up Node.js 20
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install Quality, SAST & Dependency Audit Tools
         run: |
           python -m pip install --upgrade pip
-          pip install ruff bandit pip-audit pyyaml
+          pip install ruff bandit bandit-sarif-formatter semgrep pip-audit pyyaml
 
       - name: Lint Check (Ruff)
         run: |
           ruff check .
 
-      - name: Python Security SAST (Bandit — Full Codebase)
+      - name: Python Security SAST (Bandit — Full Codebase + SARIF)
         run: |
-          bandit -r main.py config.py routers services database workers observability scripts -ll
+          bandit -r main.py config.py domain repositories routers services database workers observability scripts -ll -f sarif -o bandit-sast.sarif
 
-      - name: Docker & Kubernetes Hardening Pre-Launch Gate (Section 11)
+      - name: Upload Bandit SAST SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          sarif_file: "bandit-sast.sarif"
+          category: "bandit-sast"
+
+      - name: Custom & OWASP SAST (Semgrep + .semgrep/aml-security.yml)
+        run: |
+          semgrep scan \
+            --config .semgrep/aml-security.yml \
+            --config p/owasp-top-ten \
+            --config p/python \
+            --config p/javascript \
+            --sarif --output semgrep-sast.sarif \
+            --error
+
+      - name: Upload Semgrep SAST SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          sarif_file: "semgrep-sast.sarif"
+          category: "semgrep-sast"
+
+      - name: Static Governance & Pre-Launch Gates (Sections 11 & 12)
         run: |
           python scripts/verify_launch_k8s_docker.py
+          python scripts/verify_launch_cicd.py
+          python scripts/audit_github_governance.py
 
-      - name: Dependency Vulnerability Audit (pip-audit)
+      - name: Python Dependency Vulnerability Audit (pip-audit — prod & dev)
         run: |
-          pip-audit -r requirements.txt
+          pip-audit -r requirements.txt --format json --output pip-audit-prod.json
+          pip-audit -r requirements-dev.txt --format json --output pip-audit-dev.json
 
-      - name: Frontend Dependency Audit & JS Syntax Check
+      - name: Archive Python Dependency Audit Reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pip-audit-reports
+          path: pip-audit-*.json
+          retention-days: 90
+
+      - name: Generate Source Repository SBOM (CycloneDX & SPDX)
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          path: "."
+          format: "cyclonedx-json"
+          output-file: "aml-source-sbom.cdx.json"
+
+      - name: Generate Source Repository SPDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          path: "."
+          format: "spdx-json"
+          output-file: "aml-source-sbom.spdx.json"
+
+      - name: Archive Source Repository SBOMs (365-Day Retention)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aml-source-sboms
+          path: |
+            aml-source-sbom.cdx.json
+            aml-source-sbom.spdx.json
+          retention-days: 365
+
+      - name: Frontend Dependency Audit, TypeScript Check & JS Syntax Check
         run: |
           if [ -f package-lock.json ]; then
-            npm audit --omit=dev --audit-level=high
+            npm ci
+            npm run typecheck
+            npm audit --audit-level=high
           fi
           node --check static/api-client.js static/sentinel-query.js static/sentinel-shell.js static/app.js
 
   test:
-    name: Run Alembic Migrations & Compliance Test Suite
+    name: Run Alembic Migrations, Pre-Launch Gates & Compliance Test Suite
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: [lint-and-audit]
 
     services:
@@ -142,10 +248,10 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
           cache: "pip"
@@ -189,20 +295,46 @@ jobs:
           REDIS_PORT: 6379
           AML_APP_PASSWORD: aml_app_password_test_2026
         run: |
-          pytest --cov=routers --cov=services --cov-fail-under=70 tests/ -v
+          pytest --cov=routers --cov=services --cov-fail-under=70 tests/ --ignore=tests/load_test_locust.py --ignore=tests/e2e -v
+
+      - name: Run Active In-Process DAST Smoke Probe & All Live Pre-Launch Gates
+        env:
+          ENVIRONMENT: test
+          ENABLE_TLS: "false"
+          STRICT_MTLS: "false"
+          RUN_EMBEDDED_WORKER: "false"
+          OUTBOUND_EGRESS_ENABLED: "false"
+          OTEL_TRACING_ENABLED: "false"
+          POSTGRES_HOST: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: aml_compliance
+          POSTGRES_USER: aml_user
+          POSTGRES_PASSWORD: aml_password
+          REDIS_HOST: localhost
+          REDIS_PORT: 6379
+          AML_APP_PASSWORD: aml_app_password_test_2026
+        run: |
+          python scripts/dast_smoke_check.py --in-process
+          python scripts/verify_launch_security.py
+          python scripts/verify_launch_security_defense.py
+          python scripts/verify_launch_file_uploads.py
+          python scripts/verify_launch_monitoring.py
+          python scripts/verify_launch_reliability.py
+          python scripts/verify_launch_scalability.py
 
   container-security:
-    name: Container Build, SBOM & Vulnerability Scan (Trivy)
+    name: Container Build, CIS Lint, Multi-Format SBOM & Vulnerability Scan
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: [test]
     permissions:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Build Hardened Slim, Distroless & Envoy Images and Verify Non-Root / Zero Leakage
         run: |
@@ -210,10 +342,24 @@ jobs:
           docker run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m --cap-drop=ALL --security-opt=no-new-privileges:true aml-system:ci-scan \
             python -c 'import os, pathlib, xgboost, asyncpg, PIL; assert os.getuid() == 10001; assert not pathlib.Path("/app/.env").exists(); assert not pathlib.Path("/app/.venv").exists(); assert not pathlib.Path("/app/scripts/init_db.py").exists(); assert not pathlib.Path("/app/scripts/repair_local_audit_chain.py").exists()'
           docker build -f Dockerfile.distroless -t aml-system:ci-distroless .
+          docker run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m --cap-drop=ALL --security-opt=no-new-privileges:true --entrypoint /usr/bin/python3 aml-system:ci-distroless \
+            -c 'import os, pathlib; assert os.getuid() == 65532; assert not pathlib.Path("/bin/sh").exists(); assert not pathlib.Path("/app/.env").exists()'
           docker build -t aml-envoy:ci-scan -f deployments/docker/envoy/Dockerfile deployments/docker/envoy
 
-      - name: Scan Primary Image with Trivy (SARIF + Fail on HIGH & CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+      - name: CIS Docker Benchmark Container Lint (Dockle + SHA-256 verification)
+        run: |
+          DOCKLE_VER="0.4.15"
+          curl -fsSL "https://github.com/goodwithtech/dockle/releases/download/v${DOCKLE_VER}/dockle_${DOCKLE_VER}_Linux-64bit.tar.gz" -o /tmp/dockle.tar.gz
+          curl -fsSL "https://github.com/goodwithtech/dockle/releases/download/v${DOCKLE_VER}/dockle_${DOCKLE_VER}_checksums.txt" -o /tmp/dockle_checksums.txt
+          EXPECTED_SHA=$(grep "dockle_${DOCKLE_VER}_Linux-64bit.tar.gz" /tmp/dockle_checksums.txt | awk '{print $1}')
+          echo "${EXPECTED_SHA}  /tmp/dockle.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/dockle.tar.gz -C /usr/local/bin dockle
+          rm -f /tmp/dockle.tar.gz /tmp/dockle_checksums.txt
+          dockle --exit-code 1 --exit-level FATAL aml-system:ci-scan
+          dockle --exit-code 1 --exit-level FATAL aml-system:ci-distroless
+
+      - name: Scan Primary Slim Image with Trivy (SARIF + Fail on HIGH & CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: aml-system:ci-scan
           format: "sarif"
@@ -225,100 +371,313 @@ jobs:
 
       - name: Upload Primary Image SARIF to GitHub Security
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
         with:
           sarif_file: "trivy-app-image.sarif"
           category: "trivy-app-image"
 
-      - name: Scan Distroless Image with Trivy (Fail on HIGH & CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+      - name: Scan Distroless Image with Trivy (SARIF + Fail on HIGH & CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: aml-system:ci-distroless
-          format: "table"
+          format: "sarif"
+          output: "trivy-distroless-image.sarif"
           exit-code: "1"
           ignore-unfixed: true
           vuln-type: "os,library"
           severity: "HIGH,CRITICAL"
 
-      - name: Scan Envoy Gateway Image with Trivy (Fail on HIGH & CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+      - name: Upload Distroless Image SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          sarif_file: "trivy-distroless-image.sarif"
+          category: "trivy-distroless-image"
+
+      - name: Scan Envoy Gateway Image with Trivy (SARIF + Fail on HIGH & CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: aml-envoy:ci-scan
-          format: "table"
+          format: "sarif"
+          output: "trivy-envoy-image.sarif"
           exit-code: "1"
           ignore-unfixed: true
           vuln-type: "os,library"
           severity: "HIGH,CRITICAL"
 
-      - name: Generate CycloneDX SBOM (Primary & Distroless Images)
-        uses: aquasecurity/trivy-action@0.28.0
+      - name: Upload Envoy Image SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          sarif_file: "trivy-envoy-image.sarif"
+          category: "trivy-envoy-image"
+
+      - name: Generate CycloneDX SBOMs (Slim, Distroless & Envoy Images)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: aml-system:ci-distroless
           format: "cyclonedx"
-          output: "aml-system-sbom.cdx.json"
+          output: "aml-system-distroless-sbom.cdx.json"
 
-      - name: Archive CycloneDX SBOM Artifact
-        uses: actions/upload-artifact@v4
+      - name: Generate Primary Slim CycloneDX & SPDX SBOMs
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          name: aml-system-cyclonedx-sbom
-          path: aml-system-sbom.cdx.json
-          retention-days: 90
+          image-ref: aml-system:ci-scan
+          format: "cyclonedx"
+          output: "aml-system-slim-sbom.cdx.json"
 
-  deploy:
-    name: Continuous Deployment (Signed GHCR Push & Gated Zero-Downtime K8s Rollout)
+      - name: Generate Primary Slim SPDX SBOM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: aml-system:ci-scan
+          format: "spdx-json"
+          output: "aml-system-slim-sbom.spdx.json"
+
+      - name: Generate Envoy CycloneDX SBOM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: aml-envoy:ci-scan
+          format: "cyclonedx"
+          output: "aml-envoy-sbom.cdx.json"
+
+      - name: Archive Multi-Format Container SBOMs (365-Day Retention)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aml-system-container-sboms
+          path: |
+            aml-system-distroless-sbom.cdx.json
+            aml-system-slim-sbom.cdx.json
+            aml-system-slim-sbom.spdx.json
+            aml-envoy-sbom.cdx.json
+          retention-days: 365
+
+  build-and-sign:
+    name: Build Immutable OCI Images, Sign (Cosign) & Emit SLSA/SBOM Attestations
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: [container-security]
     if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.event_name == 'push'
-    # P1-11: Mandatory GitHub environment protection & approval gate
-    environment:
-      name: production
     permissions:
       contents: read
       packages: write
       id-token: write
+      attestations: write
+    outputs:
+      app_digest: ${{ steps.build_push.outputs.digest }}
+      distroless_digest: ${{ steps.build_push_distroless.outputs.digest }}
+      envoy_digest: ${{ steps.build_push_envoy.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Install Cosign (Keyless Sigstore OIDC Image Signing)
-        uses: sigstore/cosign-installer@v3.7.0
+      - name: Install Cosign (Keyless Sigstore OIDC Signing & Attestation)
+        uses: sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da # v3.7.0
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and Push Immutable SHA Image to GHCR (no mutable :latest)
+      - name: Build and Push Immutable Primary SHA Image to GHCR (no mutable :latest)
         id: build_push
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           push: true
-          provenance: true
+          provenance: mode=max
           sbom: true
           tags: |
             ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
 
-      - name: Sign Immutable Image Digest with Sigstore Cosign (Keyless OIDC)
+      - name: Build and Push Immutable Distroless SHA Image to GHCR
+        id: build_push_distroless
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile.distroless
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: |
+            ghcr.io/${{ github.repository }}-distroless:sha-${{ github.sha }}
+
+      - name: Build and Push Immutable Envoy Gateway SHA Image to GHCR
+        id: build_push_envoy
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: deployments/docker/envoy
+          file: deployments/docker/envoy/Dockerfile
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: |
+            ghcr.io/${{ github.repository }}-envoy:sha-${{ github.sha }}
+
+      - name: Generate CycloneDX SBOM for Pushed Primary Digest
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/${{ github.repository }}@${{ steps.build_push.outputs.digest }}
+          format: "cyclonedx"
+          output: "pushed-app-sbom.cdx.json"
+
+      - name: Sign & Attest All Immutable Image Digests with Sigstore Cosign (Keyless OIDC)
         env:
-          IMAGE_DIGEST_REF: ghcr.io/${{ github.repository }}@${{ steps.build_push.outputs.digest }}
+          APP_REF: ghcr.io/${{ github.repository }}@${{ steps.build_push.outputs.digest }}
+          DISTROLESS_REF: ghcr.io/${{ github.repository }}-distroless@${{ steps.build_push_distroless.outputs.digest }}
+          ENVOY_REF: ghcr.io/${{ github.repository }}-envoy@${{ steps.build_push_envoy.outputs.digest }}
         run: |
-          cosign sign --yes "${IMAGE_DIGEST_REF}"
+          cosign sign --yes "${APP_REF}"
+          cosign sign --yes "${DISTROLESS_REF}"
+          cosign sign --yes "${ENVOY_REF}"
+          cosign attest --yes --type cyclonedx --predicate pushed-app-sbom.cdx.json "${APP_REF}"
+          sha256sum pushed-app-sbom.cdx.json > SHA256SUMS
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+
+      - name: Generate SLSA Build Provenance Attestation (Primary Image)
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.build_push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Generate Signed CycloneDX SBOM Attestation (Primary Image)
+        uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b # v2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.build_push.outputs.digest }}
+          sbom-path: pushed-app-sbom.cdx.json
+          push-to-registry: true
+
+      - name: Archive Signed Release Checksums & Sigstore Bundle (365-Day Retention)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aml-signed-release-bundle
+          path: |
+            pushed-app-sbom.cdx.json
+            SHA256SUMS
+            SHA256SUMS.sigstore.json
+          retention-days: 365
+
+  deploy-staging:
+    name: Staging Deployment (Cosign Verify & Staging Smoke Gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [build-and-sign]
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.event_name == 'push'
+    environment:
+      name: staging
+      url: https://aml-staging.example.com
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Cosign for Fail-Closed Signature Verification
+        uses: sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da # v3.7.0
+
+      - name: Verify Cosign Signature & CycloneDX SBOM Attestation Before Staging Deploy
+        env:
+          IMAGE_URI: ghcr.io/${{ github.repository }}@${{ needs.build-and-sign.outputs.app_digest }}
+          CERT_IDENTITY_RE: "^https://github.com/${{ github.repository }}/.github/workflows/ci.yml@refs/heads/(main|master)$"
+        run: |
+          cosign verify "${IMAGE_URI}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity-regexp "${CERT_IDENTITY_RE}"
+          cosign verify-attestation --type cyclonedx "${IMAGE_URI}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity-regexp "${CERT_IDENTITY_RE}" >/dev/null
+
+      - name: Pre-Deploy Staging Gate & Audit Record
+        run: |
+          python3 scripts/verify_deploy_gate.py \
+            --environment staging \
+            --image-uri "ghcr.io/${{ github.repository }}@${{ needs.build-and-sign.outputs.app_digest }}" \
+            --git-ref "${{ github.ref }}" \
+            --actor "${{ github.actor }}"
 
       - name: Set up Kubectl
-        uses: azure/setup-kubectl@v4
+        uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
         with:
           version: "v1.30.4"
 
-      - name: Run Migrations & Roll Out API + All Worker Deployments
+      - name: Roll Out Signed Digest to Staging Namespace with Auto-Rollback
+        env:
+          KUBECONFIG_STAGING_DATA: ${{ secrets.KUBECONFIG_STAGING_DATA }}
+          IMAGE_URI: ghcr.io/${{ github.repository }}@${{ needs.build-and-sign.outputs.app_digest }}
+        run: |
+          if [ -n "${KUBECONFIG_STAGING_DATA:-}" ]; then
+            mkdir -p "$HOME/.kube"
+            printf '%s' "${KUBECONFIG_STAGING_DATA}" | base64 -d > "$HOME/.kube/config"
+            chmod 600 "$HOME/.kube/config"
+            kubectl set image deployment/aml-fastapi-app fastapi-app="${IMAGE_URI}" -n aml-system-staging
+            if ! kubectl rollout status deployment/aml-fastapi-app -n aml-system-staging --timeout=180s; then
+              kubectl rollout undo deployment/aml-fastapi-app -n aml-system-staging
+              exit 1
+            fi
+          else
+            echo "KUBECONFIG_STAGING_DATA not configured; verified signed staging image ${IMAGE_URI}."
+          fi
+
+  deploy:
+    name: Production Deployment (Four-Eyes Approval, Cosign Verify & Zero-Downtime Rollout)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [build-and-sign, deploy-staging]
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.event_name == 'push'
+    # Mandatory GitHub protected environment (four-eyes required reviewers, prevent_self_review, 5m wait timer)
+    environment:
+      name: production
+      url: https://aml.example.com
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Cosign for Fail-Closed Production Signature Verification
+        uses: sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da # v3.7.0
+
+      - name: Verify Cosign Signature & CycloneDX SBOM Attestation Before Production Deploy
+        env:
+          IMAGE_URI: ghcr.io/${{ github.repository }}@${{ needs.build-and-sign.outputs.app_digest }}
+          CERT_IDENTITY_RE: "^https://github.com/${{ github.repository }}/.github/workflows/ci.yml@refs/heads/(main|master)$"
+        run: |
+          cosign verify "${IMAGE_URI}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity-regexp "${CERT_IDENTITY_RE}"
+          cosign verify-attestation --type cyclonedx "${IMAGE_URI}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity-regexp "${CERT_IDENTITY_RE}" >/dev/null
+
+      - name: Pre-Deploy Production Approval & SLO Error-Budget Freeze Gate
+        env:
+          SLO_CHECK_URL: ${{ vars.PROD_SLO_HEALTH_URL }}
+          SLO_BEARER_TOKEN: ${{ secrets.PROD_SLO_READ_TOKEN }}
+        run: |
+          python3 scripts/verify_deploy_gate.py \
+            --environment production \
+            --image-uri "ghcr.io/${{ github.repository }}@${{ needs.build-and-sign.outputs.app_digest }}" \
+            --git-ref "${{ github.ref }}" \
+            --actor "${{ github.actor }}" \
+            --slo-url "${SLO_CHECK_URL:-}"
+
+      - name: Set up Kubectl
+        uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
+        with:
+          version: "v1.30.4"
+
+      - name: Run Migrations & Roll Out API + All Worker Deployments with Auto-Rollback
         env:
           KUBECONFIG_DATA: ${{ secrets.KUBECONFIG_DATA }}
           IMAGE_TAG: sha-${{ github.sha }}
-          IMAGE_URI: ghcr.io/${{ github.repository }}@${{ steps.build_push.outputs.digest }}
+          IMAGE_URI: ghcr.io/${{ github.repository }}@${{ needs.build-and-sign.outputs.app_digest }}
         run: |
           if [ -n "${KUBECONFIG_DATA:-}" ]; then
             mkdir -p "$HOME/.kube"
@@ -339,10 +698,16 @@ jobs:
               kubectl set image deployment/aml-sync-worker sync-worker="${IMAGE_URI}" -n aml-system
             fi
 
-            kubectl rollout status deployment/aml-fastapi-app -n aml-system --timeout=180s
-            kubectl rollout status deployment/aml-outbox-relay -n aml-system --timeout=180s
-            kubectl rollout status deployment/aml-scoring-worker -n aml-system --timeout=180s
-            kubectl rollout status deployment/aml-job-worker -n aml-system --timeout=180s
+            # 3. Verify rollout health; trigger automatic rollback on failure
+            for dep in aml-fastapi-app aml-outbox-relay aml-scoring-worker aml-job-worker; do
+              if ! kubectl rollout status "deployment/${dep}" -n aml-system --timeout=180s; then
+                echo "Rollout failed for ${dep}; executing automatic rollback across core workloads."
+                for rb in aml-fastapi-app aml-outbox-relay aml-scoring-worker aml-job-worker; do
+                  kubectl rollout undo "deployment/${rb}" -n aml-system || true
+                done
+                exit 1
+              fi
+            done
           else
-            echo "KUBECONFIG_DATA not configured; validated signed immutable image ${IMAGE_URI}."
+            echo "KUBECONFIG_DATA not configured; verified signed immutable production image ${IMAGE_URI}."
           fi

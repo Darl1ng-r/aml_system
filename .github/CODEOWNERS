@@ -1,0 +1,68 @@
+# ════════════════════════════════════════════════════════════════════════════
+# AML Sentinel — CODEOWNERS (Section 12: Required Reviews & Segregation of Duties)
+# ════════════════════════════════════════════════════════════════════════════
+# Enforces mandatory owner approval before merging changes into security,
+# compliance, infrastructure, database migration, or CI/CD supply-chain paths.
+# When migrating from a personal repository to a GitHub Organization, replace
+# or augment `@Darl1ng-r` with dedicated teams:
+#   @org/aml-security, @org/aml-platform-sre, @org/aml-compliance-engineering.
+# ════════════════════════════════════════════════════════════════════════════
+
+# Default repository owner
+*                                           @Darl1ng-r
+
+# CI/CD workflows, GitHub governance, SAST/DAST & secret scanning policies
+/.github/                                   @Darl1ng-r
+/.semgrep/                                  @Darl1ng-r
+/.zap/                                      @Darl1ng-r
+/.gitleaks.toml                             @Darl1ng-r
+/.pre-commit-config.yaml                    @Darl1ng-r
+/SECURITY.md                                @Darl1ng-r
+
+# Container images, Kubernetes manifests, NetworkPolicies, RBAC & Terraform IaC
+/Dockerfile                                 @Darl1ng-r
+/Dockerfile.distroless                      @Darl1ng-r
+/docker-compose*.yml                        @Darl1ng-r
+/deployments/                               @Darl1ng-r
+
+# Supply-chain dependencies & lockfiles
+/requirements.txt                           @Darl1ng-r
+/requirements-dev.txt                       @Darl1ng-r
+/package.json                               @Darl1ng-r
+/package-lock.json                          @Darl1ng-r
+
+# Database migrations, RLS policies & WORM audit triggers
+/migrations/                                @Darl1ng-r
+/database/                                  @Darl1ng-r
+
+# Core AML domain mathematics, risk scoring, state machines & regulatory filings
+/domain/                                    @Darl1ng-r
+/routers/auth.py                            @Darl1ng-r
+/routers/fincen.py                          @Darl1ng-r
+/routers/security.py                        @Darl1ng-r
+/routers/evidence.py                        @Darl1ng-r
+/routers/rfi.py                             @Darl1ng-r
+
+# Cryptographic, authentication, threat defense & file-upload security controls
+/services/auth.py                           @Darl1ng-r
+/services/iam/                              @Darl1ng-r
+/services/kms.py                            @Darl1ng-r
+/services/encryption.py                     @Darl1ng-r
+/services/secrets_manager.py                @Darl1ng-r
+/services/vault_client.py                   @Darl1ng-r
+/services/vault_loader.py                   @Darl1ng-r
+/services/cert_pinning.py                   @Darl1ng-r
+/services/csrf.py                           @Darl1ng-r
+/services/security_headers.py               @Darl1ng-r
+/services/trusted_proxy.py                  @Darl1ng-r
+/services/threat_protection.py              @Darl1ng-r
+/services/ransomware_guard.py               @Darl1ng-r
+/services/upload_security.py                @Darl1ng-r
+/services/malware_scanner.py                @Darl1ng-r
+/services/image_sanitizer.py                @Darl1ng-r
+
+# Key/secret rotation, deployment gates & pre-launch verification scripts
+/scripts/rotate_*.py                        @Darl1ng-r
+/scripts/verify_*.py                        @Darl1ng-r
+/scripts/audit_github_governance.py         @Darl1ng-r
+/scripts/dast_smoke_check.py                @Darl1ng-r

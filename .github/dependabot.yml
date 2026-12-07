@@ -1,0 +1,141 @@
+# ════════════════════════════════════════════════════════════════════════════
+# AML Sentinel — Automated Multi-Ecosystem Dependency Updates (Section 12)
+# Monitors Python, Node.js, Dockerfiles, GitHub Actions (SHA-pinned), and IaC.
+# ════════════════════════════════════════════════════════════════════════════
+
+version: 2
+
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    reviewers:
+      - "Darl1ng-r"
+    labels:
+      - "dependencies"
+      - "security"
+      - "python"
+    commit-message:
+      prefix: "chore(deps-py)"
+    groups:
+      python-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    reviewers:
+      - "Darl1ng-r"
+    labels:
+      - "dependencies"
+      - "security"
+      - "javascript"
+    commit-message:
+      prefix: "chore(deps-js)"
+    groups:
+      npm-dev-toolchain:
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    reviewers:
+      - "Darl1ng-r"
+    labels:
+      - "dependencies"
+      - "security"
+      - "containers"
+    commit-message:
+      prefix: "chore(deps-docker)"
+
+  - package-ecosystem: "docker"
+    directory: "/deployments/docker/envoy"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    reviewers:
+      - "Darl1ng-r"
+    labels:
+      - "dependencies"
+      - "security"
+      - "containers"
+    commit-message:
+      prefix: "chore(deps-envoy)"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    reviewers:
+      - "Darl1ng-r"
+    labels:
+      - "dependencies"
+      - "security"
+      - "ci-cd"
+    commit-message:
+      prefix: "chore(deps-actions)"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "terraform"
+    directory: "/deployments/edge/terraform"
+    schedule:
+      interval: "weekly"
+      day: "wednesday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    reviewers:
+      - "Darl1ng-r"
+    labels:
+      - "dependencies"
+      - "security"
+      - "terraform"
+    commit-message:
+      prefix: "chore(deps-tf-edge)"
+
+  - package-ecosystem: "terraform"
+    directory: "/deployments/cicd/terraform"
+    schedule:
+      interval: "weekly"
+      day: "wednesday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    reviewers:
+      - "Darl1ng-r"
+    labels:
+      - "dependencies"
+      - "security"
+      - "terraform"
+    commit-message:
+      prefix: "chore(deps-tf-cicd)"

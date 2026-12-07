@@ -1,0 +1,43 @@
+# ════════════════════════════════════════════════════════════════════════════
+# AML Sentinel — OWASP ZAP OpenAPI DAST Rules Policy (Section 12)
+# Format: <plugin_id>\t<ACTION: FAIL|WARN|IGNORE>\t<justification>
+# Fails CI on any High/Critical injection, XSS, auth, traversal, or SSRF alert.
+# ════════════════════════════════════════════════════════════════════════════
+
+# High / Critical Active Vulnerabilities — Mandatory FAIL
+40012	FAIL	Reflected Cross-Site Scripting (XSS)
+40014	FAIL	Persistent Cross-Site Scripting (XSS)
+40016	FAIL	Persistent Cross-Site Scripting (Prime)
+40017	FAIL	Persistent Cross-Site Scripting (Spider)
+40018	FAIL	SQL Injection
+40019	FAIL	SQL Injection - MySQL
+40020	FAIL	SQL Injection - Hypersonic
+40021	FAIL	SQL Injection - Oracle
+40022	FAIL	SQL Injection - PostgreSQL
+40024	FAIL	SQL Injection - SQLite
+90018	FAIL	Advanced SQL Injection
+90019	FAIL	Server Side Code Injection
+90020	FAIL	Remote OS Command Injection
+90021	FAIL	XPath Injection
+90023	FAIL	XML External Entity Attack (XXE)
+6	FAIL	Path Traversal
+7	FAIL	Remote File Inclusion
+20015	FAIL	Heartbleed OpenSSL Vulnerability
+20019	FAIL	External Redirect
+40003	FAIL	CRLF Injection
+40008	FAIL	Parameter Tampering
+40009	FAIL	Server Side Include
+40046	FAIL	Server Side Request Forgery (SSRF)
+
+# Security Headers & Transport Hygiene — Enforced FAIL
+10020	FAIL	Missing Anti-clickjacking Header (X-Frame-Options)
+10021	FAIL	X-Content-Type-Options Header Missing
+10038	FAIL	Content Security Policy (CSP) Header Not Set
+10098	FAIL	Cross-Domain Misconfiguration (CORS Wildcard)
+
+# Medium / Informational Tuning (HTTP localhost runner lacks TLS termination)
+10035	WARN	Strict-Transport-Security Header (enforced at TLS Ingress/Envoy; runner uses plain HTTP)
+10049	WARN	Storable and Cacheable Content (non-API static assets use immutable cache)
+10027	IGNORE	Information Disclosure - Suspicious Comments (covered by Semgrep/Gitleaks)
+10096	IGNORE	Timestamp Disclosure - Unix (normal in structured JSON API timestamps)
+90033	WARN	Loosely Scoped Cookie

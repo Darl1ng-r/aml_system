@@ -150,7 +150,7 @@ def main() -> int:
         and "dockerfile: Dockerfile.distroless" in ci_txt
         and "dockerfile: deployments/docker/envoy/Dockerfile" in ci_txt
         and 'scan-type: "config"' in ci_txt
-        and "github/codeql-action/upload-sarif@v3" in ci_txt
+        and "github/codeql-action/upload-sarif@" in ci_txt
         and 'format: "cyclonedx"' in ci_txt
         and "sigstore/cosign-installer" in ci_txt
         and "cosign sign" in ci_txt

@@ -1,0 +1,201 @@
+"""
+Section 12: CI/CD Security & Governance Hardening Test Suite
+============================================================
+Verifies all 11 CI/CD controls:
+  1.  Workflow YAML validity, least-privilege permissions & 100% 40-char Action SHA pinning
+  2.  SAST (CodeQL, custom Semgrep AML rules, full-scope Bandit SARIF), Secret Scanning,
+      Dependency Scanning (Dependabot 5 ecosystems, PR dependency-review, pip-audit/npm/Trivy FS),
+      Container Scanning (Trivy x3 SARIF, Dockle, daily CVE drift), SBOM (CycloneDX + SPDX),
+      and Signed Artifacts (Cosign sign/verify/attest, SLSA provenance, K8s ClusterImagePolicy)
+  3.  Live active DAST smoke probe against in-process FastAPI ASGI app (6/6 checks)
+  4.  Pre-deployment approval, immutable digest & SLO DEPLOYMENT_FREEZE fail-closed gate
+  5.  GitHub governance auditor (CODEOWNERS, branch rulesets, protected environments, Terraform IaC)
+  6.  Section 12 pre-launch gate (`scripts/verify_launch_cicd.py` — 11/11 PASSED)
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+import yaml
+
+from main import app
+from scripts.audit_github_governance import audit_local_governance, audit_workflow_supply_chain
+from scripts.dast_smoke_check import run_dast_smoke_checks
+from scripts.verify_deploy_gate import evaluate_deploy_gate
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_sec12_all_workflows_valid_yaml_least_privilege_and_40char_sha_pinned():
+    wf_dir = ROOT / ".github" / "workflows"
+    wf_files = sorted(wf_dir.glob("*.yml"))
+    names = {p.name for p in wf_files}
+    assert {"ci.yml", "codeql.yml", "dast.yml", "load-and-chaos.yml", "security-scheduled.yml"}.issubset(names)
+
+    ok, violations = audit_workflow_supply_chain(wf_dir)
+    assert ok, f"Workflow supply-chain violations found: {violations}"
+
+
+def test_sec12_sast_secret_dependency_container_sbom_and_cosign_contracts():
+    ci_txt = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    ci = yaml.safe_load(ci_txt)
+    assert isinstance(ci, dict)
+    assert {"lint-and-audit", "test", "container-security", "build-and-sign", "deploy-staging", "deploy"}.issubset(
+        ci["jobs"].keys()
+    )
+
+    # SAST: Semgrep custom AML rules + full-scope Bandit SARIF + CodeQL
+    semgrep = yaml.safe_load((ROOT / ".semgrep/aml-security.yml").read_text(encoding="utf-8"))
+    rule_ids = {r["id"] for r in semgrep["rules"]}
+    assert {
+        "aml-no-raw-sql-in-routers",
+        "aml-no-base-http-middleware",
+        "aml-no-shell-true-subprocess",
+        "aml-no-unsafe-yaml-load",
+        "aml-no-tls-verify-false",
+        "aml-no-hardcoded-jwt-secret",
+    }.issubset(rule_ids)
+    assert "domain repositories" in ci_txt
+    assert "bandit-sast.sarif" in ci_txt
+    assert "semgrep-sast.sarif" in ci_txt
+
+    # Secret scanning & Dependabot 5 ecosystems
+    gitleaks = (ROOT / ".gitleaks.toml").read_text(encoding="utf-8")
+    assert "aml-live-api-key" in gitleaks and "aml-vault-service-token" in gitleaks
+    dependabot = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text(encoding="utf-8"))
+    ecosystems = {u["package-ecosystem"] for u in dependabot["updates"]}
+    assert {"pip", "npm", "docker", "github-actions", "terraform"}.issubset(ecosystems)
+
+    # Multi-format SBOM, Cosign verify & K8s ClusterImagePolicy
+    assert "aml-source-sbom.spdx.json" in ci_txt
+    assert "cosign verify " in ci_txt
+    assert "cosign verify-attestation --type cyclonedx" in ci_txt
+    assert "actions/attest-build-provenance@" in ci_txt
+    assert "actions/attest-sbom@" in ci_txt
+
+    sig_policy = yaml.safe_load((ROOT / "deployments/kubernetes/image-signature-policy.yaml").read_text(encoding="utf-8"))
+    assert sig_policy["kind"] == "ClusterImagePolicy"
+    assert sig_policy["spec"]["mode"] == "enforce"
+
+
+@pytest.mark.asyncio
+async def test_sec12_dast_smoke_probe_passes_against_live_asgi_app():
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://testserver",
+        timeout=10.0,
+        follow_redirects=False,
+    ) as client:
+        results = await run_dast_smoke_checks(client)
+
+    assert len(results) == 6
+    failures = [msg for ok, msg in results if not ok]
+    assert not failures, f"Active DAST smoke probe failures: {failures}"
+
+
+def test_sec12_deploy_gate_enforces_immutable_digest_refs_and_slo_freeze():
+    valid_digest = "ghcr.io/darl1ng-r/aml_system@sha256:" + ("f" * 64)
+
+    # 1. Valid production rollout on main with healthy SLO
+    ok, rec = evaluate_deploy_gate(
+        environment="production",
+        image_uri=valid_digest,
+        git_ref="refs/heads/main",
+        actor="sre-bot",
+        slo_snapshot={"release_policy": "RELEASE_ALLOWED"},
+    )
+    assert ok is True
+    assert rec["decision"] == "APPROVED"
+    assert rec["slo_policy"] == "RELEASE_ALLOWED"
+
+    # 2. Valid production rollout on signed semver release tag
+    ok_tag, _ = evaluate_deploy_gate(
+        environment="production",
+        image_uri=valid_digest,
+        git_ref="refs/tags/v2.4.1",
+        slo_snapshot={"error_budget": {"release_policy": "CAUTION"}},
+    )
+    assert ok_tag is True
+
+    # 3. Mutable tag (:latest or :sha-...) rejected fail-closed
+    ok_mut, rec_mut = evaluate_deploy_gate(
+        environment="production",
+        image_uri="ghcr.io/darl1ng-r/aml_system:latest",
+        git_ref="refs/heads/main",
+    )
+    assert ok_mut is False
+    assert any("immutable GHCR @sha256" in r for r in rec_mut["reasons"])
+
+    # 4. Unprotected feature branch rejected for staging and production
+    ok_branch_stg, _ = evaluate_deploy_gate(
+        environment="staging",
+        image_uri=valid_digest,
+        git_ref="refs/heads/feature/unreviewed",
+    )
+    ok_branch_prod, _ = evaluate_deploy_gate(
+        environment="production",
+        image_uri=valid_digest,
+        git_ref="refs/heads/feature/unreviewed",
+    )
+    assert ok_branch_stg is False
+    assert ok_branch_prod is False
+
+    # 5. DEPLOYMENT_FREEZE blocks production unless valid break-glass change ticket supplied
+    ok_freeze, rec_freeze = evaluate_deploy_gate(
+        environment="production",
+        image_uri=valid_digest,
+        git_ref="refs/heads/main",
+        slo_snapshot={"release_policy": "DEPLOYMENT_FREEZE"},
+    )
+    assert ok_freeze is False
+    assert rec_freeze["slo_policy"] == "DEPLOYMENT_FREEZE"
+
+    ok_bad_bg, _ = evaluate_deploy_gate(
+        environment="production",
+        image_uri=valid_digest,
+        git_ref="refs/heads/main",
+        slo_snapshot={"release_policy": "DEPLOYMENT_FREEZE"},
+        break_glass_ticket="INVALID-TICKET",
+    )
+    assert ok_bad_bg is False
+
+    ok_good_bg, rec_good_bg = evaluate_deploy_gate(
+        environment="production",
+        image_uri=valid_digest,
+        git_ref="refs/heads/main",
+        slo_snapshot={"release_policy": "DEPLOYMENT_FREEZE"},
+        break_glass_ticket="SEC-2026-0101",
+    )
+    assert ok_good_bg is True
+    assert rec_good_bg["break_glass_used"] is True
+    assert rec_good_bg["break_glass_ticket"] == "SEC-2026-0101"
+
+
+def test_sec12_governance_auditor_and_rulesets_valid():
+    results = audit_local_governance(ROOT)
+    assert len(results) == 5
+    failures = [msg for ok, msg in results if not ok]
+    assert not failures, f"Governance audit failures: {failures}"
+
+    ruleset = json.loads((ROOT / ".github/rulesets/main-branch-protection.json").read_text(encoding="utf-8"))
+    assert ruleset["bypass_actors"] == []
+    assert ruleset["enforcement"] == "active"
+
+
+def test_sec12_verify_launch_cicd_gate_passes_11_of_11():
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "verify_launch_cicd.py")],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"CI/CD launch gate failed:\n{proc.stdout}\n{proc.stderr}"
+    assert "11/11 PASSED" in proc.stdout
