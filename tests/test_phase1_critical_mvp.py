@@ -316,10 +316,14 @@ async def test_case_evidence_lifecycle(l2_investigator_token):
         mock_db.return_value.__aenter__.return_value = mock_conn
 
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            # 1. Upload evidence
+            # 1. Upload evidence (valid minimal 1x1 PNG so Pillow image recompression succeeds)
+            import base64 as _b64
+            _valid_1x1_png = _b64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+            )
             res_upload = await client.post(
                 f"/api/v1/cases/{case_id}/evidence",
-                files={"file": ("ofac_screenshot.png", b"\x89PNG\r\n\x1a\nfake-image-bytes", "image/png")},
+                files={"file": ("ofac_screenshot.png", _valid_1x1_png, "image/png")},
                 data={"description": "OFAC SDN screening result", "tags": "OFAC,SANCTIONS"},
                 headers={"Authorization": f"Bearer {l2_investigator_token}"}
             )

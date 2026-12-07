@@ -263,8 +263,8 @@
           <div style="background:#F5F4F0; border:1px dashed var(--border-strong); border-radius:var(--r-md); padding:16px; margin-bottom:16px;">
             <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:10px;">
               <div>
-                <label for="evidence-file-input" style="display:block; font-size:11px; font-weight:600; margin-bottom:4px;">Attach Document / Screenshot</label>
-                <input type="file" id="evidence-file-input" style="font-size:12px; width:100%;">
+                <label for="evidence-file-input" style="display:block; font-size:11px; font-weight:600; margin-bottom:4px;">Attach Document / Screenshot (PDF ≤25MB, DOCX/XLSX ≤15MB, PNG/JPG/WEBP/CSV ≤10MB, TXT/JSON ≤5MB)</label>
+                <input type="file" id="evidence-file-input" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.json,.docx,.xlsx" style="font-size:12px; width:100%;">
               </div>
               <div>
                 <label for="evidence-tags-input" style="display:block; font-size:11px; font-weight:600; margin-bottom:4px;">Tags / Classification</label>
@@ -863,24 +863,43 @@
           container.innerHTML = '<div style="text-align:center; padding:20px; color:var(--ink-soft); font-size:12px;">No evidence files attached to this case yet.</div>';
           return;
         }
-        container.innerHTML = items.map(ev => `
+        function _escEvidenceHtml(val) {
+          return String(val ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+        }
+        const safeCaseId = encodeURIComponent(String(caseId || ''));
+        container.innerHTML = items.map(ev => {
+          const safeEvId = encodeURIComponent(String(ev.id || ''));
+          const safeName = _escEvidenceHtml(ev.filename || 'evidence');
+          const safeDesc = _escEvidenceHtml(ev.description || 'No description');
+          const safeUploader = _escEvidenceHtml(ev.uploaded_by_name || 'Unknown');
+          const sizeKb = (Number(ev.file_size || 0) / 1024).toFixed(1);
+          return `
           <div style="background:#FFF; border:1px solid var(--panel-edge); border-radius:var(--r-md); padding:12px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
             <div>
-              <div style="font-weight:600; font-size:13px; color:var(--ink);">${ev.filename}</div>
+              <div style="font-weight:600; font-size:13px; color:var(--ink);">${safeName}</div>
               <div style="font-size:11px; color:var(--ink-soft); margin-top:2px;">
-                ${ev.description || 'No description'} · <span style="font-family:var(--font-data);">${(ev.file_size/1024).toFixed(1)} KB</span> · Uploaded by ${ev.uploaded_by_name}
+                ${safeDesc} · <span style="font-family:var(--font-data);">${sizeKb} KB</span> · Uploaded by ${safeUploader}
               </div>
             </div>
             <div style="display:flex; gap:6px; align-items:center;">
-              <a href="/api/v1/cases/${caseId}/evidence/${ev.id}/download" target="_blank" style="border:1px solid var(--panel-edge); color:var(--ink); padding:4px 8px; border-radius:var(--r-sm); font-size:11px; text-decoration:none;">
+              <a href="/api/v1/cases/${safeCaseId}/evidence/${safeEvId}/download" download rel="noopener noreferrer" style="border:1px solid var(--panel-edge); color:var(--ink); padding:4px 8px; border-radius:var(--r-sm); font-size:11px; text-decoration:none;">
                 Download
               </a>
-              <button onclick="deleteEvidence('${caseId}', '${ev.id}')" style="background:none; border:1px solid #FECACA; color:#DC2626; padding:4px 8px; border-radius:var(--r-sm); font-size:11px; cursor:pointer;">
+              <button type="button" class="btn-delete-evidence" data-case-id="${_escEvidenceHtml(caseId)}" data-ev-id="${_escEvidenceHtml(ev.id)}" style="background:none; border:1px solid #FECACA; color:#DC2626; padding:4px 8px; border-radius:var(--r-sm); font-size:11px; cursor:pointer;">
                 Remove
               </button>
             </div>
           </div>
-        `).join('');
+          `;
+        }).join('');
+        container.querySelectorAll('.btn-delete-evidence').forEach(btn => {
+          btn.addEventListener('click', () => deleteEvidence(btn.dataset.caseId, btn.dataset.evId));
+        });
       } catch (e) {
         console.error('Failed to load evidence files:', e);
         container.innerHTML = '<div style="color:var(--ink-soft); font-size:12px; padding:10px;">Error loading evidence files.</div>';
@@ -905,8 +924,30 @@
         return;
       }
 
+      const selectedFile = fileInput.files[0];
+      const _EV_LIMITS_MB = {
+        '.pdf': 25, '.docx': 15, '.xlsx': 15,
+        '.png': 10, '.jpg': 10, '.jpeg': 10, '.webp': 10, '.csv': 10,
+        '.txt': 5, '.json': 5
+      };
+      const dotIdx = selectedFile.name.lastIndexOf('.');
+      const fileExt = dotIdx >= 0 ? selectedFile.name.slice(dotIdx).toLowerCase() : '';
+      if (!Object.prototype.hasOwnProperty.call(_EV_LIMITS_MB, fileExt)) {
+        await window.SentinelDialog.alert('Unsupported file extension. Permitted: PDF, PNG, JPG, JPEG, WEBP, TXT, CSV, JSON, DOCX, XLSX.', { title: 'Upload Rejected' });
+        return;
+      }
+      if (selectedFile.size === 0) {
+        await window.SentinelDialog.alert('File cannot be empty (0 bytes).', { title: 'Upload Rejected' });
+        return;
+      }
+      const maxMb = _EV_LIMITS_MB[fileExt];
+      if (selectedFile.size > maxMb * 1024 * 1024) {
+        await window.SentinelDialog.alert(`File exceeds maximum size of ${maxMb} MB for ${fileExt.toUpperCase()} uploads.`, { title: 'Upload Rejected' });
+        return;
+      }
+
       const formData = new FormData();
-      formData.append('file', fileInput.files[0]);
+      formData.append('file', selectedFile);
       formData.append('description', document.getElementById('evidence-desc-input').value);
       formData.append('tags', document.getElementById('evidence-tags-input').value);
 

@@ -358,6 +358,30 @@ spec:
         description: "No successful Vault secret renewal recorded in over 2 hours; verify Vault connectivity, AppRole/K8s JWT auth, and TLS certs."
         runbook_url: "docs/runbooks/SRE-RB-045-defense-in-depth-security.md#vault-and-kms-rotation"
 
+    - alert: AMLUploadValidationSpike
+      expr: sum by (surface, reason) (increase(aml_upload_validations_total{outcome="rejected"}[15m])) >= 10
+      for: 2m
+      labels:
+        severity: warning
+        tier: security
+        component: file-uploads
+      annotations:
+        summary: "Elevated rejected file upload rate ({{ $labels.surface }} / {{ $labels.reason }})"
+        description: "10+ file uploads rejected in 15m on surface {{ $labels.surface }} (reason={{ $labels.reason }}); inspect for MIME/extension spoofing, pixel bombs, or abusive clients."
+        runbook_url: "docs/runbooks/SRE-RB-046-file-upload-security-and-quarantine.md#upload-validation-spike"
+
+    - alert: AMLQuarantinePromotionFailure
+      expr: sum by (outcome) (increase(aml_quarantine_promotions_total{outcome=~"rejected|error"}[15m])) >= 3
+      for: 1m
+      labels:
+        severity: warning
+        tier: security
+        component: file-uploads
+      annotations:
+        summary: "Quarantined pre-signed upload promotions failing ({{ $labels.outcome }})"
+        description: "Pre-signed S3 quarantine uploads failed screening or promotion (outcome={{ $labels.outcome }}); review ClamAV health and staged payload audit logs."
+        runbook_url: "docs/runbooks/SRE-RB-046-file-upload-security-and-quarantine.md#quarantine-promotion-triage"
+
   - name: aml.monitoring.watchdog
     interval: 30s
     rules:

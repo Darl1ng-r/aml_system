@@ -74,3 +74,5 @@ hvac==2.3.0
 httpx==0.28.1
 brotli==1.2.0
 h2>=4.1.0,<5.0.0
+# File Upload Security — Image Recompression & Metadata Stripping
+pillow==12.3.0

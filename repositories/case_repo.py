@@ -740,6 +740,70 @@ async def list_case_evidence_repo(
         )
 
 
+async def enforce_evidence_quotas_tx(
+    conn: Any,
+    *,
+    case_uuid: uuid.UUID,
+    tenant_uuid: uuid.UUID,
+    incoming_bytes: int,
+) -> None:
+    """
+    Zero-migration per-case and per-tenant evidence storage quota enforcement
+    backed by `idx_case_evidence_case` and `idx_case_evidence_tenant`.
+    """
+    from config import settings
+
+    if not hasattr(conn, "fetchrow"):
+        return
+    max_files_case = max(1, int(getattr(settings, "max_evidence_files_per_case", 100)))
+    max_bytes_case = max(1024, int(getattr(settings, "max_evidence_bytes_per_case", 250 * 1024 * 1024)))
+    max_bytes_tenant = max(1024, int(getattr(settings, "max_evidence_bytes_per_tenant", 5 * 1024 * 1024 * 1024)))
+
+    quota_row = await conn.fetchrow(
+        """
+        SELECT
+            (SELECT COUNT(*)::bigint FROM case_evidence WHERE case_id = $1 AND tenant_id = $2) AS case_file_count,
+            (SELECT COALESCE(SUM(file_size), 0)::bigint FROM case_evidence WHERE case_id = $1 AND tenant_id = $2) AS case_bytes,
+            (SELECT COALESCE(SUM(file_size), 0)::bigint FROM case_evidence WHERE tenant_id = $2) AS tenant_bytes;
+        """,
+        case_uuid,
+        tenant_uuid,
+    )
+    if not isinstance(quota_row, Mapping):
+        return
+    case_count = quota_row.get("case_file_count")
+    case_bytes = quota_row.get("case_bytes")
+    tenant_bytes = quota_row.get("tenant_bytes")
+
+    if isinstance(case_count, int) and not isinstance(case_count, bool) and case_count >= max_files_case:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Case evidence quota exceeded: maximum {max_files_case} attachments per case.",
+        )
+    if (
+        isinstance(case_bytes, int)
+        and not isinstance(case_bytes, bool)
+        and (case_bytes + max(0, int(incoming_bytes))) > max_bytes_case
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=(
+                f"Case storage quota exceeded (limit: {max_bytes_case // (1024 * 1024)} MB per case)."
+            ),
+        )
+    if (
+        isinstance(tenant_bytes, int)
+        and not isinstance(tenant_bytes, bool)
+        and (tenant_bytes + max(0, int(incoming_bytes))) > max_bytes_tenant
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=(
+                f"Tenant evidence storage quota exceeded (limit: {max_bytes_tenant // (1024 * 1024)} MB)."
+            ),
+        )
+
+
 async def insert_case_evidence_atomic(
     *,
     evidence_id: uuid.UUID,
@@ -759,9 +823,11 @@ async def insert_case_evidence_atomic(
     safe_description: str,
     parsed_tags: list[str],
     current_user: Mapping[str, Any],
+    audit_extra: Mapping[str, Any] | None = None,
     conn_factory: Any = None,
 ) -> uuid.UUID:
     factory = conn_factory or get_async_db_conn
+    tenant_uuid = uuid.UUID(str(tenant_id))
     async with factory(tenant_id=tenant_id) as conn:
         resolved_case_uuid = await resolve_case_uuid_tx(
             conn, raw_case_uuid, tenant_id, current_user, auto_create=True
@@ -770,13 +836,19 @@ async def insert_case_evidence_atomic(
             case_status = await conn.fetchval(
                 "SELECT status FROM cases WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
                 resolved_case_uuid,
-                uuid.UUID(str(tenant_id)),
+                tenant_uuid,
             )
             if isinstance(case_status, str) and case_status.upper() == "CLOSED":
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Deterministic state guard violation: Cannot attach evidence to a CLOSED case.",
                 )
+        await enforce_evidence_quotas_tx(
+            conn,
+            case_uuid=resolved_case_uuid,
+            tenant_uuid=tenant_uuid,
+            incoming_bytes=file_size,
+        )
         await conn.execute(
             """
             INSERT INTO case_evidence (
@@ -788,7 +860,7 @@ async def insert_case_evidence_atomic(
             """,
             evidence_id,
             resolved_case_uuid,
-            uuid.UUID(str(tenant_id)),
+            tenant_uuid,
             safe_filename,
             safe_content_type,
             file_size,
@@ -801,6 +873,17 @@ async def insert_case_evidence_atomic(
             safe_description,
             parsed_tags,
         )
+        audit_details: dict[str, Any] = {
+            "evidence_id": str(evidence_id),
+            "filename": safe_filename,
+            "content_type": safe_content_type,
+            "size": file_size,
+            "sha256": sha256_digest,
+            "storage_backend": backend_name,
+            "scan_status": scan_status,
+        }
+        if audit_extra:
+            audit_details.update(dict(audit_extra))
         await record_audit_event_tx(
             conn=conn,
             action="UPLOAD_EVIDENCE",
@@ -810,13 +893,7 @@ async def insert_case_evidence_atomic(
             resource_type="CASE",
             resource_id=str(resolved_case_uuid),
             tenant_id=str(tenant_id),
-            details={
-                "evidence_id": str(evidence_id),
-                "filename": safe_filename,
-                "size": file_size,
-                "sha256": sha256_digest,
-                "storage_backend": backend_name,
-            },
+            details=audit_details,
         )
         return resolved_case_uuid
 
@@ -869,7 +946,7 @@ async def fetch_case_evidence_for_download_repo(
     async with factory(tenant_id=tenant_id) as conn:
         resolved_case_uuid = await resolve_case_uuid_tx(conn, raw_uuid, tenant_id, current_user, auto_create=False)
         return await conn.fetchrow(
-            "SELECT storage_key, filename, content_type, sha256_digest, storage_backend FROM case_evidence WHERE id = $1 AND case_id = $2;",
+            "SELECT storage_key, filename, content_type, sha256_digest, storage_backend, scan_status FROM case_evidence WHERE id = $1 AND case_id = $2;",
             ev_uuid,
             resolved_case_uuid,
         )

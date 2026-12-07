@@ -40,6 +40,13 @@ data:
   CLAMAV_REQUIRED_IN_HARDENED: "true"
   STRICT_UPLOAD_MAGIC_BYTES: "true"
   REJECT_ACTIVE_PDF_CONTENT: "true"
+  # Section 10: File Upload Hardening (image recompression, quarantine prefix, quotas, isolated download origin)
+  IMAGE_RECOMPRESSION_ENABLED: "true"
+  IMAGE_MAX_PIXELS: "25000000"
+  IMAGE_MAX_DIMENSION: "8192"
+  EVIDENCE_QUARANTINE_PREFIX: "quarantine"
+  MAX_EVIDENCE_FILES_PER_CASE: "100"
+  EVIDENCE_DOWNLOAD_ORIGIN: "https://files.aml.example.com"
   GEO_BLOCKED_COUNTRIES: "KP,IR,SY,CU"
   OUTBOUND_CERT_PIN_MODE: "enforce"
   FINCEN_TRANSPORT: "rest"

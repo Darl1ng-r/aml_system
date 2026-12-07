@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -231,20 +230,49 @@ async def submit_public_rfi_atomic(
     pre_mime: str = "application/octet-stream"
     pre_raw_size: int = 0
     pre_sha256: str | None = None
+    pre_orig_sha256: str | None = None
+    pre_image_recompressed: bool = False
     pre_scan_detail: str = "CLEAN"
     pre_evidence_id: uuid.UUID | None = None
     stored_backend = None
     stored_key: str | None = None
 
     if file is not None and file.filename:
-        safe_name = sanitize_filename_fn(file.filename)
-        ext = os.path.splitext(safe_name)[1].lower()
-        mime = (file.content_type or "application/octet-stream").lower().split(";")[0].strip()
+        from services.image_sanitizer import ImageSanitizationError, sanitize_image_async
+        from services.upload_security import (
+            ALLOWED_RFI_EXTENSIONS,
+            IMAGE_RECOMPRESS_MIMES,
+            build_opaque_object_key,
+            validate_upload_metadata,
+        )
+
+        # Call caller-provided sanitizer hook (honors tests patching sanitize_filename_fn)
+        _ = sanitize_filename_fn(file.filename)
+        meta = validate_upload_metadata(
+            file.filename,
+            file.content_type,
+            allowed_extensions=ALLOWED_RFI_EXTENSIONS,
+            surface="rfi",
+        )
+        safe_name = meta.display_filename
+        ext = meta.canonical_ext
+        mime = meta.canonical_mime
         if ext in forbidden_extensions or mime not in allowed_mimes:
             raise HTTPException(
                 status_code=400,
                 detail="Unsupported document type. Upload PDF, PNG, JPEG, TXT, or CSV.",
             )
+
+        effective_max = min(int(max_evidence_bytes), int(meta.max_bytes))
+        declared_size = getattr(file, "size", None)
+        if isinstance(declared_size, int) and not isinstance(declared_size, bool):
+            if declared_size == 0:
+                raise HTTPException(status_code=400, detail="Uploaded document cannot be empty (0 bytes).")
+            if declared_size > effective_max:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Uploaded document exceeds the {effective_max // (1024 * 1024)} MB limit for {mime}.",
+                )
 
         buf = bytearray()
         while True:
@@ -252,12 +280,14 @@ async def submit_public_rfi_atomic(
             if not chunk:
                 break
             buf.extend(chunk)
-            if len(buf) > max_evidence_bytes:
+            if len(buf) > effective_max:
                 raise HTTPException(
                     status_code=413,
-                    detail="Uploaded document exceeds the 25 MB limit.",
+                    detail=f"Uploaded document exceeds the {effective_max // (1024 * 1024)} MB limit for {mime}.",
                 )
         raw_bytes = bytes(buf)
+        if len(raw_bytes) == 0:
+            raise HTTPException(status_code=400, detail="Uploaded document cannot be empty (0 bytes).")
 
         import inspect
 
@@ -285,18 +315,48 @@ async def submit_public_rfi_atomic(
                 detail="Uploaded document did not pass automated security screening.",
             )
 
+        stored_bytes = raw_bytes
+        orig_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+        stored_sha256 = orig_sha256
+        if mime in IMAGE_RECOMPRESS_MIMES:
+            try:
+                img_res = await sanitize_image_async(
+                    raw_bytes, mime, max_output_bytes=effective_max
+                )
+            except ImageSanitizationError as img_err:
+                token_tag = str(token_hash)[:16]
+                log_audit_event(
+                    event_type="SECURITY_ALERT",
+                    actor_id=f"rfi:{token_tag}",
+                    actor_role="EXTERNAL_RFI",
+                    action="IMAGE_SANITIZATION_BLOCKED_RFI",
+                    resource_type="RFI",
+                    resource_id=token_tag,
+                    tenant_id=tenant_id,
+                    details={"file_name": safe_name, "error_code": img_err.code, "original_sha256": orig_sha256},
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Uploaded image did not pass automated security sanitization.",
+                )
+            stored_bytes = img_res.data
+            stored_sha256 = img_res.sanitized_sha256
+            pre_image_recompressed = img_res.recompressed
+
         pre_safe_name = safe_name
         pre_mime = mime
-        pre_raw_size = len(raw_bytes)
-        pre_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+        pre_raw_size = len(stored_bytes)
+        pre_sha256 = stored_sha256
+        pre_orig_sha256 = orig_sha256
         pre_scan_detail = scan_detail or "CLEAN"
         pre_evidence_id = uuid.uuid4()
         stored_backend = storage_factory()
-        object_key = f"rfi_{pre_evidence_id}_{safe_name}"
+        # Opaque UUID-only storage key (zero customer filename text on disk/S3)
+        object_key = build_opaque_object_key(pre_evidence_id, ext, prefix_tag="rfi")
         stored_key = await stored_backend.put_object(
             str(tenant_id),
             object_key,
-            raw_bytes,
+            stored_bytes,
             mime,
         )
 
@@ -421,6 +481,8 @@ async def submit_public_rfi_atomic(
                     "rfi_id": str(rfi["id"]),
                     "filename": uploaded_filename,
                     "sha256": uploaded_sha256,
+                    "original_sha256": pre_orig_sha256,
+                    "image_recompressed": pre_image_recompressed,
                     "evidence_ids": [str(eid) for eid in evidence_ids],
                 },
             )

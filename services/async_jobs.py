@@ -167,7 +167,7 @@ async def execute_async_job(
             filename = f"alerts_report_{job_uuid.hex[:8]}.html"
             backend = get_evidence_storage_backend()
             storage_key = await backend.put_object(
-                tenant_id, f"job_{job_uuid}_{filename}", artifact_bytes, "text/html"
+                tenant_id, f"job_{job_uuid}.html", artifact_bytes, "text/html", prefix="exports"
             )
             await complete_async_job_repo(
                 tenant_id=tenant_id,
@@ -210,7 +210,7 @@ async def execute_async_job(
             filename = f"alerts_export_{job_uuid.hex[:8]}.csv"
             backend = get_evidence_storage_backend()
             storage_key = await backend.put_object(
-                tenant_id, f"job_{job_uuid}_{filename}", artifact_bytes, "text/csv"
+                tenant_id, f"job_{job_uuid}.csv", artifact_bytes, "text/csv", prefix="exports"
             )
             await complete_async_job_repo(
                 tenant_id=tenant_id,
@@ -241,7 +241,7 @@ async def execute_async_job(
             filename = f"examiner_packet_{str(case_id)[:8]}_{job_uuid.hex[:6]}.zip"
             backend = get_evidence_storage_backend()
             storage_key = await backend.put_object(
-                tenant_id, f"job_{job_uuid}_{filename}", zip_bytes, "application/zip"
+                tenant_id, f"job_{job_uuid}.zip", zip_bytes, "application/zip", prefix="exports"
             )
             await complete_async_job_repo(
                 tenant_id=tenant_id,

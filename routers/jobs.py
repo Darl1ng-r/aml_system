@@ -267,6 +267,8 @@ async def get_async_job_status(
                 str(storage_key),
                 expires_in=300,
                 download_filename=job.get("artifact_filename"),
+                content_type=job.get("artifact_content_type"),
+                allowed_prefixes=("exports", "evidence"),
             )
             download_url = signed["url"]
         except Exception as exc:  # noqa: BLE001

@@ -392,6 +392,24 @@ aml_malware_scans_total = _get_or_create_counter(
     ["outcome", "reason"],
 )
 
+aml_upload_validations_total = _get_or_create_counter(
+    "aml_upload_validations_total",
+    "Total file upload policy validation outcomes by upload surface, outcome, and reason.",
+    ["surface", "outcome", "reason"],
+)
+
+aml_image_recompressions_total = _get_or_create_counter(
+    "aml_image_recompressions_total",
+    "Total uploaded image decode/recompression operations by format and outcome.",
+    ["format", "outcome"],
+)
+
+aml_quarantine_promotions_total = _get_or_create_counter(
+    "aml_quarantine_promotions_total",
+    "Total pre-signed S3 quarantine upload promotion outcomes.",
+    ["outcome"],
+)
+
 aml_ransomware_anomaly_total = _get_or_create_counter(
     "aml_ransomware_anomaly_total",
     "Total ransomware anomaly tripwire detections by signal type.",
@@ -684,6 +702,28 @@ def record_malware_scan(outcome: str, reason: str):
         aml_malware_scans_total.labels(
             outcome=str(outcome)[:24], reason=str(reason)[:48]
         ).inc()
+
+
+def record_upload_validation(surface: str, outcome: str, reason: str):
+    if aml_upload_validations_total:
+        aml_upload_validations_total.labels(
+            surface=str(surface)[:24],
+            outcome=str(outcome)[:24],
+            reason=str(reason)[:48],
+        ).inc()
+
+
+def record_image_recompression(image_format: str, outcome: str):
+    if aml_image_recompressions_total:
+        aml_image_recompressions_total.labels(
+            format=str(image_format)[:16],
+            outcome=str(outcome)[:24],
+        ).inc()
+
+
+def record_quarantine_promotion(outcome: str):
+    if aml_quarantine_promotions_total:
+        aml_quarantine_promotions_total.labels(outcome=str(outcome)[:24]).inc()
 
 
 def record_ransomware_anomaly(signal: str):

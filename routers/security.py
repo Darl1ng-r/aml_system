@@ -45,6 +45,12 @@ router = APIRouter(prefix="/api/v1/security", tags=["Security Defense"])
 MAX_CSP_REPORT_BYTES = 16 * 1024  # 16 KiB hard ceiling
 
 
+def _build_file_upload_posture() -> dict[str, Any]:
+    from services.upload_security import get_upload_policy_snapshot
+
+    return dict(get_upload_policy_snapshot())
+
+
 class IPBlockRequest(StrictBaseModel):
     ip: str = Field(..., min_length=3, max_length=64, description="IPv4 or IPv6 address to block.")
     reason: str = Field(..., min_length=3, max_length=120, description="Incident or ticket justification.")
@@ -179,6 +185,7 @@ async def get_security_posture(
             "strict_upload_magic_bytes": bool(getattr(settings, "strict_upload_magic_bytes", True)),
             "reject_active_pdf_content": bool(getattr(settings, "reject_active_pdf_content", True)),
         },
+        "file_uploads": _build_file_upload_posture(),
         "ransomware_protection": {
             "delete_velocity_threshold_5m": int(getattr(settings, "ransomware_delete_threshold_5m", 10)),
             "isolated_backup_bucket_configured": bool(getattr(settings, "backup_s3_bucket", "")),

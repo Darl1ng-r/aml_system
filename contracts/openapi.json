@@ -1559,6 +1559,69 @@
         "title": "ErasureRequest",
         "type": "object"
       },
+      "EvidenceConfirmUploadRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "content_type": {
+            "maxLength": 150,
+            "minLength": 3,
+            "title": "Content Type",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "evidence_id": {
+            "maxLength": 64,
+            "minLength": 32,
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "expected_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Sha256"
+          },
+          "filename": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 25,
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "evidence_id",
+          "filename",
+          "content_type"
+        ],
+        "title": "EvidenceConfirmUploadRequest",
+        "type": "object"
+      },
       "EvidenceMetadata": {
         "properties": {
           "case_id": {
@@ -1661,17 +1724,10 @@
         "additionalProperties": false,
         "properties": {
           "content_type": {
-            "anyOf": [
-              {
-                "maxLength": 150,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": "application/octet-stream",
-            "title": "Content Type"
+            "maxLength": 150,
+            "minLength": 3,
+            "title": "Content Type",
+            "type": "string"
           },
           "expires_in": {
             "default": 300,
@@ -1695,6 +1751,7 @@
         },
         "required": [
           "filename",
+          "content_type",
           "file_size"
         ],
         "title": "EvidencePresignUploadRequest",
@@ -8368,7 +8425,7 @@
     },
     "/api/v1/cases/{case_id}/evidence": {
       "get": {
-        "description": "List all evidence attachments registered to an AML case.",
+        "description": "List all evidence attachments registered to an AML case (masking raw host filesystem paths).",
         "operationId": "list_case_evidence_api_v1_cases__case_id__evidence_get",
         "parameters": [
           {
@@ -8472,9 +8529,65 @@
         ]
       }
     },
+    "/api/v1/cases/{case_id}/evidence/confirm-upload": {
+      "post": {
+        "description": "Completes a direct-to-S3 pre-signed upload staged in `quarantine/{tenant_id}/`:\n  1. Verifies size via S3 HEAD before reading into memory.\n  2. Runs layered malware + ClamAV AV scan + Pillow image recompression.\n  3. Verifies optional client-supplied `expected_sha256` against raw staged bytes.\n  4. Promotes clean sanitized bytes to immutable `evidence/{tenant_id}/{uuid}{ext}`.\n  5. Persists `case_evidence` + dual-hash WORM audit record (enforcing quotas).\n  6. Always purges the ephemeral `quarantine/` object (including on rejection).",
+        "operationId": "confirm_presigned_evidence_upload_api_v1_cases__case_id__evidence_confirm_upload_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceConfirmUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Confirm Presigned Evidence Upload",
+        "tags": [
+          "Case Evidence Locker"
+        ]
+      }
+    },
     "/api/v1/cases/{case_id}/evidence/presign-upload": {
       "post": {
-        "description": "Mints a short-lived SigV4 pre-signed S3 PUT URL for direct browser/client upload,\noffloading large evidence binary transfers from stateless FastAPI pods.",
+        "description": "Mints a short-lived SigV4 pre-signed S3 PUT URL targeting the isolated `quarantine/`\nstaging prefix with a SigV4-signed `content-length` header and opaque UUID key.\nCallers MUST follow up with `POST /confirm-upload` to scan, recompress, and promote\nthe object into live `evidence/` storage.",
         "operationId": "presign_evidence_upload_api_v1_cases__case_id__evidence_presign_upload_post",
         "parameters": [
           {
@@ -8585,7 +8698,7 @@
     },
     "/api/v1/cases/{case_id}/evidence/{evidence_id}/download": {
       "get": {
-        "description": "Downloads a stored evidence attachment for an AML case.",
+        "description": "Downloads a clean, integrity-verified evidence attachment with sandbox isolation headers.",
         "operationId": "download_case_evidence_api_v1_cases__case_id__evidence__evidence_id__download_get",
         "parameters": [
           {
@@ -8640,7 +8753,7 @@
     },
     "/api/v1/cases/{case_id}/evidence/{evidence_id}/presign-download": {
       "get": {
-        "description": "Mints a short-lived SigV4 pre-signed S3 GET URL for direct object-store downloads,\nkeeping stateless FastAPI pods out of the large-file data plane.",
+        "description": "Mints a short-lived SigV4 pre-signed S3 GET URL for direct object-store downloads,\nstrictly enforcing `scan_status=CLEAN*` and forced `attachment` disposition.",
         "operationId": "presign_evidence_download_api_v1_cases__case_id__evidence__evidence_id__presign_download_get",
         "parameters": [
           {

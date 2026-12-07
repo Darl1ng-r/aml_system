@@ -1,0 +1,87 @@
+# ════════════════════════════════════════════════════════════════════════════
+# AML Sentinel — File Upload Security & Storage Isolation Policy (Section 10)
+# ════════════════════════════════════════════════════════════════════════════
+# Declarative governance specification paired with:
+#   - services/upload_security.py (positive extension allowlists, MIME matrix,
+#     filename sanitization, opaque UUID keys, RFC 5987 Content-Disposition)
+#   - services/malware_scanner.py (EICAR, executables, polyglots, streaming ZIP
+#     bomb, OOXML type/XXE/external-template, FlateDecode PDF active content)
+#   - services/image_sanitizer.py (Pillow pixel-bomb cap, EXIF/GPS/XMP strip,
+#     deterministic recompression with dual forensic SHA-256 WORM audit logging)
+#   - services/evidence_storage.py (ClamAV zINSTREAM, quarantine/evidence/exports
+#     prefixes, signed Content-Length, local 0o700/0o600 + O_NOFOLLOW)
+#   - deployments/edge/terraform/storage_isolation.tf (S3 BPA, KMS, CORS, WORM)
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aml-upload-storage-isolation-policy
+  namespace: aml-system
+  labels:
+    app.kubernetes.io/name: aml-platform
+    app.kubernetes.io/component: file-upload-security
+data:
+  policy.yaml: |
+    schema_version: "1.0"
+    origin_isolation:
+      app_origin: "https://aml.example.com"
+      isolated_download_origin: "https://files.aml.example.com"
+      shared_cookies_allowed: false
+      static_mount_of_evidence_forbidden: true
+      local_pod_fs_forbidden_in_hardened: true
+      dockerignore_excludes_storage: true
+    bucket_and_prefix_isolation:
+      evidence_bucket: "aml-compliance-evidence-prod"
+      backup_bucket: "aml-pitr-backups-worm-prod"
+      audit_archive_bucket: "aml-audit-worm-prod"
+      block_public_access: true
+      object_ownership: "BucketOwnerEnforced"
+      prefixes:
+        quarantine: "quarantine/{tenant_id}/{uuid}{ext}"
+        evidence: "evidence/{tenant_id}/{uuid}{ext}"
+        exports: "exports/{tenant_id}/job_{uuid}{ext}"
+      quarantine_auto_expire_hours: 24
+      exports_auto_expire_days: 7
+      evidence_worm_retention_years: 5
+      opaque_uuid_keys_only: true
+    validation_controls:
+      wildcard_octet_stream_blocked: true
+      positive_extension_allowlist:
+        internal_evidence: [".pdf", ".png", ".jpg", ".jpeg", ".webp", ".txt", ".csv", ".json", ".docx", ".xlsx"]
+        external_rfi: [".pdf", ".png", ".jpg", ".jpeg", ".txt", ".csv"]
+      headerless_text_supported: [".txt", ".csv", ".json"]
+      reject_empty_bytes: true
+      reject_double_extensions: true
+      reject_bidi_rtlo_and_ads: true
+      max_filename_length: 120
+    size_limits_bytes:
+      global_max_body_bytes: 27262976
+      pdf: 26214400
+      docx_xlsx: 15728640
+      images_png_jpeg_webp: 10485760
+      csv: 10485760
+      txt_json: 5242880
+      presigned_content_length_signed: true
+    quotas:
+      max_files_per_case: 100
+      max_bytes_per_case: 262144000
+      max_bytes_per_tenant: 5368709120
+    image_recompression:
+      enabled: true
+      engine: "Pillow"
+      max_pixels: 25000000
+      max_dimension: 8192
+      reject_animated: true
+      strip_all_metadata_and_trailing_bytes: true
+      dual_sha256_worm_audit: true
+    virus_scanning:
+      clamav_required_in_hardened: true
+      presigned_uploads_must_confirm_from_quarantine: true
+      download_requires_clean_scan_status: true
+    download_headers:
+      content_disposition: "attachment; filename=\"...\"; filename*=UTF-8''..."
+      content_security_policy: "default-src 'none'; sandbox"
+      x_content_type_options: "nosniff"
+      x_download_options: "noopen"
+      cross_origin_resource_policy: "same-origin"
+      cache_control: "private, no-store, max-age=0"

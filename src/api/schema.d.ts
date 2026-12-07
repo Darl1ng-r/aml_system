@@ -240,6 +240,14 @@ export interface Schemas {
     account_number: string;
     reason: string;
   };
+  EvidenceConfirmUploadRequest: {
+    content_type: string;
+    description?: string | null;
+    evidence_id: string;
+    expected_sha256?: string | null;
+    filename: string;
+    tags?: string[];
+  };
   EvidenceMetadata: {
     case_id: string;
     content_type: string;
@@ -257,7 +265,7 @@ export interface Schemas {
     uploaded_by_name: string;
   };
   EvidencePresignUploadRequest: {
-    content_type?: string | null;
+    content_type: string;
     expires_in?: number;
     file_size: number;
     filename: string;
@@ -654,6 +662,7 @@ export type ApiEndpoints = {
   "/api/v1/cases": "GET" | "POST";
   "/api/v1/cases/correlate": "POST";
   "/api/v1/cases/{case_id}/evidence": "GET" | "POST";
+  "/api/v1/cases/{case_id}/evidence/confirm-upload": "POST";
   "/api/v1/cases/{case_id}/evidence/presign-upload": "POST";
   "/api/v1/cases/{case_id}/evidence/{evidence_id}": "DELETE";
   "/api/v1/cases/{case_id}/evidence/{evidence_id}/download": "GET";

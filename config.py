@@ -290,6 +290,25 @@ class Settings(BaseSettings):
     ransomware_delete_threshold_5m: int = 10
     backup_s3_bucket: str = ""
 
+    # Section 10: File Upload Hardening Controls (image recompression, per-type caps, quotas, quarantine)
+    image_recompression_enabled: bool = True
+    image_max_pixels: int = 25_000_000
+    image_max_dimension: int = 8192
+    image_jpeg_quality: int = 88
+    image_webp_quality: int = 88
+    image_reject_animated: bool = True
+    max_evidence_bytes_pdf: int = 25 * 1024 * 1024
+    max_evidence_bytes_office: int = 15 * 1024 * 1024
+    max_evidence_bytes_image: int = 10 * 1024 * 1024
+    max_evidence_bytes_csv: int = 10 * 1024 * 1024
+    max_evidence_bytes_text: int = 5 * 1024 * 1024
+    max_evidence_files_per_case: int = 100
+    max_evidence_bytes_per_case: int = 250 * 1024 * 1024
+    max_evidence_bytes_per_tenant: int = 5 * 1024 * 1024 * 1024
+    evidence_quarantine_prefix: str = "quarantine"
+    clamav_scan_timeout_seconds: float = 15.0
+    evidence_download_origin: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

@@ -25,7 +25,6 @@ from repositories.rfi_repo import (
     submit_public_rfi_atomic,
 )
 from routers.evidence import (
-    ALLOWED_EVIDENCE_MIMES,
     FORBIDDEN_EXTENSIONS,
     MAX_EVIDENCE_BYTES,
     _sanitize_evidence_filename,
@@ -43,6 +42,7 @@ from services.rfi import (
     resume_case_sla_after_rfi,
     serialize_public_rfi_safe,
 )
+from services.upload_security import ALLOWED_RFI_MIMES
 
 logger = logging.getLogger("aml.rfi")
 
@@ -305,7 +305,7 @@ async def submit_public_rfi_response(
         safe_notes=safe_notes,
         file=file,
         sanitize_filename_fn=_sanitize_evidence_filename,
-        allowed_mimes=ALLOWED_EVIDENCE_MIMES,
+        allowed_mimes=ALLOWED_RFI_MIMES,
         forbidden_extensions=FORBIDDEN_EXTENSIONS,
         max_evidence_bytes=MAX_EVIDENCE_BYTES,
         scan_fn=scan_bytes_for_malware,
