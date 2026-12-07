@@ -7,7 +7,7 @@
 # - Shell-less pure-Python entrypoint & HEALTHCHECK (zero curl/bash in runtime)
 
 # Stage 1: Python Build & Dependencies
-FROM python:3.11.9-slim-bookworm AS builder
+FROM python:3.15.2-slim-bookworm AS builder
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 WORKDIR /build
@@ -42,7 +42,7 @@ COPY static ./static
 RUN node scripts/build_frontend_assets.mjs
 
 # Stage 3: Hardened Minimal Runtime Container (P1-05, P1-14, P3-01, P3-07, Section 11)
-FROM python:3.11.9-slim-bookworm AS runtime
+FROM python:3.15.2-slim-bookworm AS runtime
 
 LABEL org.opencontainers.image.title="AML Sentinel API & Workers" \
       org.opencontainers.image.description="Hardened minimal non-root AML compliance platform runtime" \

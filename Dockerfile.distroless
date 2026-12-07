@@ -7,7 +7,7 @@
 # Build: docker build -f Dockerfile.distroless -t aml-system:distroless .
 
 # Stage 1: Debian 12 Python Dependency Builder (matches distroless debian12 Python 3.11 ABI)
-FROM python:3.11.9-slim-bookworm AS builder
+FROM python:3.15.2-slim-bookworm AS builder
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 WORKDIR /build
