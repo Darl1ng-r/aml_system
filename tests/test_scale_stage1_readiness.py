@@ -143,7 +143,9 @@ def test_stage1_s3_presigned_put_and_get_sigv4_structure_and_clamping():
     assert parsed_get.path == f"/aml-evidence/evidence/{TENANT_A}/ev123_wire.pdf"
     get_qs = parse_qs(parsed_get.query)
     assert get_qs["X-Amz-Expires"] == [str(PRESIGN_MAX_EXPIRY_SECONDS)]
-    assert get_qs["response-content-disposition"] == ['attachment; filename="wire_receipt.pdf"']
+    disp = get_qs["response-content-disposition"][0]
+    assert disp.startswith('attachment; filename="wire_receipt.pdf"')
+    assert "filename*=UTF-8''wire_receipt.pdf" in disp
     assert len(get_qs["X-Amz-Signature"][0]) == 64
 
     # Strict cross-tenant, cross-bucket, and path-traversal rejection

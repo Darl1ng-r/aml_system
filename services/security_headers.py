@@ -168,11 +168,13 @@ class SecurityHeadersMiddleware:
         csp_nonce = state.get("csp_nonce")
         nonce_applied = bool(state.get("csp_nonce_applied", False))
 
-        headers["Content-Security-Policy"] = self._effective_csp(
-            path,
-            csp_nonce=csp_nonce,
-            nonce_applied=nonce_applied,
-        )
+        existing_csp = (headers.get("content-security-policy") or "").strip().lower()
+        if not (existing_csp.startswith("default-src 'none'") and "sandbox" in existing_csp):
+            headers["Content-Security-Policy"] = self._effective_csp(
+                path,
+                csp_nonce=csp_nonce,
+                nonce_applied=nonce_applied,
+            )
         headers["X-Frame-Options"] = "DENY"
         headers["X-Content-Type-Options"] = "nosniff"
 

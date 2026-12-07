@@ -281,13 +281,12 @@ def test_sec10_deep_container_ooxml_pdf_flate_json_depth_and_headerless_text():
         zf.writestr("[Content_Types].xml", "<Types/>")
         zf.writestr("word/document.xml", b"0" * (2 * 1024 * 1024))
     raw_zip = bytearray(bomb_buf.getvalue())
-    # Patch central-directory uncompressed size of word/document.xml from 2 MiB down to 16 bytes
+    # Patch BOTH local file header and central-directory uncompressed size from 2 MiB down to 16 bytes
     size_bytes = struct.pack("<I", 2 * 1024 * 1024)
-    idx = raw_zip.rfind(size_bytes)
-    assert idx != -1
-    raw_zip[idx : idx + 4] = struct.pack("<I", 16)
+    assert raw_zip.count(size_bytes) >= 2
+    patched_zip = bytes(raw_zip).replace(size_bytes, struct.pack("<I", 16))
     ok_spoof_bomb, r_spoof_bomb = inspect_upload_payload(
-        bytes(raw_zip),
+        patched_zip,
         filename="spoof_bomb.docx",
         content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
