@@ -34,7 +34,7 @@ RUN pip install --prefix=/install --no-cache-dir -r requirements.txt \
     && cp -av /usr/lib/aarch64-linux-gnu/libpq.so* /usr/lib/aarch64-linux-gnu/libgomp.so* /runtime-libs/ 2>/dev/null || true
 
 # Stage 2: Deterministic Frontend Asset Minification & Content-Hashing
-FROM node:20.18-bookworm-slim AS assets
+FROM node:26.14-bookworm-slim AS assets
 
 WORKDIR /assets
 

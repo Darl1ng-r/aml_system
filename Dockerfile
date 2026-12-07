@@ -30,7 +30,7 @@ RUN pip install --prefix=/install --no-cache-dir -r requirements.txt \
     && find /install -type d -name "__pycache__" -prune -exec rm -rf {} +
 
 # Stage 2: Deterministic Frontend Asset Minification & Content-Hashing (Zero Node in runtime)
-FROM node:20.18-bookworm-slim AS assets
+FROM node:26.14-bookworm-slim AS assets
 
 WORKDIR /assets
 
