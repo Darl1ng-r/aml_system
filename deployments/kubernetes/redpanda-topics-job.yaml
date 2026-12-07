@@ -20,19 +20,24 @@ spec:
       labels:
         job: aml-redpanda-topics-init
     spec:
+      serviceAccountName: aml-datastore-sa
       restartPolicy: OnFailure
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 101
+        runAsGroup: 101
         fsGroup: 101
         seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
           type: RuntimeDefault
       containers:
       - name: topic-bootstrap
         image: docker.redpanda.com/redpandadata/redpanda:v23.3.3
         securityContext:
           allowPrivilegeEscalation: false
+          privileged: false
           readOnlyRootFilesystem: true
           capabilities:
             drop:
@@ -74,9 +79,11 @@ spec:
           requests:
             cpu: "50m"
             memory: "64Mi"
+            ephemeral-storage: "32Mi"
           limits:
             cpu: "200m"
             memory: "128Mi"
+            ephemeral-storage: "64Mi"
         volumeMounts:
         - name: tls-certs
           mountPath: /etc/redpanda/certs

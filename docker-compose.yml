@@ -82,6 +82,16 @@ services:
   redis:
     image: redis:7-alpine
     container_name: aml-redis
+    user: "999:999"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    pids_limit: 128
+    mem_limit: 512m
     command: redis-server --requirepass ${REDIS_PASSWORD:-redispassword} --maxmemory 512mb --maxmemory-policy noeviction --appendonly yes
     ports:
       - "127.0.0.1:6379:6379"
@@ -97,6 +107,16 @@ services:
   redis-cache:
     image: redis:7-alpine
     container_name: aml-redis-cache
+    user: "999:999"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    pids_limit: 128
+    mem_limit: 384m
     command: redis-server --requirepass ${REDIS_CACHE_PASSWORD:-${REDIS_PASSWORD:-redispassword}} --maxmemory 256mb --maxmemory-policy allkeys-lfu --save "" --appendonly no
     ports:
       - "127.0.0.1:6380:6379"
@@ -215,6 +235,15 @@ services:
   jaeger:
     image: jaegertracing/all-in-one:1.54
     container_name: aml-jaeger
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    pids_limit: 128
+    mem_limit: 512m
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
     ports:
@@ -235,6 +264,16 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: aml-fastapi-app
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+    pids_limit: 256
+    mem_limit: 2g
     ports:
       - "127.0.0.1:8000:8000"
     environment:
@@ -268,7 +307,7 @@ services:
       neo4j:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "python", "/app/scripts/container_entrypoint.py", "--healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -278,6 +317,16 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: aml-sync-worker
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+    pids_limit: 128
+    mem_limit: 768m
     command: ["python", "scripts/sync_worker.py"]
     environment:
       - RUN_EMBEDDED_WORKER=false

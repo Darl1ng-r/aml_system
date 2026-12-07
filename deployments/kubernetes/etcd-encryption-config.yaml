@@ -1,0 +1,22 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Kubernetes API Server etcd Envelope Encryption Configuration (KMS v2)
+# (Section 11: Secrets Management at Rest)
+# ════════════════════════════════════════════════════════════════════════════
+# Mount on kube-apiserver via `--encryption-provider-config` so Kubernetes
+# Secrets and ConfigMaps synced by External Secrets Operator are encrypted
+# at rest in etcd using a cloud/Vault KMS v2 provider (AES-GCM DEKs).
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: apiserver.config.k8s.io/v1
+kind: EncryptionConfiguration
+resources:
+- resources:
+  - secrets
+  - configmaps
+  providers:
+  - kms:
+      apiVersion: v2
+      name: aml-etcd-kms-v2
+      endpoint: unix:///var/run/kmsplugin/socket.sock
+      timeout: 3s
+  # Fallback strictly last so existing objects remain readable during KMS cutover
+  - identity: {}

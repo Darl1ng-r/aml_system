@@ -28,8 +28,8 @@ spec:
           labels:
             app: aml-partition-maintenance
         spec:
-          serviceAccountName: aml-fastapi-sa
-          automountServiceAccountToken: true
+          serviceAccountName: aml-maintenance-sa
+          automountServiceAccountToken: false
           restartPolicy: OnFailure
           securityContext:
             runAsNonRoot: true
@@ -38,6 +38,8 @@ spec:
             fsGroup: 10001
             seccompProfile:
               type: RuntimeDefault
+            appArmorProfile:
+              type: RuntimeDefault
           containers:
           - name: partition-maintainer
             image: ghcr.io/aml-sentinel/aml-fastapi-app:${IMAGE_TAG}
@@ -45,6 +47,7 @@ spec:
             command: ["python", "scripts/maintain_partitions.py"]
             securityContext:
               allowPrivilegeEscalation: false
+              privileged: false
               readOnlyRootFilesystem: true
               capabilities:
                 drop:
@@ -73,9 +76,11 @@ spec:
               requests:
                 cpu: "50m"
                 memory: "128Mi"
+                ephemeral-storage: "64Mi"
               limits:
                 cpu: "250m"
                 memory: "256Mi"
+                ephemeral-storage: "128Mi"
             volumeMounts:
             - name: tmp
               mountPath: /tmp

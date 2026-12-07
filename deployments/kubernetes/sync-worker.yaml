@@ -23,7 +23,7 @@ spec:
         vault.hashicorp.com/agent-inject: "true"
         vault.hashicorp.com/role: "aml-api-role"
     spec:
-      serviceAccountName: aml-fastapi-sa
+      serviceAccountName: aml-worker-sa
       # Required when vault.hashicorp.com/agent-inject is enabled (P1-10)
       automountServiceAccountToken: true
       terminationGracePeriodSeconds: 30
@@ -50,6 +50,8 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
       containers:
       - name: sync-worker
         image: ghcr.io/aml-sentinel/aml-fastapi-app:${IMAGE_TAG}
@@ -57,6 +59,7 @@ spec:
         command: ["python", "scripts/sync_worker.py"]
         securityContext:
           allowPrivilegeEscalation: false
+          privileged: false
           readOnlyRootFilesystem: true
           capabilities:
             drop:

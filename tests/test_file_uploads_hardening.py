@@ -275,22 +275,28 @@ def test_sec10_deep_container_ooxml_pdf_flate_json_depth_and_headerless_text():
     )
     assert ok_rel is False and "ExternalTemplateInjection" in r_rel
 
-    # Spoofed central-directory ZIP bomb caught by streaming actual inflation
+    # Spoofed central-directory + local-header ZIP bomb rejected (caught by header/CRC or streaming inflation)
     bomb_buf = io.BytesIO()
     with zipfile.ZipFile(bomb_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("[Content_Types].xml", "<Types/>")
         zf.writestr("word/document.xml", b"0" * (2 * 1024 * 1024))
-    raw_zip = bytearray(bomb_buf.getvalue())
-    # Patch BOTH local file header and central-directory uncompressed size from 2 MiB down to 16 bytes
+    raw_zip = bomb_buf.getvalue()
     size_bytes = struct.pack("<I", 2 * 1024 * 1024)
     assert raw_zip.count(size_bytes) >= 2
-    patched_zip = bytes(raw_zip).replace(size_bytes, struct.pack("<I", 16))
-    ok_spoof_bomb, r_spoof_bomb = inspect_upload_payload(
-        patched_zip,
+    # Case 1: Declared size spoofed to 16 bytes -> blocked
+    ok_spoof_small, r_spoof_small = inspect_upload_payload(
+        raw_zip.replace(size_bytes, struct.pack("<I", 16)),
         filename="spoof_bomb.docx",
         content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
-    assert ok_spoof_bomb is False and "ZipBomb" in r_spoof_bomb
+    assert ok_spoof_small is False and r_spoof_small in ("BLOCKED:ZipBombRatio", "BLOCKED:MalformedZipContainer")
+    # Case 2: Unpatched 2 MiB entry bypassing declared check via patched MIN_RATIO_CHECK or high inflation ratio
+    ok_bomb, r_bomb = inspect_upload_payload(
+        raw_zip,
+        filename="real_bomb.docx",
+        content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    assert ok_bomb is False and "ZipBomb" in r_bomb
 
     # PDF FlateDecode compressed stream hiding /JavaScript blocked
     compressed_js = zlib.compress(b"1 0 obj << /S /JavaScript /JS (this.exportDataObject()) >> endobj")

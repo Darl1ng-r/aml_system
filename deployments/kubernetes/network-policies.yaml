@@ -311,6 +311,10 @@ spec:
     ports: [{ protocol: TCP, port: 6379 }]
   - to: [{ podSelector: { matchLabels: { app: aml-redis-cache } } }]
     ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis-sentinel } } }]
+    ports: [{ protocol: TCP, port: 26379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-clamav } } }]
+    ports: [{ protocol: TCP, port: 3310 }]
   - to: [{ podSelector: { matchLabels: { app: aml-elasticsearch } } }]
     ports: [{ protocol: TCP, port: 9200 }]
   - to: [{ podSelector: { matchLabels: { app: aml-redpanda } } }]
@@ -381,6 +385,135 @@ spec:
         - 192.168.0.0/16
         - 169.254.0.0/16
     ports: [{ protocol: TCP, port: 443 }]
+---
+# Section 11: IAM microservice zero-trust Ingress & Egress
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-iam
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-iam-service
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/component: controller
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
+    ports:
+    - { protocol: TCP, port: 8001 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-iam-egress
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-iam-service
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to: [{ podSelector: { matchLabels: { app: aml-pgbouncer } } }]
+    ports: [{ protocol: TCP, port: 6432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis-sentinel } } }]
+    ports: [{ protocol: TCP, port: 26379 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } }
+    ports: [{ protocol: TCP, port: 8200 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+    ports: [{ protocol: TCP, port: 4317 }]
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
+    ports: [{ protocol: TCP, port: 443 }]
+---
+# Section 11: Redis Sentinel HA quorum Ingress & Egress (mTLS 26379 + Redis health 6379)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis-sentinel
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-redis-sentinel
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector: { matchLabels: { app: aml-fastapi-app } }
+    - podSelector: { matchLabels: { app: aml-iam-service } }
+    - podSelector: { matchLabels: { app: aml-outbox-relay } }
+    - podSelector: { matchLabels: { app: aml-scoring-worker } }
+    - podSelector: { matchLabels: { app: aml-sync-worker } }
+    - podSelector: { matchLabels: { app: aml-job-worker } }
+    - podSelector: { matchLabels: { app: aml-redis-sentinel } }
+    ports: [{ protocol: TCP, port: 26379 }]
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to: [{ podSelector: { matchLabels: { app: aml-redis } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis-sentinel } } }]
+    ports: [{ protocol: TCP, port: 26379 }]
+---
+# Section 11: Prometheus scrape ingress to standalone background worker metrics port 9101
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-to-workers
+  namespace: aml-system
+spec:
+  podSelector:
+    matchExpressions:
+    - key: app
+      operator: In
+      values:
+      - aml-outbox-relay
+      - aml-scoring-worker
+      - aml-job-worker
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+      podSelector: { matchLabels: { app.kubernetes.io/name: prometheus } }
+    ports: [{ protocol: TCP, port: 9101 }]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -513,7 +646,13 @@ spec:
   - to:
     - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } }
     ports: [{ protocol: TCP, port: 8200 }]
-  - ports:
+  # Kubernetes API server & Vault HTTPS egress (explicitly blocks cloud metadata 169.254.0.0/16)
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 169.254.0.0/16
+    ports:
     - { protocol: TCP, port: 443 }
     - { protocol: TCP, port: 6443 }
 ---

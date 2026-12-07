@@ -1,0 +1,82 @@
+# Multi-Stage Shell-Less Distroless Production Dockerfile (Section 11)
+# ====================================================================
+# Zero `/bin/sh`, zero `apt`/`dpkg`, zero `pip`, zero `curl`, zero coreutils.
+# Runtime base: `gcr.io/distroless/python3-debian12:nonroot` (numeric UID 65532:65532).
+# Launches via pure-Python `/app/scripts/container_entrypoint.py` (no shell wrapper).
+#
+# Build: docker build -f Dockerfile.distroless -t aml-system:distroless .
+
+# Stage 1: Debian 12 Python Dependency Builder (matches distroless debian12 Python 3.11 ABI)
+FROM python:3.11.9-slim-bookworm AS builder
+
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+WORKDIR /build
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# hadolint ignore=DL3008
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    gcc \
+    libpq-dev \
+    libpq5 \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --prefix=/install --no-cache-dir -r requirements.txt \
+    && find /install -type d -name "__pycache__" -prune -exec rm -rf {} + \
+    && mkdir -p /runtime-libs \
+    && cp -av /usr/lib/x86_64-linux-gnu/libpq.so* /usr/lib/x86_64-linux-gnu/libgomp.so* /runtime-libs/ 2>/dev/null || true \
+    && cp -av /usr/lib/aarch64-linux-gnu/libpq.so* /usr/lib/aarch64-linux-gnu/libgomp.so* /runtime-libs/ 2>/dev/null || true
+
+# Stage 2: Deterministic Frontend Asset Minification & Content-Hashing
+FROM node:20.18-bookworm-slim AS assets
+
+WORKDIR /assets
+
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+
+COPY scripts/build_frontend_assets.mjs scripts/lucide-icons-subset.json ./scripts/
+COPY static ./static
+RUN node scripts/build_frontend_assets.mjs
+
+# Stage 3: True Distroless Non-Root Runtime (UID 65532:65532, ZERO shell/OS packages)
+FROM gcr.io/distroless/python3-debian12:nonroot AS runtime
+
+LABEL org.opencontainers.image.title="AML Sentinel API & Workers (Distroless)" \
+      org.opencontainers.image.description="Zero-shell Distroless non-root AML compliance runtime" \
+      org.opencontainers.image.vendor="AML Sentinel" \
+      org.opencontainers.image.source="https://github.com/aml-sentinel/aml-system" \
+      org.opencontainers.image.licenses="Proprietary"
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH="/install/lib/python3.11/site-packages:/app" \
+    LD_LIBRARY_PATH="/runtime-libs" \
+    PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc \
+    PORT=8000 \
+    WEB_CONCURRENCY=2 \
+    TRUSTED_PROXY_CIDRS=127.0.0.1
+
+COPY --from=builder --chown=0:0 /runtime-libs /runtime-libs
+COPY --from=builder --chown=0:0 /install /install
+COPY --chown=0:0 . /app
+COPY --from=assets --chown=0:0 /assets/static/lucide.min.js /app/static/lucide.min.js
+COPY --from=assets --chown=0:0 /assets/static/dist /app/static/dist
+
+# Distroless nonroot numeric UID:GID
+USER 65532:65532
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["/usr/bin/python3", "/app/scripts/container_entrypoint.py", "--healthcheck"]
+
+ENTRYPOINT ["/usr/bin/python3", "/app/scripts/container_entrypoint.py"]

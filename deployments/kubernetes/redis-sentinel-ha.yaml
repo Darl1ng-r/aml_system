@@ -24,13 +24,17 @@ spec:
       labels:
         app: aml-redis-sentinel
     spec:
+      serviceAccountName: aml-datastore-sa
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 20
       securityContext:
         runAsNonRoot: true
         runAsUser: 999
+        runAsGroup: 999
         fsGroup: 999
         seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
           type: RuntimeDefault
       topologySpreadConstraints:
       - maxSkew: 1
@@ -85,6 +89,7 @@ spec:
           name: sentinel-tls
         securityContext:
           allowPrivilegeEscalation: false
+          privileged: false
           readOnlyRootFilesystem: true
           capabilities:
             drop:

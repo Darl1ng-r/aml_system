@@ -22,13 +22,17 @@ spec:
       labels:
         app: aml-redpanda
     spec:
+      serviceAccountName: aml-datastore-sa
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 60
       securityContext:
         runAsNonRoot: true
         runAsUser: 101
+        runAsGroup: 101
         fsGroup: 101
         seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
           type: RuntimeDefault
       topologySpreadConstraints:
       - maxSkew: 1
@@ -104,6 +108,8 @@ spec:
           name: rpc
         securityContext:
           allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
           capabilities:
             drop:
             - ALL
@@ -137,10 +143,20 @@ spec:
         volumeMounts:
         - name: redpanda-data
           mountPath: /var/lib/redpanda/data
+        - name: redpanda-etc
+          mountPath: /etc/redpanda
+        - name: tmp
+          mountPath: /tmp
         - name: tls-certs
           mountPath: /etc/redpanda/certs
           readOnly: true
       volumes:
+      - name: redpanda-etc
+        emptyDir:
+          sizeLimit: 16Mi
+      - name: tmp
+        emptyDir:
+          sizeLimit: 128Mi
       - name: tls-certs
         secret:
           secretName: aml-internal-services-tls-secret

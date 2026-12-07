@@ -14,11 +14,28 @@ spec:
       labels:
         app: aml-neo4j
     spec:
+      serviceAccountName: aml-datastore-sa
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 7474
+        runAsGroup: 7474
+        fsGroup: 7474
+        seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
       containers:
       - name: neo4j
         image: neo4j:5.15-community
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
         ports:
         - containerPort: 7474
           name: http
@@ -84,6 +101,12 @@ spec:
         volumeMounts:
         - name: neo4j-data
           mountPath: /data
+        - name: neo4j-logs
+          mountPath: /logs
+        - name: neo4j-run
+          mountPath: /var/lib/neo4j/run
+        - name: tmp
+          mountPath: /tmp
         - name: tls-certs
           mountPath: /var/lib/neo4j/certificates/bolt
           readOnly: true
@@ -91,6 +114,16 @@ spec:
           mountPath: /var/lib/neo4j/certificates/bolt/trusted
           readOnly: true
       volumes:
+      - name: neo4j-logs
+        emptyDir:
+          sizeLimit: 128Mi
+      - name: neo4j-run
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Mi
+      - name: tmp
+        emptyDir:
+          sizeLimit: 128Mi
       - name: tls-certs
         secret:
           secretName: aml-internal-services-tls-secret

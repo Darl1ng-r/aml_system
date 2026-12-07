@@ -16,8 +16,18 @@ spec:
       labels:
         app: aml-elasticsearch
     spec:
+      serviceAccountName: aml-datastore-sa
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
       topologySpreadConstraints:
       - maxSkew: 1
         topologyKey: topology.kubernetes.io/zone
@@ -37,6 +47,13 @@ spec:
       containers:
       - name: elasticsearch
         image: elasticsearch:8.11.0
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
         ports:
         - containerPort: 9200
           name: http
@@ -119,10 +136,20 @@ spec:
         volumeMounts:
         - name: elasticsearch-data
           mountPath: /usr/share/elasticsearch/data
+        - name: elasticsearch-logs
+          mountPath: /usr/share/elasticsearch/logs
+        - name: tmp
+          mountPath: /tmp
         - name: tls-certs
           mountPath: /usr/share/elasticsearch/config/tls
           readOnly: true
       volumes:
+      - name: elasticsearch-logs
+        emptyDir:
+          sizeLimit: 256Mi
+      - name: tmp
+        emptyDir:
+          sizeLimit: 256Mi
       - name: tls-certs
         secret:
           secretName: aml-internal-services-tls-secret

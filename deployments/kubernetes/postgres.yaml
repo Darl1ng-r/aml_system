@@ -80,6 +80,7 @@ spec:
         app: aml-postgres
         role: primary
     spec:
+      serviceAccountName: aml-datastore-sa
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 45
       securityContext:
@@ -89,9 +90,18 @@ spec:
         fsGroup: 70
         seccompProfile:
           type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
       containers:
       - name: postgres
         image: postgres:15-alpine
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
         ports:
         - containerPort: 5432
           name: dbport
@@ -111,7 +121,7 @@ spec:
           valueFrom:
             configMapKeyRef:
               name: aml-config
-              key: EVIDENCE_S3_BUCKET
+              key: BACKUP_S3_BUCKET
         - name: BACKUP_ENCRYPTION_KEY
           valueFrom:
             secretKeyRef:
@@ -162,12 +172,24 @@ spec:
         volumeMounts:
         - name: postgres-data
           mountPath: /var/lib/postgresql/data
+        - name: postgres-run
+          mountPath: /var/run/postgresql
+        - name: tmp
+          mountPath: /tmp
         - name: postgres-config
           mountPath: /etc/postgresql
+          readOnly: true
         - name: tls-certs
           mountPath: /etc/postgresql/certs
           readOnly: true
       volumes:
+      - name: postgres-run
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Mi
+      - name: tmp
+        emptyDir:
+          sizeLimit: 256Mi
       - name: postgres-config
         configMap:
           name: aml-postgres-config
@@ -207,6 +229,7 @@ spec:
         app: aml-postgres-replica
         role: replica
     spec:
+      serviceAccountName: aml-datastore-sa
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 35
       securityContext:
@@ -215,6 +238,8 @@ spec:
         runAsGroup: 70
         fsGroup: 70
         seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
           type: RuntimeDefault
       topologySpreadConstraints:
       - maxSkew: 1
@@ -241,6 +266,13 @@ spec:
       initContainers:
       - name: replica-bootstrap
         image: postgres:15-alpine
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
         resources:
           requests:
             cpu: "100m"
@@ -286,12 +318,21 @@ spec:
         volumeMounts:
         - name: postgres-data
           mountPath: /var/lib/postgresql/data
+        - name: tmp
+          mountPath: /tmp
         - name: tls-certs
           mountPath: /etc/postgresql/certs
           readOnly: true
       containers:
       - name: postgres-replica
         image: postgres:15-alpine
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
         ports:
         - containerPort: 5432
           name: dbport
@@ -311,7 +352,7 @@ spec:
           valueFrom:
             configMapKeyRef:
               name: aml-config
-              key: EVIDENCE_S3_BUCKET
+              key: BACKUP_S3_BUCKET
         - name: BACKUP_ENCRYPTION_KEY
           valueFrom:
             secretKeyRef:
@@ -364,12 +405,24 @@ spec:
         volumeMounts:
         - name: postgres-data
           mountPath: /var/lib/postgresql/data
+        - name: postgres-run
+          mountPath: /var/run/postgresql
+        - name: tmp
+          mountPath: /tmp
         - name: postgres-config
           mountPath: /etc/postgresql
+          readOnly: true
         - name: tls-certs
           mountPath: /etc/postgresql/certs
           readOnly: true
       volumes:
+      - name: postgres-run
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Mi
+      - name: tmp
+        emptyDir:
+          sizeLimit: 256Mi
       - name: postgres-config
         configMap:
           name: aml-postgres-config

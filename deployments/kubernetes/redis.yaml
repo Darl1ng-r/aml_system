@@ -23,13 +23,17 @@ spec:
       labels:
         app: aml-redis
     spec:
+      serviceAccountName: aml-datastore-sa
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 999
+        runAsGroup: 999
         fsGroup: 999
         seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
           type: RuntimeDefault
       containers:
       - name: redis
@@ -62,6 +66,7 @@ spec:
           name: redisport
         securityContext:
           allowPrivilegeEscalation: false
+          privileged: false
           readOnlyRootFilesystem: true
           capabilities:
             drop:
@@ -164,6 +169,7 @@ spec:
       labels:
         app: aml-redis-cache
     spec:
+      serviceAccountName: aml-datastore-sa
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 20
       topologySpreadConstraints:
@@ -185,8 +191,11 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 999
+        runAsGroup: 999
         fsGroup: 999
         seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
           type: RuntimeDefault
       containers:
       - name: redis-cache
@@ -220,6 +229,7 @@ spec:
           name: rediscacheport
         securityContext:
           allowPrivilegeEscalation: false
+          privileged: false
           readOnlyRootFilesystem: true
           capabilities:
             drop:

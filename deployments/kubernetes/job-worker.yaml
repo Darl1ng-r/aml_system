@@ -27,8 +27,8 @@ spec:
       labels:
         app: aml-job-worker
     spec:
-      serviceAccountName: aml-fastapi-sa
-      automountServiceAccountToken: true
+      serviceAccountName: aml-worker-sa
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 35
       topologySpreadConstraints:
       - maxSkew: 1
@@ -53,6 +53,8 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
       containers:
       - name: job-worker
         image: ghcr.io/aml-sentinel/aml-fastapi-app:${IMAGE_TAG}
@@ -60,6 +62,7 @@ spec:
         command: ["python", "-m", "workers.job_worker"]
         securityContext:
           allowPrivilegeEscalation: false
+          privileged: false
           readOnlyRootFilesystem: true
           capabilities:
             drop:

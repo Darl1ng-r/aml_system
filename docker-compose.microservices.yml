@@ -9,6 +9,16 @@ services:
       context: ./deployments/docker/envoy
       dockerfile: Dockerfile
     container_name: aml-envoy-gateway
+    user: "101:101"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    pids_limit: 128
+    mem_limit: 256m
     environment:
       - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?INTERNAL_GATEWAY_SECRET must be set}
     ports:
@@ -29,7 +39,17 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: aml-iam-service
-    command: ["python", "-m", "uvicorn", "services.iam.app:app", "--host", "0.0.0.0", "--port", "8001", "--no-server-header"]
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+    pids_limit: 256
+    mem_limit: 1g
+    command: ["python", "/app/scripts/container_entrypoint.py", "--app", "services.iam.app:app", "--port", "8001"]
     expose:
       - "8001"
     environment:
@@ -63,6 +83,16 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: aml-fastapi-app
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+    pids_limit: 256
+    mem_limit: 2g
     expose:
       - "8000"
     environment:
@@ -129,6 +159,16 @@ services:
   redis:
     image: redis:7-alpine
     container_name: aml-redis
+    user: "999:999"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    pids_limit: 128
+    mem_limit: 512m
     environment:
       REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
     command: >

@@ -24,8 +24,8 @@ spec:
       labels:
         app: aml-scoring-worker
     spec:
-      serviceAccountName: aml-fastapi-sa
-      automountServiceAccountToken: true
+      serviceAccountName: aml-worker-sa
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       topologySpreadConstraints:
       - maxSkew: 1
@@ -50,6 +50,8 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
       containers:
       - name: scoring-worker
         image: ghcr.io/aml-sentinel/aml-fastapi-app:${IMAGE_TAG}
@@ -57,6 +59,7 @@ spec:
         command: ["python", "-m", "workers.scoring_worker"]
         securityContext:
           allowPrivilegeEscalation: false
+          privileged: false
           readOnlyRootFilesystem: true
           capabilities:
             drop:

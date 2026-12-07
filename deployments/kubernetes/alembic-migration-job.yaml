@@ -22,6 +22,7 @@ spec:
         job: aml-db-migrations
         app: aml-migration
     spec:
+      serviceAccountName: aml-maintenance-sa
       automountServiceAccountToken: false
       restartPolicy: OnFailure
       securityContext:
@@ -31,6 +32,8 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
       containers:
       - name: alembic-migrator
         image: ghcr.io/aml-sentinel/aml-fastapi-app:${IMAGE_TAG}
@@ -38,6 +41,7 @@ spec:
         command: ["alembic", "upgrade", "head"]
         securityContext:
           allowPrivilegeEscalation: false
+          privileged: false
           readOnlyRootFilesystem: true
           capabilities:
             drop:
