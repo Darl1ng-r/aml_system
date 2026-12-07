@@ -1,6 +1,6 @@
 # Hardened Minimal Envoy API Gateway Image (Section 11)
 # Runs as explicit numeric non-root UID 101:101 with read-only config template
-FROM envoyproxy/envoy:v1.31.2
+FROM envoyproxy/envoy:v1.40.2
 
 LABEL org.opencontainers.image.title="AML Sentinel Envoy API Gateway" \
       org.opencontainers.image.vendor="AML Sentinel"
