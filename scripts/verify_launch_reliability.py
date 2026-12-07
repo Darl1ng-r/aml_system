@@ -143,7 +143,7 @@ def run_reliability_gate() -> tuple[bool, list[tuple[bool, str]]]:
         "pg_verifybackup" in pitr_text
         and "-mac HMAC" in pitr_text
         and "basebackup.tar.gz.enc.hmac" in pitr_text
-        and "--sse aws:kms" in pitr_text,
+        and ("--sse aws:kms" in pitr_text or "--server-side-encryption aws:kms" in pitr_text),
         "PITR backup CronJob verifies backup_manifest and uses Encrypt-then-MAC (HMAC-SHA256) + SSE-KMS",
     )
 

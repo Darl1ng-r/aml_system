@@ -602,11 +602,19 @@ if is_hardened_env and _allowed_hosts_raw:
     if _hosts:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=_hosts)
 
+# 1b. Pure-ASGI Edge Threat Protection (honeypots, IP rep, trusted-proxy geo-block, scanner UA, DDoS cap)
+from services.threat_protection import EdgeThreatProtectionMiddleware
+
+app.add_middleware(EdgeThreatProtectionMiddleware)
+
 # 1. Outermost (runs FIRST on every request): Trusted proxy IP resolution
 app.add_middleware(TrustedProxyMiddleware)
 
 # Include Routers
 app.include_router(health.router)  # /health, /health/live, /health/ready — must be before static mount
+from routers import security as security_router
+
+app.include_router(security_router.router)
 
 
 from fastapi import Depends

@@ -62,6 +62,11 @@ class CSRFProtectionMiddleware:
         "/api/v1/auth/email/verify/confirm",
     }
 
+    # Browser-generated telemetry sinks (zero state/DB mutation, cannot attach custom CSRF headers)
+    TELEMETRY_EXEMPT_PATHS: ClassVar[set[str]] = {
+        "/api/v1/security/csp-report",
+    }
+
     def __init__(self, app: ASGIApp, exempt_paths: set[str] | None = None):
         self.app = app
         raw_exempt = exempt_paths or self.EXEMPT_PATHS
@@ -107,6 +112,9 @@ class CSRFProtectionMiddleware:
             return None
 
         normalized_path = request.url.path.rstrip("/") or "/"
+
+        if normalized_path in self.TELEMETRY_EXEMPT_PATHS:
+            return None
 
         # Login-CSRF protection on exempt auth endpoints (P2-08)
         if normalized_path in self.exempt_paths:

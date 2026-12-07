@@ -136,6 +136,107 @@ class VaultClient:
         ttl = body["auth"].get("lease_duration", "unknown")
         logger.info("VaultClient: AppRole login successful (token TTL: %ss).", ttl)
 
+    async def authenticate_kubernetes(
+        self,
+        role: str,
+        jwt_path: str = "/var/run/secrets/kubernetes.io/serviceaccount/token",
+        auth_mount: str = "kubernetes",
+    ) -> None:
+        """Authenticate using a projected Kubernetes ServiceAccount JWT (zero static secret_id)."""
+        from pathlib import Path
+
+        try:
+            sa_jwt = Path(jwt_path).read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise VaultAuthError(f"VaultClient: could not read Kubernetes JWT at {jwt_path}: {exc}") from exc
+        if not sa_jwt:
+            raise VaultAuthError(f"VaultClient: Kubernetes ServiceAccount JWT at {jwt_path} is empty.")
+
+        url = f"{self.addr}/v1/auth/{auth_mount.strip('/')}/login"
+        try:
+            resp = await self._request_with_retry("POST", url, json={"role": role, "jwt": sa_jwt})
+        except (httpx.RequestError, CircuitOpenError, BulkheadRejectedError) as exc:
+            raise VaultAuthError(f"VaultClient: network error during Kubernetes auth login: {exc}") from exc
+        if resp.status_code != 200:
+            raise VaultAuthError(f"VaultClient: Kubernetes auth login failed — HTTP {resp.status_code}")
+
+        body = resp.json()
+        self._token = body["auth"]["client_token"]
+        ttl = body["auth"].get("lease_duration", "unknown")
+        logger.info("VaultClient: Kubernetes auth login successful (role=%s, token TTL=%ss).", role, ttl)
+
+    # ── Transit Secrets Engine (KMS Envelope Encryption) ──────────────────
+
+    async def transit_encrypt(
+        self,
+        key_name: str,
+        plaintext_b64: str,
+        *,
+        context_b64: str | None = None,
+        mount: str = "transit",
+    ) -> str:
+        """Encrypts base64 plaintext via Vault Transit and returns `vault:vN:...` ciphertext."""
+        if not self._token:
+            raise VaultAuthError("VaultClient: not authenticated — call authenticate_* first.")
+        payload: dict[str, Any] = {"plaintext": plaintext_b64}
+        if context_b64:
+            payload["context"] = context_b64
+        url = f"{self.addr}/v1/{mount.strip('/')}/encrypt/{key_name}"
+        resp = await self._request_with_retry("POST", url, headers={"X-Vault-Token": self._token}, json=payload)
+        if resp.status_code != 200:
+            raise VaultSecretError(f"VaultClient: transit encrypt failed — HTTP {resp.status_code}")
+        return str(resp.json()["data"]["ciphertext"])
+
+    async def transit_decrypt(
+        self,
+        key_name: str,
+        ciphertext: str,
+        *,
+        context_b64: str | None = None,
+        mount: str = "transit",
+    ) -> str:
+        """Decrypts Vault Transit ciphertext and returns base64 plaintext."""
+        if not self._token:
+            raise VaultAuthError("VaultClient: not authenticated — call authenticate_* first.")
+        payload: dict[str, Any] = {"ciphertext": ciphertext}
+        if context_b64:
+            payload["context"] = context_b64
+        url = f"{self.addr}/v1/{mount.strip('/')}/decrypt/{key_name}"
+        resp = await self._request_with_retry("POST", url, headers={"X-Vault-Token": self._token}, json=payload)
+        if resp.status_code != 200:
+            raise VaultSecretError(f"VaultClient: transit decrypt failed — HTTP {resp.status_code}")
+        return str(resp.json()["data"]["plaintext"])
+
+    async def transit_generate_data_key(
+        self,
+        key_name: str,
+        *,
+        bits: int = 256,
+        context_b64: str | None = None,
+        mount: str = "transit",
+    ) -> tuple[str, str]:
+        """Generates a Transit envelope DEK; returns `(plaintext_b64, wrapped_ciphertext)`."""
+        if not self._token:
+            raise VaultAuthError("VaultClient: not authenticated — call authenticate_* first.")
+        payload: dict[str, Any] = {"bits": int(bits)}
+        if context_b64:
+            payload["context"] = context_b64
+        url = f"{self.addr}/v1/{mount.strip('/')}/datakey/plaintext/{key_name}"
+        resp = await self._request_with_retry("POST", url, headers={"X-Vault-Token": self._token}, json=payload)
+        if resp.status_code != 200:
+            raise VaultSecretError(f"VaultClient: transit datakey failed — HTTP {resp.status_code}")
+        data = resp.json()["data"]
+        return str(data["plaintext"]), str(data["ciphertext"])
+
+    async def transit_rotate_key(self, key_name: str, *, mount: str = "transit") -> None:
+        """Rotates a Vault Transit named KEK (non-destructive; old versions decrypt prior ciphertexts)."""
+        if not self._token:
+            raise VaultAuthError("VaultClient: not authenticated — call authenticate_* first.")
+        url = f"{self.addr}/v1/{mount.strip('/')}/keys/{key_name}/rotate"
+        resp = await self._request_with_retry("POST", url, headers={"X-Vault-Token": self._token})
+        if resp.status_code not in (200, 204):
+            raise VaultSecretError(f"VaultClient: transit rotate failed — HTTP {resp.status_code}")
+
     # ── KV-v2 Secret Read ─────────────────────────────────────────────────
 
     async def read_secret(self, path: str) -> dict[str, Any]:

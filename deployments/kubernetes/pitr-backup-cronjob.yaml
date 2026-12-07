@@ -64,13 +64,16 @@ spec:
             - name: PGSSLROOTCERT
               value: "/etc/postgresql/certs/ca.crt"
             - name: BACKUP_BUCKET
-              valueFrom: { configMapKeyRef: { name: aml-config, key: EVIDENCE_S3_BUCKET } }
+              valueFrom: { configMapKeyRef: { name: aml-config, key: BACKUP_S3_BUCKET } }
+            - name: BACKUP_RETENTION_DAYS
+              value: "35"
             - name: BACKUP_ENCRYPTION_KEY
               valueFrom: { secretKeyRef: { name: aml-secrets, key: BACKUP_ENCRYPTION_KEY } }
+            # Section 9 Ransomware Isolation: dedicated write-only backup vault credentials (separate from live app evidence bucket)
             - name: AWS_ACCESS_KEY_ID
-              valueFrom: { secretKeyRef: { name: aml-secrets, key: EVIDENCE_S3_ACCESS_KEY } }
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: BACKUP_S3_ACCESS_KEY } }
             - name: AWS_SECRET_ACCESS_KEY
-              valueFrom: { secretKeyRef: { name: aml-secrets, key: EVIDENCE_S3_SECRET_KEY } }
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: BACKUP_S3_SECRET_KEY } }
             command:
             - /bin/sh
             - -eu
@@ -111,14 +114,20 @@ spec:
 
               sha256sum "${OUT_DIR}/basebackup.tar.gz.enc" "${OUT_DIR}/basebackup.tar.gz.enc.hmac" "${OUT_DIR}/backup_manifest" > "${OUT_DIR}/SHA256SUMS"
 
-              # 4. Upload verified authenticated-encrypted archive + HMAC + manifest to S3 Object Lock WORM storage (SSE-KMS)
-              S3_PREFIX="s3://${BACKUP_BUCKET}/pitr/basebackups/${STAMP}"
-              aws s3 cp "${OUT_DIR}/basebackup.tar.gz.enc" "${S3_PREFIX}/basebackup.tar.gz.enc" --sse aws:kms
-              aws s3 cp "${OUT_DIR}/basebackup.tar.gz.enc.hmac" "${S3_PREFIX}/basebackup.tar.gz.enc.hmac" --sse aws:kms
-              aws s3 cp "${OUT_DIR}/backup_manifest" "${S3_PREFIX}/backup_manifest" --sse aws:kms
-              aws s3 cp "${OUT_DIR}/SHA256SUMS" "${S3_PREFIX}/SHA256SUMS" --sse aws:kms
+              # 4. Upload verified authenticated-encrypted archive + HMAC + manifest to isolated S3 Object Lock COMPLIANCE vault (SSE-KMS)
+              RETAIN_UNTIL=$(date -u -d "@$(( $(date -u +%s) + ${BACKUP_RETENTION_DAYS:-35} * 86400 ))" +%Y-%m-%dT%H:%M:%SZ)
+              S3_PREFIX="pitr/basebackups/${STAMP}"
+              for ARTIFACT in basebackup.tar.gz.enc basebackup.tar.gz.enc.hmac backup_manifest SHA256SUMS; do
+                aws s3api put-object \
+                  --bucket "${BACKUP_BUCKET}" \
+                  --key "${S3_PREFIX}/${ARTIFACT}" \
+                  --body "${OUT_DIR}/${ARTIFACT}" \
+                  --server-side-encryption aws:kms \
+                  --object-lock-mode COMPLIANCE \
+                  --object-lock-retain-until-date "${RETAIN_UNTIL}"
+              done
 
-              echo "PITR basebackup verified (pg_verifybackup), Encrypt-then-MAC (HMAC-SHA256), and uploaded to ${S3_PREFIX}."
+              echo "PITR basebackup verified (pg_verifybackup), Encrypt-then-MAC (HMAC-SHA256), and uploaded with Object Lock COMPLIANCE until ${RETAIN_UNTIL} to s3://${BACKUP_BUCKET}/${S3_PREFIX}."
             resources:
               requests:
                 cpu: "200m"

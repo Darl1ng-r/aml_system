@@ -518,7 +518,10 @@ def test_kubernetes_and_docker_database_hardening_manifests():
     script = container["command"][-1]
     assert "pg_verifybackup" in script
     assert "openssl enc -aes-256-cbc" in script
-    assert "aws s3 cp" in script and "--sse aws:kms" in script
+    assert (
+        ("aws s3api put-object" in script and "--server-side-encryption aws:kms" in script and "--object-lock-mode COMPLIANCE" in script)
+        or ("aws s3 cp" in script and "--sse aws:kms" in script)
+    )
 
     # 4. PgBouncer TLS 1.3
     pgb_docs = [d for d in yaml.safe_load_all((ROOT / "deployments/kubernetes/pgbouncer.yaml").read_text()) if d]

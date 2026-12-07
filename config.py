@@ -263,6 +263,33 @@ class Settings(BaseSettings):
     slo_error_budget_window_days: int = 30
     audit_archive_retention_days: int = 1825
 
+    # Section 9: Defense-in-Depth Security Controls (headers, pinning, KMS, Vault, AV, ransomware, edge threat)
+    hsts_max_age_seconds: int = 63072000
+    csp_report_endpoint: str = "/api/v1/security/csp-report"
+    outbound_cert_pins_json: str = ""
+    outbound_cert_pin_mode: str = "enforce"  # off | report_only | enforce
+    metrics_secret_previous: str = ""
+    kms_provider: str = "local"  # local | vault_transit | aws_kms
+    kms_key_id: str = "aml-pii"
+    kms_dek_cache_ttl_seconds: int = 300
+    vault_k8s_role: str = ""
+    strict_upload_magic_bytes: bool = True
+    reject_active_pdf_content: bool = True
+    clamav_required_in_hardened: bool = True
+    turnstile_expected_hostname: str = ""
+    threat_protection_enabled: bool = True
+    ip_allowlist_cidrs: str = ""
+    ip_denylist_cidrs: str = ""
+    geo_blocked_countries: str = "KP,IR,SY,CU"
+    geo_allowed_countries: str = ""
+    bot_score_block_threshold: int = 15
+    ip_threat_score_block_threshold: int = 50
+    honeypot_auto_ban_seconds: int = 3600
+    threat_autoban_loopback: bool = False
+    per_ip_max_concurrent_requests: int = 100
+    ransomware_delete_threshold_5m: int = 10
+    backup_s3_bucket: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -414,6 +441,12 @@ class Settings(BaseSettings):
             self.require_email_verification = True
         if "require_step_up_mfa" not in self.model_fields_set:
             self.require_step_up_mfa = True
+
+        # Enforce HSTS minimum max-age floor (1 year = 31536000s; default 2 years = 63072000s)
+        if int(self.hsts_max_age_seconds) < 31536000:
+            raise ValueError(
+                "CRITICAL: HSTS_MAX_AGE_SECONDS must be >= 31536000 (1 year) in hardened environments!"
+            )
 
         # Fail-Closed: Production & staging must NEVER run in offline development mode or allow public signup
         self.allow_offline_dev = False

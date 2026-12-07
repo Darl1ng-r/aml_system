@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 ENCRYPTION_VERSION_PREFIX = "enc:v1:"
 ENCRYPTION_V2_PREFIX = "enc:v2:"
+ENCRYPTION_V3_PREFIX = "enc:v3:"
 
 
 class DecryptionError(ValueError):
@@ -171,6 +172,95 @@ def compute_blind_index(
     return hmac.new(bi_key, normalized, hashlib.sha256).hexdigest()
 
 
+def compute_blind_index_candidates(
+    plaintext: str | None,
+    *,
+    tenant_id: str | None = None,
+    context: str = "pii",
+) -> list[str]:
+    """
+    Returns candidate HMAC-SHA256 blind indexes (`[active]` or `[active, previous]`)
+    for zero-downtime key rotation queries (`WHERE tax_id_hash = ANY($1::text[])`).
+    """
+    primary_idx = compute_blind_index(plaintext, tenant_id=tenant_id, context=context)
+    if not primary_idx:
+        return []
+    candidates = [primary_idx]
+    prev_material = _resolve_raw_key_material(previous=True)
+    if prev_material:
+        prev_key = _derive_key(
+            prev_material,
+            info=f"aml-pii-blind-index-v1:{context}".encode(),
+            salt_prefix="aml-system-blind-index-salt-2026",
+            tenant_id=tenant_id,
+        )
+        normalized = str(plaintext).strip().lower().encode("utf-8")
+        prev_idx = hmac.new(prev_key, normalized, hashlib.sha256).hexdigest()
+        if prev_idx != primary_idx:
+            candidates.append(prev_idx)
+    return candidates
+
+
+def encrypt_pii_envelope(
+    plaintext: str | None,
+    tenant_id: str | None = None,
+    *,
+    aad: str | None = None,
+    provider_name: str | None = None,
+    key_id: str | None = None,
+) -> str | None:
+    """
+    Encrypts a PII value using two-tier KMS envelope encryption (`enc:v3:`).
+    Format: `enc:v3:<provider>:<b64(wrapped_dek)>:<b64(12B nonce + ciphertext + 16B tag)>`.
+    """
+    if not plaintext:
+        return plaintext
+    from services.kms import get_kms_provider
+
+    provider = get_kms_provider(provider_name)
+    dek, wrapped_dek = provider.generate_data_key(tenant_id=tenant_id, key_id=key_id)
+    nonce = secrets.token_bytes(12)
+    aad_bytes = aad.encode("utf-8") if aad else None
+    ct = AESGCM(dek).encrypt(nonce, plaintext.encode("utf-8"), aad_bytes)
+    wrapped_b64 = base64.b64encode(wrapped_dek).decode("ascii")
+    body_b64 = base64.b64encode(nonce + ct).decode("ascii")
+    return f"{ENCRYPTION_V3_PREFIX}{provider.provider_name}:{wrapped_b64}:{body_b64}"
+
+
+def decrypt_pii_envelope(
+    ciphertext: str,
+    tenant_id: str | None = None,
+    *,
+    aad: str | None = None,
+    key_id: str | None = None,
+) -> str:
+    """Decrypts an `enc:v3:` KMS envelope-encrypted PII payload."""
+    if not ciphertext.startswith(ENCRYPTION_V3_PREFIX):
+        raise DecryptionError("Ciphertext is not a valid enc:v3 envelope payload.")
+    parts = ciphertext[len(ENCRYPTION_V3_PREFIX):].split(":", 2)
+    if len(parts) != 3:
+        raise DecryptionError("Malformed enc:v3 envelope payload.")
+    provider_name, wrapped_b64, body_b64 = parts
+    try:
+        wrapped_dek = base64.b64decode(wrapped_b64.encode("ascii"), validate=True)
+        raw = base64.b64decode(body_b64.encode("ascii"), validate=True)
+    except Exception as exc:
+        raise DecryptionError(f"Invalid base64 in enc:v3 envelope payload: {exc}") from exc
+    if len(raw) < 28:
+        raise DecryptionError("enc:v3 ciphertext frame shorter than minimum AES-GCM size.")
+
+    from services.kms import KMSError, get_kms_provider
+
+    try:
+        provider = get_kms_provider(provider_name)
+        dek = provider.decrypt_data_key(wrapped_dek, tenant_id=tenant_id, key_id=key_id)
+        aad_bytes = aad.encode("utf-8") if aad else None
+        pt = AESGCM(dek).decrypt(raw[:12], raw[12:], aad_bytes)
+        return pt.decode("utf-8")
+    except (KMSError, Exception) as exc:
+        raise DecryptionError("enc:v3 envelope PII decryption failed.") from exc
+
+
 def encrypt_pii(
     plaintext: str | None,
     tenant_id: str | None = None,
@@ -208,6 +298,9 @@ def decrypt_pii(
     """
     if not ciphertext_b64:
         return ciphertext_b64
+
+    if ciphertext_b64.startswith(ENCRYPTION_V3_PREFIX):
+        return decrypt_pii_envelope(ciphertext_b64, tenant_id=tenant_id, aad=aad)
 
     is_versioned = ciphertext_b64.startswith((ENCRYPTION_VERSION_PREFIX, ENCRYPTION_V2_PREFIX))
     if ciphertext_b64.startswith(ENCRYPTION_VERSION_PREFIX):

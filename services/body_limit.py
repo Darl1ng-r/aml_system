@@ -27,6 +27,7 @@ from services.json_schema import JSONSchemaValidationError, validate_json_comple
 
 DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024       # 2 MiB for JSON / form payloads
 UPLOAD_MAX_BODY_BYTES = 26 * 1024 * 1024       # 26 MiB for 25 MiB evidence/RFI uploads
+CSP_REPORT_MAX_BODY_BYTES = 16 * 1024          # 16 KiB hard ceiling for unauthenticated CSP reports
 DEFAULT_CHUNK_READ_TIMEOUT_SECONDS = 10.0      # Slowloris per-chunk read ceiling
 
 _UPLOAD_PATH_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -39,6 +40,7 @@ _FORM_ALLOWED_PATH_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^/api/v1/auth/sso/"),
     re.compile(r"^/api/v1/rfi/public/[^/]+/submit/?$"),
 )
+_CSP_REPORT_PATH_PATTERN = re.compile(r"^/api/v1/security/csp-report/?$")
 _RFI_SUBMIT_PATTERN = re.compile(r"^/api/v1/rfi/public/([^/]+)/submit/?$")
 _DISALLOWED_CONTENT_ENCODINGS: frozenset[str] = frozenset({"gzip", "x-gzip", "deflate", "br", "zstd", "compress"})
 
@@ -94,6 +96,12 @@ def _is_json_media_type(media: str) -> bool:
     return media == "application/json" or (media.startswith("application/") and media.endswith("+json"))
 
 
+def _format_limit(max_bytes: int) -> str:
+    if max_bytes >= 1024 * 1024:
+        return f"{max_bytes // (1024 * 1024)} MB"
+    return f"{max(1, max_bytes // 1024)} KiB"
+
+
 class RequestBodySizeLimitMiddleware:
     """Pure ASGI middleware enforcing body size, encoding, content-type, JSON depth, and read timeouts."""
 
@@ -117,13 +125,20 @@ class RequestBodySizeLimitMiddleware:
     def _is_form_allowed_path(self, path: str) -> bool:
         return any(pat.match(path) for pat in _FORM_ALLOWED_PATH_PATTERNS)
 
+    def _is_csp_report_path(self, path: str) -> bool:
+        return bool(_CSP_REPORT_PATH_PATTERN.match(path))
+
     def _limit_for_path(self, path: str) -> int:
         if self._is_upload_path(path):
             return self.upload_max_bytes
+        if self._is_csp_report_path(path):
+            return min(self.default_max_bytes, CSP_REPORT_MAX_BODY_BYTES)
         return self.default_max_bytes
 
     def _is_content_type_allowed(self, path: str, media: str) -> bool:
         if _is_json_media_type(media):
+            return True
+        if self._is_csp_report_path(path) and media == "application/csp-report":
             return True
         if self._is_upload_path(path) and media == "multipart/form-data":
             return True
@@ -188,7 +203,7 @@ class RequestBodySizeLimitMiddleware:
                 await _send_json_error(
                     send,
                     413,
-                    f"Request payload too large (limit: {max_bytes // (1024 * 1024)} MB).",
+                    f"Request payload too large (limit: {_format_limit(max_bytes)}).",
                 )
                 return
 
@@ -208,8 +223,9 @@ class RequestBodySizeLimitMiddleware:
             )
             return
 
-        # 5. For bounded JSON API requests (<=2 MiB), buffer with Slowloris timeout + validate JSON complexity
-        if path.startswith("/api/") and _is_json_media_type(media) and not self._is_upload_path(path):
+        # 5. For bounded JSON API requests (<=2 MiB, or <=16 KiB CSP reports), buffer with Slowloris timeout + validate JSON complexity
+        is_csp_json = self._is_csp_report_path(path) and media == "application/csp-report"
+        if path.startswith("/api/") and (_is_json_media_type(media) or is_csp_json) and not self._is_upload_path(path):
             chunks: list[bytes] = []
             bytes_received = 0
             while True:
@@ -231,7 +247,7 @@ class RequestBodySizeLimitMiddleware:
                         await _send_json_error(
                             send,
                             413,
-                            f"Request payload too large (limit: {max_bytes // (1024 * 1024)} MB).",
+                            f"Request payload too large (limit: {_format_limit(max_bytes)}).",
                         )
                         return
                     if chunk:
@@ -303,7 +319,7 @@ class RequestBodySizeLimitMiddleware:
             await _send_json_error(
                 send,
                 413,
-                f"Request payload too large (limit: {max_bytes // (1024 * 1024)} MB).",
+                f"Request payload too large (limit: {_format_limit(max_bytes)}).",
             )
         elif read_timed_out and not response_started:
             await _send_json_error(

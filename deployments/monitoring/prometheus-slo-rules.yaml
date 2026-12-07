@@ -283,6 +283,81 @@ spec:
         description: "Cryptographic verification of `audit_log` returned TAMPERED for tenant scope {{ $labels.tenant_scope }}. Initiate incident response immediately."
         runbook_url: "docs/runbooks/SRE-RB-044-observability-slo-and-log-retention.md#audit-hash-chain-tamper-response"
 
+  - name: aml.security.defense
+    interval: 30s
+    rules:
+    - alert: AMLHoneypotTriggered
+      expr: sum by (trap_path) (increase(aml_honeypot_hits_total[5m])) > 0
+      for: 0m
+      labels:
+        severity: critical
+        tier: security
+        component: honeypot
+      annotations:
+        summary: "Active honeypot / canary trap triggered ({{ $labels.trap_path }})"
+        description: "Reconnaissance or canary credential hit on {{ $labels.trap_path }}. Verify automated client-IP ban and inspect SIEM audit logs."
+        runbook_url: "docs/runbooks/SRE-RB-045-defense-in-depth-security.md#honeypot-and-canary-response"
+
+    - alert: AMLMalwareUploadDetected
+      expr: sum by (reason) (increase(aml_malware_scans_total{outcome="blocked"}[15m])) > 0
+      for: 0m
+      labels:
+        severity: critical
+        tier: security
+        component: malware-scanner
+      annotations:
+        summary: "Malicious file upload blocked ({{ $labels.reason }})"
+        description: "Layered upload scanner or ClamAV blocked a suspect file ({{ $labels.reason }}). Review uploader account and RFI token."
+        runbook_url: "docs/runbooks/SRE-RB-045-defense-in-depth-security.md#malware-upload-response"
+
+    - alert: AMLRansomwareAnomalyDetected
+      expr: sum by (signal) (increase(aml_ransomware_anomaly_total[5m])) > 0
+      for: 0m
+      labels:
+        severity: critical
+        tier: security
+        component: ransomware-guard
+      annotations:
+        summary: "CRITICAL: Ransomware anomaly tripwire fired ({{ $labels.signal }})"
+        description: "Suspicious destructive burst or ransomware extension detected ({{ $labels.signal }}). Automated containment engaged."
+        runbook_url: "docs/runbooks/SRE-RB-045-defense-in-depth-security.md#ransomware-containment"
+
+    - alert: AMLCertPinMismatch
+      expr: sum by (target) (increase(aml_cert_pin_failures_total[5m])) > 0
+      for: 0m
+      labels:
+        severity: critical
+        tier: security
+        component: cert-pinning
+      annotations:
+        summary: "Outbound TLS SPKI certificate pin mismatch for {{ $labels.target }}"
+        description: "Remote TLS peer failed SPKI SHA-256 pin verification for {{ $labels.target }}. Confirm legitimate rotation vs MITM interception."
+        runbook_url: "docs/runbooks/SRE-RB-045-defense-in-depth-security.md#certificate-pin-rotation"
+
+    - alert: AMLCSPViolationSpike
+      expr: sum by (violated_directive) (rate(aml_csp_violations_total[5m])) > 0.5
+      for: 3m
+      labels:
+        severity: warning
+        tier: security
+        component: csp-reporting
+      annotations:
+        summary: "Spike in browser CSP violations ({{ $labels.violated_directive }})"
+        description: "Elevated CSP reports on directive {{ $labels.violated_directive }}; check for XSS probe or broken frontend asset nonce."
+        runbook_url: "docs/runbooks/SRE-RB-045-defense-in-depth-security.md#csp-violation-triage"
+
+    - alert: AMLVaultRenewalStale
+      expr: (aml_vault_last_renewal_timestamp_seconds > 0) and ((time() - aml_vault_last_renewal_timestamp_seconds) > 7200)
+      for: 5m
+      labels:
+        severity: critical
+        tier: security
+        component: vault
+      annotations:
+        summary: "HashiCorp Vault secret renewal is stale (>2h)"
+        description: "No successful Vault secret renewal recorded in over 2 hours; verify Vault connectivity, AppRole/K8s JWT auth, and TLS certs."
+        runbook_url: "docs/runbooks/SRE-RB-045-defense-in-depth-security.md#vault-and-kms-rotation"
+
   - name: aml.monitoring.watchdog
     interval: 30s
     rules:

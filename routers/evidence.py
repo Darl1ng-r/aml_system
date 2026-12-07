@@ -31,6 +31,7 @@ from repositories.case_repo import (
 from schemas.base import StrictBaseModel
 from schemas.responses import ResponseBaseModel
 from services.auth import RoleChecker, enforce_tenant_data_scope
+from services.malware_scanner import EXPANDED_FORBIDDEN_EXTENSIONS, RANSOMWARE_EXTENSIONS
 from services.rate_limiter import RateLimiter
 
 logger = logging.getLogger(__name__)
@@ -51,10 +52,7 @@ ALLOWED_EVIDENCE_MIMES = {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
 
-FORBIDDEN_EXTENSIONS = {
-    ".html", ".htm", ".xhtml", ".svg", ".js", ".mjs", ".cjs",
-    ".php", ".jsp", ".asp", ".aspx", ".sh", ".bash", ".exe", ".bat", ".cmd",
-}
+FORBIDDEN_EXTENSIONS = set(EXPANDED_FORBIDDEN_EXTENSIONS | RANSOMWARE_EXTENSIONS)
 
 
 def _sanitize_evidence_filename(raw_filename: str | None) -> str:
@@ -250,7 +248,9 @@ async def upload_case_evidence(
         buf.extend(chunk)
 
     raw_bytes = bytes(buf)
-    is_clean, scan_status = await scan_bytes_for_malware(raw_bytes)
+    is_clean, scan_status = await scan_bytes_for_malware(
+        raw_bytes, filename=safe_filename, content_type=safe_content_type
+    )
     if not is_clean:
         log_audit_event(
             event_type="SECURITY_ALERT",
@@ -586,6 +586,25 @@ async def delete_case_evidence(
         raise HTTPException(status_code=400, detail="Invalid UUID format")
 
     tenant_id = enforce_tenant_data_scope(current_user)
+
+    from services.ransomware_guard import (
+        RansomwareContainmentError,
+        check_and_record_evidence_deletion,
+    )
+
+    try:
+        await check_and_record_evidence_deletion(
+            tenant_id=str(tenant_id),
+            actor_id=str(current_user.get("id") or "unknown"),
+            actor_role=str(current_user.get("role") or "ANALYST"),
+            resource_id=evidence_id,
+        )
+    except RansomwareContainmentError:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Bulk evidence deletion temporarily throttled by security anomaly containment.",
+            headers={"Retry-After": "300"},
+        )
 
     try:
         result = await delete_case_evidence_atomic(

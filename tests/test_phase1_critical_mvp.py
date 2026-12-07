@@ -319,7 +319,7 @@ async def test_case_evidence_lifecycle(l2_investigator_token):
             # 1. Upload evidence
             res_upload = await client.post(
                 f"/api/v1/cases/{case_id}/evidence",
-                files={"file": ("ofac_screenshot.png", b"fake-image-bytes", "image/png")},
+                files={"file": ("ofac_screenshot.png", b"\x89PNG\r\n\x1a\nfake-image-bytes", "image/png")},
                 data={"description": "OFAC SDN screening result", "tags": "OFAC,SANCTIONS"},
                 headers={"Authorization": f"Bearer {l2_investigator_token}"}
             )

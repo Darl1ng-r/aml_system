@@ -367,6 +367,55 @@ aml_slo_burn_rate = _get_or_create_gauge(
     ["slo", "window"],
 )
 
+# ── Section 9: Defense-in-Depth Security Metrics ─────────────────────────────
+
+aml_csp_violations_total = _get_or_create_counter(
+    "aml_csp_violations_total",
+    "Total browser Content-Security-Policy violation reports received by violated directive.",
+    ["violated_directive"],
+)
+
+aml_cert_pin_failures_total = _get_or_create_counter(
+    "aml_cert_pin_failures_total",
+    "Total outbound TLS SPKI certificate pin mismatches detected by target.",
+    ["target"],
+)
+
+aml_vault_last_renewal_timestamp_seconds = _get_or_create_gauge(
+    "aml_vault_last_renewal_timestamp_seconds",
+    "Unix epoch timestamp of the most recent successful HashiCorp Vault bootstrap or renewal.",
+)
+
+aml_malware_scans_total = _get_or_create_counter(
+    "aml_malware_scans_total",
+    "Total uploaded file malware/virus inspections by outcome and reason.",
+    ["outcome", "reason"],
+)
+
+aml_ransomware_anomaly_total = _get_or_create_counter(
+    "aml_ransomware_anomaly_total",
+    "Total ransomware anomaly tripwire detections by signal type.",
+    ["signal"],
+)
+
+aml_edge_blocks_total = _get_or_create_counter(
+    "aml_edge_blocks_total",
+    "Total inbound HTTP requests blocked by EdgeThreatProtectionMiddleware by reason.",
+    ["reason"],
+)
+
+aml_honeypot_hits_total = _get_or_create_counter(
+    "aml_honeypot_hits_total",
+    "Total decoy honeypot path, form-field, or canary token triggers.",
+    ["trap_path"],
+)
+
+aml_bot_challenges_total = _get_or_create_counter(
+    "aml_bot_challenges_total",
+    "Total Turnstile / bot challenge verification outcomes.",
+    ["outcome"],
+)
+
 
 def record_http_request(method: str, endpoint: str, status_code: int, duration_seconds: float):
     """Records an incoming HTTP request execution."""
@@ -612,17 +661,66 @@ def set_slo_budget_metrics(slo: str, remaining_ratio: float, burn_rates: dict[st
             )
 
 
+def record_csp_violation(violated_directive: str):
+    if aml_csp_violations_total:
+        aml_csp_violations_total.labels(
+            violated_directive=str(violated_directive or "unknown")[:48]
+        ).inc()
+
+
+def record_cert_pin_failure(target: str):
+    if aml_cert_pin_failures_total:
+        aml_cert_pin_failures_total.labels(target=str(target or "unknown")[:64]).inc()
+
+
+def set_vault_last_renewal_timestamp(timestamp_seconds: float | None = None):
+    if aml_vault_last_renewal_timestamp_seconds:
+        ts = time.time() if timestamp_seconds is None else float(timestamp_seconds)
+        aml_vault_last_renewal_timestamp_seconds.set(max(0.0, ts))
+
+
+def record_malware_scan(outcome: str, reason: str):
+    if aml_malware_scans_total:
+        aml_malware_scans_total.labels(
+            outcome=str(outcome)[:24], reason=str(reason)[:48]
+        ).inc()
+
+
+def record_ransomware_anomaly(signal: str):
+    if aml_ransomware_anomaly_total:
+        aml_ransomware_anomaly_total.labels(signal=str(signal)[:48]).inc()
+
+
+def record_edge_block(reason: str):
+    if aml_edge_blocks_total:
+        aml_edge_blocks_total.labels(reason=str(reason)[:48]).inc()
+
+
+def record_honeypot_hit(trap_path: str):
+    if aml_honeypot_hits_total:
+        aml_honeypot_hits_total.labels(trap_path=str(trap_path)[:64]).inc()
+
+
+def record_bot_challenge(outcome: str):
+    if aml_bot_challenges_total:
+        aml_bot_challenges_total.labels(outcome=str(outcome)[:32]).inc()
+
+
 def verify_metrics_scrape_auth(
     authorization: str | None = None,
     x_metrics_token: str | None = None,
 ) -> bool:
     """
     Fail-closed Prometheus scrape authentication helper shared by Core API, IAM,
-    and standalone background worker metrics servers.
+    and standalone background worker metrics servers. Supports zero-downtime
+    dual-secret rotation via `METRICS_SECRET_PREVIOUS`.
     """
     from config import settings
 
-    metrics_secret = getattr(settings, "metrics_secret", "") or os.getenv("METRICS_SECRET", "")
+    metrics_secret = (getattr(settings, "metrics_secret", "") or os.getenv("METRICS_SECRET", "")).strip()
+    metrics_secret_prev = (
+        getattr(settings, "metrics_secret_previous", "") or os.getenv("METRICS_SECRET_PREVIOUS", "")
+    ).strip()
     is_hardened_now = getattr(settings, "is_hardened", settings.is_production)
     if not (is_hardened_now or metrics_secret):
         return True
@@ -631,7 +729,11 @@ def verify_metrics_scrape_auth(
         token = authorization[7:].strip()
     elif x_metrics_token:
         token = x_metrics_token.strip()
-    return bool(metrics_secret and token and hmac.compare_digest(token, metrics_secret))
+    if not metrics_secret or not token:
+        return False
+    if hmac.compare_digest(token, metrics_secret):
+        return True
+    return bool(metrics_secret_prev and hmac.compare_digest(token, metrics_secret_prev))
 
 
 def generate_metrics_text() -> str:

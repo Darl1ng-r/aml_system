@@ -146,6 +146,7 @@ export interface Schemas {
   Body_submit_public_rfi_response_api_v1_rfi_public__token__submit_post: {
     file?: string | null;
     response_notes: string;
+    website?: string | null;
   };
   Body_upload_case_evidence_api_v1_cases__case_id__evidence_post: {
     description?: string | null;
@@ -269,6 +270,11 @@ export interface Schemas {
   };
   HTTPValidationError: {
     detail?: Schemas['ValidationError'][];
+  };
+  IPBlockRequest: {
+    ip: string;
+    reason: string;
+    ttl_seconds?: number;
   };
   IndividualOnboard: {
     account_number: string;
@@ -736,6 +742,10 @@ export type ApiEndpoints = {
   "/api/v1/screening/batch": "POST";
   "/api/v1/screening/search": "GET" | "POST";
   "/api/v1/search/global": "GET";
+  "/api/v1/security/csp-report": "POST";
+  "/api/v1/security/ip-blocklist": "GET" | "POST";
+  "/api/v1/security/ip-blocklist/{ip}": "DELETE";
+  "/api/v1/security/posture": "GET";
   "/api/v1/settings/risk-appetite": "GET" | "PUT";
   "/api/v1/settings/risk-appetite/": "GET" | "PUT";
   "/api/v1/str/batch/batches": "GET" | "POST";

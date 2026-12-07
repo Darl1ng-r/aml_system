@@ -46,13 +46,17 @@ _PINNED_STYLE_CDNS = (
 
 _SCRIPT_TAG_NO_NONCE_RE = re.compile(r"<script\b(?![^>]*\bnonce=)", re.IGNORECASE)
 
+CSP_REPORT_ENDPOINT = "/api/v1/security/csp-report"
+_CSP_REPORT_DIRECTIVES = f"report-uri {CSP_REPORT_ENDPOINT}; report-to csp-endpoint;"
+
 # Locked-down machine/API CSP: zero 'unsafe-inline', zero third-party CDNs
 API_CSP = (
     "default-src 'none'; "
     "frame-ancestors 'none'; "
     "base-uri 'none'; "
     "form-action 'none'; "
-    "upgrade-insecure-requests;"
+    "upgrade-insecure-requests; "
+    f"{_CSP_REPORT_DIRECTIVES}"
 )
 
 DEFAULT_CSP = (
@@ -69,7 +73,8 @@ DEFAULT_CSP = (
     "base-uri 'self'; "
     "form-action 'self'; "
     "frame-ancestors 'none'; "
-    "upgrade-insecure-requests;"
+    "upgrade-insecure-requests; "
+    f"{_CSP_REPORT_DIRECTIVES}"
 )
 
 HARDENED_CSP = (
@@ -86,7 +91,19 @@ HARDENED_CSP = (
     "base-uri 'self'; "
     "form-action 'self'; "
     "frame-ancestors 'none'; "
-    "upgrade-insecure-requests;"
+    "upgrade-insecure-requests; "
+    f"{_CSP_REPORT_DIRECTIVES}"
+)
+
+_NO_REFERRER_PREFIXES = (
+    "/rfi/",
+    "/api/v1/rfi/public/",
+    "/api/v1/audit/rooms/",
+    "/api/v1/auth/password-reset",
+    "/api/v1/auth/email/verify",
+    "/api/v1/auth/verify-email",
+    "/reset-password",
+    "/verify-email",
 )
 
 _API_CSP_PREFIXES = ("/api/", "/health", "/.well-known/", "/metrics")
@@ -159,7 +176,7 @@ class SecurityHeadersMiddleware:
         headers["X-Frame-Options"] = "DENY"
         headers["X-Content-Type-Options"] = "nosniff"
 
-        if path.startswith(("/rfi/", "/api/v1/rfi/public/", "/api/v1/audit/rooms/")):
+        if path.startswith(_NO_REFERRER_PREFIXES):
             headers["Referrer-Policy"] = "no-referrer"
             headers["Cache-Control"] = "no-store"
             headers["CDN-Cache-Control"] = "no-store"
@@ -187,13 +204,27 @@ class SecurityHeadersMiddleware:
                 headers["CDN-Cache-Control"] = "no-store"
 
         # Single canonical HSTS header (duplicate Ingress snippet removed in ingress-tls.yaml)
-        headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains; preload"
+        hsts_max_age = max(31536000, int(getattr(settings, "hsts_max_age_seconds", 63072000)))
+        headers["Strict-Transport-Security"] = f"max-age={hsts_max_age}; includeSubDomains; preload"
+        headers["Reporting-Endpoints"] = f'csp-endpoint="{CSP_REPORT_ENDPOINT}"'
         headers["Cross-Origin-Opener-Policy"] = "same-origin"
         headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        if path and _is_api_or_machine_path(path):
+            headers["Cross-Origin-Embedder-Policy"] = "require-corp"
+        headers["X-Permitted-Cross-Domain-Policies"] = "none"
+        headers["X-DNS-Prefetch-Control"] = "off"
+        headers["Origin-Agent-Cluster"] = "?1"
         headers["Permissions-Policy"] = (
             "geolocation=(), camera=(), microphone=(), payment=(), usb=(), "
-            "display-capture=(), accelerometer=()"
+            "display-capture=(), accelerometer=(), gyroscope=(), magnetometer=(), "
+            "bluetooth=(), hid=(), serial=(), browsing-topics=(), screen-wake-lock=()"
         )
+
+        # Strip server / framework banner headers to minimize fingerprinting
+        if "x-powered-by" in headers:
+            del headers["x-powered-by"]
+        if "server" in headers:
+            del headers["server"]
 
         # Attach X-RateLimit-* headers recorded by RateLimiter dependency if present
         rl_headers = state.get("rate_limit_headers")

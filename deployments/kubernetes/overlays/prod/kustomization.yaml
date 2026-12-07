@@ -13,6 +13,7 @@ resources:
 - ../../redpanda-topics-job.yaml
 - ../../alembic-migration-job.yaml
 - ../../fastapi-app.yaml
+- ../../clamav.yaml
 - ../../outbox-relay.yaml
 - ../../scoring-worker.yaml
 - ../../job-worker.yaml

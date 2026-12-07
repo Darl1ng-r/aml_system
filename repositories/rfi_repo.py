@@ -259,7 +259,15 @@ async def submit_public_rfi_atomic(
                 )
         raw_bytes = bytes(buf)
 
-        is_clean, scan_detail = await scan_fn(raw_bytes)
+        import inspect
+
+        sig_params = inspect.signature(scan_fn).parameters
+        if "filename" in sig_params and "content_type" in sig_params:
+            is_clean, scan_detail = await scan_fn(
+                raw_bytes, filename=safe_name, content_type=mime
+            )
+        else:
+            is_clean, scan_detail = await scan_fn(raw_bytes)
         if not is_clean:
             token_tag = str(token_hash)[:16]
             log_audit_event(

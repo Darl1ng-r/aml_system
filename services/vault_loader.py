@@ -35,7 +35,7 @@ _VAULT_MOUNT = os.getenv("VAULT_MOUNT", "secret")
 _RENEWAL_INTERVAL = int(os.getenv("VAULT_LEASE_RENEWAL_SECONDS", "3600"))
 _background_tasks: set[asyncio.Task] = set()
 
-# Canonical KV-v2 secret schema shared with ESO manifests & bootstrap script (P1-10)
+# Canonical KV-v2 secret schema shared with ESO manifests & bootstrap script (P1-10 / Section 9 parity)
 VAULT_SECRET_PATHS = (
     "aml/postgres",
     "aml/redis",
@@ -45,6 +45,8 @@ VAULT_SECRET_PATHS = (
     "aml/encryption",
     "aml/observability",
     "aml/gateway",
+    "aml/kafka",
+    "aml/storage",
     "aml/fincen",
     "aml/watchlists",
     "aml/supabase",
@@ -141,23 +143,37 @@ class VaultSecretsLoader:
             await client.authenticate_token(dev_token)
             logger.warning("VaultSecretsLoader: using VAULT_DEV_TOKEN — NOT suitable for production.")
         else:
+            k8s_role = os.getenv("VAULT_K8S_ROLE", "").strip()
             role_id = os.getenv("VAULT_ROLE_ID", "").strip()
             secret_id = os.getenv("VAULT_SECRET_ID", "").strip()
-            if not role_id or not secret_id:
+            if k8s_role and not (role_id and secret_id):
+                try:
+                    await client.authenticate_kubernetes(role=k8s_role)
+                except VaultAuthError as exc:
+                    await client.aclose()
+                    raise RuntimeError(f"VaultSecretsLoader: Kubernetes Vault authentication failed — {exc}") from exc
+            elif not role_id or not secret_id:
                 await client.aclose()
                 raise RuntimeError(
                     "VaultSecretsLoader: VAULT_ADDR is set but VAULT_ROLE_ID / "
-                    "VAULT_SECRET_ID are missing. Cannot authenticate to Vault."
+                    "VAULT_SECRET_ID (or VAULT_K8S_ROLE) are missing. Cannot authenticate to Vault."
                 )
-            try:
-                await client.authenticate_approle(role_id=role_id, secret_id=secret_id)
-            except VaultAuthError as exc:
-                await client.aclose()
-                raise RuntimeError(f"VaultSecretsLoader: Vault authentication failed — {exc}") from exc
+            else:
+                try:
+                    await client.authenticate_approle(role_id=role_id, secret_id=secret_id)
+                except VaultAuthError as exc:
+                    await client.aclose()
+                    raise RuntimeError(f"VaultSecretsLoader: Vault authentication failed — {exc}") from exc
 
         cls._client = client
         await cls._fetch_all(client)
         SecretStore.mark_loaded()
+        try:
+            from observability.prometheus import set_vault_last_renewal_timestamp
+
+            set_vault_last_renewal_timestamp()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("VaultSecretsLoader: renewal timestamp gauge skipped: %s", exc)
         logger.info("VaultSecretsLoader: %d secret paths checked/loaded.", len(_SECRET_PATHS))
 
         task = asyncio.create_task(cls._renewal_loop(), name="vault-secret-renewal")
@@ -169,12 +185,15 @@ class VaultSecretsLoader:
     @classmethod
     async def _fetch_all(cls, client: VaultClient) -> None:
         jwt_updated = False
+        encryption_updated = False
         for path in _SECRET_PATHS:
             try:
                 data = await client.read_secret(path)
                 SecretStore.clear_and_repopulate(path, data)
                 if path == "aml/jwt":
                     jwt_updated = True
+                elif path == "aml/encryption":
+                    encryption_updated = True
             except VaultSecretError as exc:
                 logger.warning(
                     "VaultSecretsLoader: could not read '%s' — %s. Falling back to env vars for that group.",
@@ -188,6 +207,14 @@ class VaultSecretsLoader:
                 invalidate_rsa_key_cache()
             except Exception as exc:  # noqa: BLE001
                 logger.debug("VaultSecretsLoader: RSA key cache invalidation skipped: %s", exc)
+
+        if encryption_updated:
+            try:
+                from services.kms import invalidate_dek_cache
+
+                invalidate_dek_cache()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("VaultSecretsLoader: KMS DEK cache invalidation skipped: %s", exc)
 
     @classmethod
     async def _renewal_loop(cls) -> None:
@@ -203,6 +230,12 @@ class VaultSecretsLoader:
             try:
                 await cls._client.renew_token()
                 await cls._fetch_all(cls._client)
+                try:
+                    from observability.prometheus import set_vault_last_renewal_timestamp
+
+                    set_vault_last_renewal_timestamp()
+                except Exception as metric_exc:  # noqa: BLE001
+                    logger.debug("VaultSecretsLoader: renewal timestamp metric skipped: %s", metric_exc)
                 logger.info("VaultSecretsLoader: secret renewal complete.")
             except Exception:
                 if VAULT_RENEWAL_FAILURES is not None:

@@ -134,6 +134,13 @@ def get_trusted_client_ip(request: Request, trusted_networks=None) -> str:
     return peer_ip
 
 
+def is_direct_peer_trusted(request: Request, trusted_networks=None) -> bool:
+    """Returns True iff the direct TCP socket peer is inside trusted proxy/CDN CIDRs."""
+    if not request.client or not getattr(request.client, "host", None):
+        return False
+    return is_ip_trusted(request.client.host, trusted_networks)
+
+
 class TrustedProxyMiddleware:
     """Pure-ASGI trusted-proxy CIDR resolution middleware (zero BaseHTTPMiddleware overhead)."""
 
@@ -145,10 +152,18 @@ class TrustedProxyMiddleware:
         if scope.get("type") in {"http", "websocket"}:
             request = Request(scope)
             state = scope.setdefault("state", {})
+            state["peer_ip"] = (
+                request.client.host if request.client and getattr(request.client, "host", None) else "0.0.0.0"  # nosec B104
+            )
+            state["proxy_trusted"] = is_direct_peer_trusted(request, self.trusted_networks)
             state["client_ip"] = get_trusted_client_ip(request, self.trusted_networks)
         await self.app(scope, receive, send)
 
     async def dispatch(self, request: Request, call_next):
         """Backwards-compatible helper for direct unit tests invoking dispatch()."""
+        request.state.peer_ip = (
+            request.client.host if request.client and getattr(request.client, "host", None) else "0.0.0.0"  # nosec B104
+        )
+        request.state.proxy_trusted = is_direct_peer_trusted(request, self.trusted_networks)
         request.state.client_ip = get_trusted_client_ip(request, self.trusted_networks)
         return await call_next(request)

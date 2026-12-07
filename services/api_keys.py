@@ -303,7 +303,32 @@ async def verify_api_key(raw_key: str) -> dict[str, Any] | None:
     Returns caller identity dict (with allowlist-filtered scopes and optional decrypted
     signing secret for ScopeChecker HMAC validation) if valid, active, non-revoked, and unexpired.
     """
-    if not raw_key or not raw_key.startswith("aml_live_"):
+    if not raw_key:
+        return None
+
+    # Section 9 Canary Token Honeypot: detect decoy `aml_canary_` credentials immediately
+    if raw_key.startswith("aml_canary_"):
+        token_tag = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:12]
+        logger.critical("SECURITY ALERT: Canary API key honeypot triggered (fp=%s).", token_tag)
+        try:
+            from observability.logging import log_audit_event
+            from observability.prometheus import record_honeypot_hit
+
+            record_honeypot_hit("canary_api_key")
+            log_audit_event(
+                event_type="SECURITY_ALERT",
+                actor_id=f"canary:{token_tag}",
+                actor_role="UNAUTHENTICATED",
+                action="CANARY_TOKEN_TRIGGERED",
+                resource_type="API_KEY",
+                resource_id=f"canary:{token_tag}",
+                details={"fingerprint": token_tag},
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Canary telemetry skipped: %s", exc)
+        return None
+
+    if not raw_key.startswith("aml_live_"):
         return None
 
     parts = raw_key.split("_", 3)

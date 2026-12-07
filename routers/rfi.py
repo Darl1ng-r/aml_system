@@ -267,14 +267,33 @@ async def get_public_rfi_prompt(
 @router.post("/public/{token}/submit")
 async def submit_public_rfi_response(
     token: str,
+    request: Request,
     response: Response,
     response_notes: str = Form(..., min_length=3, max_length=4000),
     file: UploadFile | None = File(default=None),
+    website: str | None = Form(default=None, max_length=200),
     _rate_limit=Depends(RateLimiter(limit=15, window=60)),
 ) -> dict[str, Any]:
     """Accepts external Customer/RM RFI response + optional malware-scanned document upload."""
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Cache-Control"] = "no-store"
+
+    # Section 9 hidden form-field honeypot trap (always empty for legitimate browser users)
+    if website is not None and website.strip():
+        from services.threat_protection import verify_form_honeypot
+
+        client_ip = str(getattr(request.state, "client_ip", "") or "")
+        peer_ip = str(getattr(request.state, "peer_ip", "") or "")
+        proxy_trusted = bool(getattr(request.state, "proxy_trusted", False))
+        await verify_form_honeypot(
+            website,
+            form_name="public_rfi_submit",
+            client_ip=client_ip,
+            peer_ip=peer_ip,
+            proxy_trusted=proxy_trusted,
+        )
+        raise HTTPException(status_code=400, detail="Invalid form submission.")
+
     tenant_id, token_hash = parse_rfi_token(token)
     if not tenant_id:
         raise HTTPException(status_code=404, detail="Invalid documentation request link.")

@@ -39,18 +39,48 @@ def compute_sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-async def scan_bytes_for_malware(data: bytes) -> tuple[bool, str]:
+async def scan_bytes_for_malware(
+    data: bytes,
+    *,
+    filename: str | None = None,
+    content_type: str | None = None,
+) -> tuple[bool, str]:
     """
-    Scans uploaded evidence bytes for malware.
-    Returns: (is_clean: bool, scan_status_label: str)
-    - Always rejects standard EICAR test payloads (zero-dependency security gate).
-    - When `settings.clamav_enabled` is True, streams bytes via ClamAV INSTREAM TCP protocol.
+    Layered upload malware & virus scanning gate:
+      1. Deep static pre-AV inspection (`services.malware_scanner.inspect_upload_payload`):
+         EICAR, executable headers (PE/ELF/Mach-O/LNK/OLE2/shebang), script/HTML/PHP
+         polyglots, strict magic-byte <-> MIME checks (preserving headerless `.txt`,
+         `.csv`, `.json`), ZIP/OOXML bomb & zip-slip guards, VBA macros, ransomware
+         extensions, and active PDF JS/Launch markers.
+      2. When `settings.clamav_enabled` is True, streams bytes via ClamAV `zINSTREAM` TCP.
+      3. Fails closed in hardened environments (production/staging) if ClamAV is
+         required (`clamav_required_in_hardened=True`) yet disabled or unreachable.
     """
-    if EICAR_SIGNATURE in data:
-        logger.warning("Malware scanner detected EICAR test signature in evidence upload.")
-        return False, "INFECTED:Eicar-Signature"
+    from observability.prometheus import record_malware_scan
+    from services.malware_scanner import inspect_upload_payload
 
+    static_ok, static_status = inspect_upload_payload(
+        data,
+        filename=filename,
+        content_type=content_type,
+    )
+    if not static_ok:
+        reason_tag = static_status.split(":", 1)[-1].split("(", 1)[0][:48]
+        record_malware_scan("blocked", reason_tag)
+        logger.warning(
+            "Malware scanner rejected upload (filename=%s, status=%s).",
+            filename or "<unnamed>",
+            static_status,
+        )
+        return False, static_status
+
+    is_hardened = bool(getattr(settings, "is_hardened", settings.is_production))
     if not getattr(settings, "clamav_enabled", False):
+        if is_hardened and getattr(settings, "clamav_required_in_hardened", True):
+            record_malware_scan("error", "clamav_disabled_hardened")
+            logger.error("CRITICAL: CLAMAV_ENABLED=false in hardened environment; failing closed on upload.")
+            return False, "SCAN_UNAVAILABLE_CLAMAV_DISABLED"
+        record_malware_scan("clean", "static_only")
         return True, "CLEAN"
 
     host = getattr(settings, "clamav_host", "localhost")
@@ -69,10 +99,13 @@ async def scan_bytes_for_malware(data: bytes) -> tuple[bool, str]:
             raw_resp = await asyncio.wait_for(reader.read(1024), timeout=5.0)
             resp_text = raw_resp.decode("utf-8", errors="ignore").strip("\x00\r\n ")
             if resp_text.endswith("OK"):
+                record_malware_scan("clean", "clamav_ok")
                 return True, "CLEAN_CLAMAV"
             if "FOUND" in resp_text:
+                record_malware_scan("blocked", "clamav_found")
                 logger.critical("ClamAV rejected infected evidence upload: %s", resp_text)
                 return False, "INFECTED"
+            record_malware_scan("error", "clamav_unexpected_response")
             logger.warning("Unexpected ClamAV response: %s", resp_text)
             return False, "SCAN_ERROR"
         finally:
@@ -83,8 +116,10 @@ async def scan_bytes_for_malware(data: bytes) -> tuple[bool, str]:
                 logger.debug("ClamAV writer close ignored: %s", close_exc)
     except Exception as exc:  # noqa: BLE001
         logger.error("ClamAV scan connection failed (%s:%s): %s", host, port, exc)
-        if getattr(settings, "is_hardened", settings.is_production):
+        if is_hardened:
+            record_malware_scan("error", "clamav_unavailable_fail_closed")
             return False, "SCAN_UNAVAILABLE_FAIL_CLOSED"
+        record_malware_scan("clean", "clamav_skipped_dev")
         return True, "CLEAN_SCAN_SKIPPED_DEV"
 
 

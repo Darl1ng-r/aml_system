@@ -826,9 +826,12 @@ async def request_with_resilience(
       - Opt-in non-production chaos fault injection hook
       - W3C traceparent propagation + Prometheus metrics
     """
+    from services.cert_pinning import has_configured_pins_for_url, verify_tls_peer_pin_for_url
     from services.chaos import maybe_inject_http_fault
 
     logical_target = target or target_from_url(url)
+    if has_configured_pins_for_url(url):
+        await verify_tls_peer_pin_for_url(url, target=logical_target)
     cb = get_circuit_breaker(logical_target) if use_circuit_breaker else None
     budget = get_retry_budget(logical_target)
     bulkhead = get_outbound_bulkhead(logical_target, max_concurrent=max_concurrent) if use_bulkhead else None

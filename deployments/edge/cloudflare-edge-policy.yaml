@@ -21,6 +21,28 @@ spec:
     brotli_compression: true
     authenticated_origin_pulls_mtls: true
     origin_shield_enabled: true
+    hsts:
+      enabled: true
+      max_age_seconds: 63072000
+      include_subdomains: true
+      preload: true
+  ddos_protection:
+    l3_l4_syn_flood_mitigation: "always_on"
+    l7_http_ddos_sensitivity: "high"
+    l7_http_ddos_action: "managed_challenge"
+    under_attack_fallback_mode: "supported"
+  geo_blocking:
+    enabled: true
+    mode: "block"
+    status_code: 451
+    blocked_countries: ["KP", "IR", "SY", "CU"]
+    basis: "OFAC / FATF comprehensive sanctions jurisdictions"
+    forward_country_header: "CF-IPCountry"
+  ip_reputation:
+    enabled: true
+    threat_score_block_threshold: 50
+    threat_score_challenge_threshold: 25
+    forward_threat_score_header: "CF-Threat-Score"
   cache_rules:
     - id: immutable-hashed-dist-and-fonts
       priority: 5
@@ -129,6 +151,11 @@ spec:
         anomaly_score_threshold: 40
         action: block
     bot_protection:
+      bot_management_enabled: true
+      score_block_threshold: 15
+      score_challenge_threshold: 30
+      forward_bot_score_header: "CF-Bot-Score"
+      block_verified_bad_scanners: true
       turnstile_enforced_paths:
         - "/api/v1/auth/login"
         - "/api/v1/auth/register"
@@ -137,6 +164,18 @@ spec:
         - "/api/v1/auth/password-reset/confirm"
         - "/api/v1/rfi/public/*"
     custom_rules:
+      - id: block-ofac-embargoed-countries
+        expression: '(ip.geoip.country in {"KP" "IR" "SY" "CU"}) and not (http.request.uri.path in {"/health/live" "/.well-known/security.txt"})'
+        action: block
+      - id: block-high-risk-ip-reputation
+        expression: '(cf.threat_score ge 50) and not (http.request.uri.path eq "/.well-known/security.txt")'
+        action: block
+      - id: challenge-low-bot-score-sensitive
+        expression: '(cf.bot_management.score lt 30) and not cf.bot_management.verified_bot and (http.request.uri.path starts_with "/api/v1/")'
+        action: managed_challenge
+      - id: block-recon-honeypot-paths
+        expression: '(http.request.uri.path in {"/.env" "/.git/config" "/wp-login.php" "/phpmyadmin" "/actuator/env" "/actuator/heapdump"})'
+        action: block
       - id: block-cloud-metadata-ssrf
         expression: '(http.request.uri contains "169.254.169.254") or (http.request.uri contains "metadata.google.internal")'
         action: block

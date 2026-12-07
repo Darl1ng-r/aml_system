@@ -24,8 +24,12 @@ metadata:
     nginx.ingress.kubernetes.io/use-forwarded-headers: "true"
     cert-manager.io/cluster-issuer: "letsencrypt-prod"
     nginx.ingress.kubernetes.io/limit-rps: "50"
+    nginx.ingress.kubernetes.io/limit-rpm: "1200"
     nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
     nginx.ingress.kubernetes.io/limit-connections: "100"
+    # Section 9: Slowloris / slow-POST L7 DDoS header & body timeouts
+    nginx.ingress.kubernetes.io/client-header-timeout: "10"
+    nginx.ingress.kubernetes.io/client-body-timeout: "15"
     # Section 5: Keep-Alive timeout (60s) < Uvicorn keep-alive (75s) prevents stale-socket 502 races
     nginx.ingress.kubernetes.io/upstream-keepalive-connections: "64"
     nginx.ingress.kubernetes.io/upstream-keepalive-timeout: "60"

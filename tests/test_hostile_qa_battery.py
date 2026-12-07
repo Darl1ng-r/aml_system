@@ -1140,6 +1140,7 @@ async def test_L3_03_auth_unauthenticated_sweep_cross_tenant_idor_and_rbac():
         "/api/v1/rfi/public/{token}/submit",
         "/api/v1/audit/rooms/{token}/view",
         "/api/v1/audit/rooms/{token}/packet/{case_id}",
+        "/api/v1/security/csp-report",  # Unauthenticated browser CSP violation telemetry sink (rate-limited, 16 KiB cap, zero DB write)
     }
 
     # 1. Automated unauthenticated sweep across ALL protected /api/v1/* endpoints

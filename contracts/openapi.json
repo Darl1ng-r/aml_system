@@ -931,6 +931,18 @@
             "minLength": 3,
             "title": "Response Notes",
             "type": "string"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
           }
         },
         "required": [
@@ -1748,6 +1760,39 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "IPBlockRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "ip": {
+            "description": "IPv4 or IPv6 address to block.",
+            "maxLength": 64,
+            "minLength": 3,
+            "title": "Ip",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Incident or ticket justification.",
+            "maxLength": 120,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          },
+          "ttl_seconds": {
+            "default": 3600,
+            "description": "Temporary ban duration in seconds.",
+            "maximum": 2592000.0,
+            "minimum": 60.0,
+            "title": "Ttl Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ip",
+          "reason"
+        ],
+        "title": "IPBlockRequest",
         "type": "object"
       },
       "IndividualOnboard": {
@@ -13588,6 +13633,173 @@
         "summary": "Global Search",
         "tags": [
           "Global Search"
+        ]
+      }
+    },
+    "/api/v1/security/csp-report": {
+      "post": {
+        "description": "Receives browser-originated CSP violation reports (`application/csp-report`\nor `application/reports+json`), enforces a 16 KiB ceiling, scrubs PII/tokens\nfrom reported URIs, logs structured telemetry, and increments `aml_csp_violations_total`.",
+        "operationId": "ingest_csp_report_api_v1_security_csp_report_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Browser Content-Security-Policy Violation Collector",
+        "tags": [
+          "Security Defense"
+        ]
+      }
+    },
+    "/api/v1/security/ip-blocklist": {
+      "get": {
+        "operationId": "get_ip_blocklist_api_v1_security_ip_blocklist_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Ip Blocklist Api V1 Security Ip Blocklist Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Active Dynamic IP Bans",
+        "tags": [
+          "Security Defense"
+        ]
+      },
+      "post": {
+        "operationId": "add_ip_to_blocklist_api_v1_security_ip_blocklist_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IPBlockRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Add Ip To Blocklist Api V1 Security Ip Blocklist Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Temporarily Block a Client IP",
+        "tags": [
+          "Security Defense"
+        ]
+      }
+    },
+    "/api/v1/security/ip-blocklist/{ip}": {
+      "delete": {
+        "operationId": "remove_ip_from_blocklist_api_v1_security_ip_blocklist__ip__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ip",
+            "required": true,
+            "schema": {
+              "title": "Ip",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Remove Ip From Blocklist Api V1 Security Ip Blocklist  Ip  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Remove a Dynamic IP Ban",
+        "tags": [
+          "Security Defense"
+        ]
+      }
+    },
+    "/api/v1/security/posture": {
+      "get": {
+        "description": "Returns non-sensitive live configuration status across all Section 9 security controls.",
+        "operationId": "get_security_posture_api_v1_security_posture_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Security Posture Api V1 Security Posture Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Defense-in-Depth Security Posture Snapshot",
+        "tags": [
+          "Security Defense"
         ]
       }
     },

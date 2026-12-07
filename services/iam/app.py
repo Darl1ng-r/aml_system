@@ -32,6 +32,7 @@ from services.body_limit import RequestBodySizeLimitMiddleware
 from services.csrf import CSRFProtectionMiddleware
 from services.rate_limiter import RateLimiter
 from services.security_headers import SecurityHeadersMiddleware
+from services.threat_protection import EdgeThreatProtectionMiddleware
 from services.trusted_proxy import TrustedProxyMiddleware
 
 logger = logging.getLogger(__name__)
@@ -195,6 +196,7 @@ iam_app.add_middleware(
 )
 iam_app.add_middleware(SecurityHeadersMiddleware)
 iam_app.add_middleware(CorrelationIdMiddleware, service_name="aml-iam-service")
+iam_app.add_middleware(EdgeThreatProtectionMiddleware)
 iam_app.add_middleware(TrustedProxyMiddleware)
 
 
