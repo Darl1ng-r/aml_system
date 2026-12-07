@@ -36,7 +36,7 @@ pytz==2026.2
 redis==5.0.1
 scramp==1.4.12
 six==1.17.0
-starlette==0.35.1
+starlette==1.10.0
 threadpoolctl==3.6.0
 typing-inspection==0.4.2
 typing_extensions==4.16.0
