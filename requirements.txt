@@ -1,78 +1,78 @@
 # Production Dependencies (Pinned & Deduplicated)
 aiohappyeyeballs==2.7.1
-aiohttp==3.14.1
+aiohttp==3.14.5
 aiosignal==1.4.0
-annotated-types==0.7.0
-anyio==4.14.2
+annotated-types==0.8.0
+anyio==4.16.0
 asn1crypto==1.5.1
-asyncpg==0.31.0
+asyncpg==0.32.0
 attrs==26.1.0
-certifi==2026.6.17
-cffi==2.1.0
-click==8.4.2
+certifi==2026.11.20
+cffi==2.1.1
+click==8.5.1
 colorama==0.4.6
 cryptography==49.0.0
 elastic-transport==8.19.0
 elasticsearch==8.11.0
-fastapi==0.109.0
+fastapi==0.165.1
 frozenlist==1.8.0
 h11==0.16.0
-idna==3.18
+idna==3.21
 multidict==6.7.1
 neo4j==5.16.0
-numpy==2.5.1
-packaging==26.2
-pg8000==1.30.3
-propcache==0.5.2
-pycparser==3.0
-pydantic==2.13.4
-pydantic-settings==2.14.2
-pydantic_core==2.46.4
-PyJWT==2.13.0
+numpy==2.5.5
+packaging==26.4
+pg8000==1.31.8
+propcache==0.5.4
+pycparser==3.12
+pydantic==2.14.4
+pydantic-settings==2.16.4
+pydantic_core==2.50.5
+PyJWT==2.15.1
 python-dateutil==2.9.0.post0
-python-dotenv==1.2.2
-python-multipart==0.0.32
-pytz==2026.2
+python-dotenv==1.2.4
+python-multipart==0.0.34
+pytz==2026.6
 redis==5.0.1
-scramp==1.4.12
+scramp==1.5.0
 six==1.17.0
 starlette==0.35.1
-threadpoolctl==3.6.0
-typing-inspection==0.4.2
+threadpoolctl==3.8.0
+typing-inspection==0.4.5
 typing_extensions==4.16.0
-urllib3==2.7.0
-uvicorn==0.27.0
-yarl==1.24.2
-rapidfuzz==3.14.5
+urllib3==2.8.0
+uvicorn==0.55.0
+yarl==1.25.1
+rapidfuzz==3.14.7
 # ML / Risk Scoring
 xgboost==2.1.4
-lightgbm==4.5.0
-shap==0.46.0
-scikit-learn==1.6.1
-joblib==1.4.2
+lightgbm==4.7.0
+shap==0.54.1
+scikit-learn==1.9.1
+joblib==1.6.0
 # Streaming / Messaging
-aiokafka==0.12.0
+aiokafka==0.15.0
 # Database Migrations
-alembic==1.14.1
-sqlalchemy[asyncio]==2.0.37
+alembic==1.20.1
+sqlalchemy[asyncio]==2.1.9
 # Observability — Structured Logging
 python-json-logger==3.2.1
 # Observability — Distributed Tracing (OpenTelemetry)
-opentelemetry-api==1.29.0
-opentelemetry-sdk==1.29.0
-opentelemetry-exporter-otlp-proto-grpc==1.29.0
-opentelemetry-instrumentation-fastapi==0.50b0
+opentelemetry-api==1.46.0
+opentelemetry-sdk==1.46.0
+opentelemetry-exporter-otlp-proto-grpc==1.46.0
+opentelemetry-instrumentation-fastapi==0.67b0
 # Authentication — Password Hashing & TOTP
 argon2-cffi==23.1.0
-pyotp==2.9.0
+pyotp==2.12.4
 # Observability — Prometheus Metrics
-prometheus-client==0.21.1
+prometheus-client==0.26.0
 # Observability — Sentry Error Tracking
 sentry-sdk==2.20.0
 # Secrets Management, Compression & HTTP/2
-hvac==2.3.0
-httpx==0.28.1
-brotli==1.2.0
+hvac==2.4.0
+httpx==0.29.0
+brotli==1.2.1
 h2>=4.1.0,<5.0.0
 # File Upload Security — Image Recompression & Metadata Stripping
 pillow==12.3.0
