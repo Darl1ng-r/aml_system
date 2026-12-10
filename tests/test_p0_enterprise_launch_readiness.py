@@ -332,7 +332,7 @@ async def test_p0_5_gdpr_erasure_blocks_on_legal_hold_and_5yr_bsa_and_pseudonymi
         "created_at": datetime.now(UTC) - timedelta(days=200),
         "erased_at": None,
     })
-    mock_conn_bsa.fetchval = AsyncMock(side_effect=[0, datetime.now(UTC) - timedelta(days=30)])
+    mock_conn_bsa.fetchval = AsyncMock(side_effect=[0, 0, datetime.now(UTC) - timedelta(days=30)])
     ctx_bsa = AsyncMock()
     ctx_bsa.__aenter__.return_value = mock_conn_bsa
     ctx_bsa.__aexit__.return_value = None
@@ -356,7 +356,7 @@ async def test_p0_5_gdpr_erasure_blocks_on_legal_hold_and_5yr_bsa_and_pseudonymi
         "created_at": datetime.now(UTC) - timedelta(days=365 * 6),
         "erased_at": None,
     })
-    mock_conn_ok.fetchval = AsyncMock(side_effect=[0, datetime.now(UTC) - timedelta(days=365 * 6)])
+    mock_conn_ok.fetchval = AsyncMock(side_effect=[0, 0, datetime.now(UTC) - timedelta(days=365 * 6), None])
     mock_conn_ok.execute = AsyncMock()
     ctx_ok = AsyncMock()
     ctx_ok.__aenter__.return_value = mock_conn_ok

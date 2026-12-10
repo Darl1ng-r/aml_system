@@ -1190,7 +1190,7 @@ async def _serve_authenticated_page(
         from services.auth import _verify_token_version, expand_allowed_roles
         from services.secrets_manager import decode_jwt_with_rotation
 
-        payload = decode_jwt_with_rotation(token)
+        payload = decode_jwt_with_rotation(token, algorithm=settings.jwt_algorithm)
         if not payload or payload.get("type") != "access":
             return RedirectResponse(url=LOGIN_ROUTE, status_code=status.HTTP_303_SEE_OTHER)
 

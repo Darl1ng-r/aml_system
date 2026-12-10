@@ -94,11 +94,37 @@ def verify_totp_code(secret: str, code: str, window: int = 1, time_step: int = 3
     return False
 
 
-def _recovery_hmac_key() -> bytes:
-    """Derives a server-side pepper key for keyed HMAC-SHA256 recovery code hashing (AUTHN-06)."""
+def _derive_recovery_key_from_raw(raw_key: str) -> bytes:
+    """Derives a domain-separated 32-byte HMAC pepper key for MFA recovery codes."""
+    return hmac.new(
+        raw_key.encode("utf-8"),
+        b"aml-sentinel-mfa-recovery-hmac-v2",
+        hashlib.sha256,
+    ).digest()
+
+
+def _recovery_hmac_keys() -> list[tuple[str, bytes]]:
+    """
+    Returns ordered (prefix, key_bytes) pairs for MFA recovery code verification:
+      1. Primary `hmac_v2:` domain-separated key derived from current PII_ENCRYPTION_KEY
+      2. Previous `hmac_v2:` key derived from PII_ENCRYPTION_KEY_PREVIOUS (zero-downtime key rotation)
+      3. Legacy `hmac_v1:` key for backward compatibility with pre-rotation recovery codes
+    """
+    keys: list[tuple[str, bytes]] = []
     try:
+        from config import settings
         from services.encryption import _get_encryption_key
-        return _get_encryption_key(tenant_id="mfa-recovery-codes")
+
+        primary_raw = (getattr(settings, "pii_encryption_key", "") or "").strip()
+        prev_raw = (getattr(settings, "pii_encryption_key_previous", "") or "").strip()
+        if primary_raw:
+            keys.append(("hmac_v2", _derive_recovery_key_from_raw(primary_raw)))
+        if prev_raw:
+            keys.append(("hmac_v2", _derive_recovery_key_from_raw(prev_raw)))
+        # Legacy hmac_v1 compatibility (uses current and previous AES key derivation)
+        keys.append(("hmac_v1", _get_encryption_key(tenant_id="mfa-recovery-codes")))
+        if prev_raw:
+            keys.append(("hmac_v1", _get_encryption_key(tenant_id="mfa-recovery-codes", raw_key=prev_raw)))
     except Exception as exc:
         from config import settings
 
@@ -108,18 +134,28 @@ def _recovery_hmac_key() -> bytes:
                 "MFA recovery code pepper key unavailable in hardened environment (fail-closed)."
             ) from exc
         logger.debug("Falling back to default MFA recovery HMAC key in dev/test: %s", exc)
-        return hashlib.sha256(b"aml-sentinel-mfa-recovery-fallback").digest()
+    if not keys:
+        fallback = hashlib.sha256(b"aml-sentinel-mfa-recovery-fallback").digest()
+        keys.append(("hmac_v2", fallback))
+        keys.append(("hmac_v1", fallback))
+    return keys
+
+
+def _recovery_hmac_key() -> bytes:
+    """Returns the primary server-side pepper key for keyed HMAC-SHA256 recovery code hashing."""
+    return _recovery_hmac_keys()[0][1]
 
 
 def _hash_recovery_code_hmac(code: str) -> str:
-    digest = hmac.new(_recovery_hmac_key(), code.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"hmac_v1:{digest}"
+    prefix, key = _recovery_hmac_keys()[0]
+    digest = hmac.new(key, code.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{prefix}:{digest}"
 
 
 def generate_recovery_codes(count: int = 8) -> tuple[list[str], list[str]]:
     """
     Generates single-use backup recovery codes with 80 bits of CSPRNG entropy (10 bytes)
-    and stores server-peppered HMAC-SHA256 digests (`hmac_v1:<hex>`).
+    and stores server-peppered HMAC-SHA256 digests (`hmac_v2:<hex>`).
     Returns:
       (plaintext_codes_for_user, hashed_codes_for_database)
     """
@@ -137,7 +173,8 @@ def generate_recovery_codes(count: int = 8) -> tuple[list[str], list[str]]:
 
 def verify_and_consume_recovery_code(entered_code: str, stored_hashes: list[str]) -> tuple[bool, list[str]]:
     """
-    Verifies a backup recovery code (supports keyed `hmac_v1:` digests and legacy SHA-256).
+    Verifies a backup recovery code across current & previous rotated pepper keys
+    (`hmac_v2:`, legacy `hmac_v1:`, and legacy SHA-256).
     If valid, removes the consumed code from the stored list and returns (True, updated_hashes).
     If invalid, returns (False, stored_hashes).
     """
@@ -145,17 +182,25 @@ def verify_and_consume_recovery_code(entered_code: str, stored_hashes: list[str]
         return False, stored_hashes
 
     normalized = entered_code.strip().upper()
-    hmac_digest = _hash_recovery_code_hmac(normalized)
-    legacy_sha256 = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    encoded = normalized.encode("utf-8")
+    candidate_digests: list[str] = [
+        f"{prefix}:{hmac.new(key, encoded, hashlib.sha256).hexdigest()}"
+        for prefix, key in _recovery_hmac_keys()
+    ]
+    legacy_sha256 = hashlib.sha256(encoded).hexdigest()
 
     remaining_hashes = []
     found = False
     for h in stored_hashes:
-        expected = hmac_digest if str(h).startswith("hmac_v1:") else legacy_sha256
-        if hmac.compare_digest(str(h), expected) and not found:
-            found = True
-            # Skip adding to remaining_hashes -> consumes the single-use code
-        else:
-            remaining_hashes.append(h)
+        h_str = str(h)
+        if not found:
+            if h_str.startswith(("hmac_v2:", "hmac_v1:")):
+                if any(hmac.compare_digest(h_str, cand) for cand in candidate_digests):
+                    found = True
+                    continue
+            elif hmac.compare_digest(h_str, legacy_sha256):
+                found = True
+                continue
+        remaining_hashes.append(h)
 
     return found, remaining_hashes

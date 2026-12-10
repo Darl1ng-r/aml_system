@@ -194,12 +194,16 @@ class VaultTransitKMSProvider:
         if getattr(settings, "is_hardened", settings.is_production) and not self.vault_addr.lower().startswith("https://"):
             raise KMSError("Plaintext Vault Transit URL is forbidden in hardened environments.")
 
+        from services.tls import get_ssl_context
+
+        ssl_ctx = get_ssl_context()
         url = f"{self.vault_addr}/v1/{self.mount}/{path.lstrip('/')}"
         resp = httpx.post(
             url,
             headers={"X-Vault-Token": self._resolve_token()},
             json=payload,
             timeout=5.0,
+            verify=ssl_ctx if ssl_ctx is not None else True,
             follow_redirects=False,
         )
         if resp.status_code != 200:

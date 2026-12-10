@@ -242,8 +242,11 @@ async def persist_global_rules_config_atomic(
     tenant_id: str | None,
     conn_factory: Any = None,
 ) -> None:
+    from database.postgres import maybe_transaction
+
     factory = conn_factory or get_async_db_conn
-    async with factory() as conn:
+    effective_tid = tenant_id or str(current_user.get("tenant_id") or "") or None
+    async with factory(tenant_id=effective_tid) as conn, maybe_transaction(conn):
         await conn.execute(
             """
             INSERT INTO rules_configuration (rules_json, updated_by)
@@ -252,17 +255,14 @@ async def persist_global_rules_config_atomic(
             json.dumps(dict(payload)),
             current_user.get("username", "SUPER_ADMIN"),
         )
-        try:
-            await record_audit_event_tx(
-                conn=conn,
-                action="UPDATE_GLOBAL_RULES_CONFIG",
-                actor_id=str(current_user.get("id") or current_user.get("username") or "super_admin"),
-                actor_username=current_user.get("username", "SUPER_ADMIN"),
-                actor_role=current_user.get("role", "SUPER_ADMIN"),
-                resource_type="GLOBAL_RULES_CONFIG",
-                resource_id="rules_config.json",
-                tenant_id=tenant_id,
-                details={"rule_keys": list((payload.get("rules") or {}).keys())},
-            )
-        except Exception as audit_err:  # noqa: BLE001
-            logger.warning("Transactional audit write skipped in save_rules_config: %s", audit_err)
+        await record_audit_event_tx(
+            conn=conn,
+            action="UPDATE_GLOBAL_RULES_CONFIG",
+            actor_id=str(current_user.get("id") or current_user.get("username") or "super_admin"),
+            actor_username=current_user.get("username", "SUPER_ADMIN"),
+            actor_role=current_user.get("role", "SUPER_ADMIN"),
+            resource_type="GLOBAL_RULES_CONFIG",
+            resource_id="rules_config.json",
+            tenant_id=effective_tid,
+            details={"rule_keys": list((payload.get("rules") or {}).keys())},
+        )

@@ -418,7 +418,10 @@ async def _authenticate_ws_connection(
 
             redis = await get_async_redis_client()
             if redis:
-                key = f"ws:ticket:{ticket}"
+                import hashlib as _hashlib
+
+                ticket_digest = _hashlib.sha256(str(ticket).encode("utf-8")).hexdigest()
+                key = f"ws:ticket:{ticket_digest}"
                 raw = await (redis.getdel(key) if hasattr(redis, "getdel") else redis.get(key))
                 if raw and not hasattr(redis, "getdel"):
                     await redis.delete(key)

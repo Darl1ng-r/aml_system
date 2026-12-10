@@ -54,6 +54,7 @@ from repositories.enterprise_repo import (
     list_tenants_repo,
     mark_invoice_paid_atomic,
     mark_quota_threshold_emitted_repo,
+    patch_feature_flag_atomic,
     provision_tenant_atomic,
     record_experiment_event_repo,
     record_plugin_execution_repo,
@@ -239,6 +240,7 @@ async def list_organization_members(
     return await list_organization_members_repo(
         organization_id=valid_org,
         tenant_id=str(tenant_id),
+        actor_user_id=str(current_user.get("id") or ""),
         is_super_admin=_is_global_overseer(current_user),
         read_conn_factory=get_async_db_read_conn,
     )
@@ -331,6 +333,12 @@ async def update_tenant(
 ):
     valid_tid = _validate_uuid(target_tenant_id, "tenant_id")
     actor_tid = enforce_tenant_data_scope(current_user, target_tenant_id=valid_tid)
+    is_super = _is_global_overseer(current_user)
+    if payload.organization_id is not None and not is_super:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Only SUPER_ADMIN can reassign a tenant's organization_id.",
+        )
     org_id = _validate_uuid(payload.organization_id, "organization_id") if payload.organization_id else None
     return await update_tenant_atomic(
         target_tenant_id=valid_tid,
@@ -340,6 +348,7 @@ async def update_tenant(
         settings_json=payload.settings_json,
         actor_tenant_id=str(actor_tid),
         current_user=current_user,
+        is_super_admin=is_super,
         conn_factory=get_async_db_conn,
     )
 
@@ -348,14 +357,14 @@ async def update_tenant(
 async def suspend_tenant(
     target_tenant_id: str,
     payload: TenantStatusActionRequest,
-    current_user: dict = Depends(RoleChecker(["ADMIN", "SUPER_ADMIN"])),
+    current_user: dict = Depends(RoleChecker(["SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):
     await enforce_step_up_auth(current_user)
     valid_tid = _validate_uuid(target_tenant_id, "tenant_id")
     enforce_tenant_data_scope(current_user, target_tenant_id=valid_tid)
     actor_tid = str(current_user.get("tenant_id") or valid_tid)
-    return await transition_tenant_status_atomic(
+    res = await transition_tenant_status_atomic(
         target_tenant_id=valid_tid,
         new_status="SUSPENDED",
         reason=payload.reason,
@@ -363,19 +372,24 @@ async def suspend_tenant(
         current_user=current_user,
         conn_factory=get_async_db_conn,
     )
+    from services.auth import invalidate_tenant_status_cache
+
+    invalidate_tenant_status_cache(valid_tid)
+    return res
 
 
 @router.post("/tenants/{target_tenant_id}/reactivate", response_model=TenantResponse)
 async def reactivate_tenant(
     target_tenant_id: str,
     payload: TenantStatusActionRequest,
-    current_user: dict = Depends(RoleChecker(["ADMIN", "SUPER_ADMIN"])),
+    current_user: dict = Depends(RoleChecker(["SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):
+    await enforce_step_up_auth(current_user)
     valid_tid = _validate_uuid(target_tenant_id, "tenant_id")
     enforce_tenant_data_scope(current_user, target_tenant_id=valid_tid)
     actor_tid = str(current_user.get("tenant_id") or valid_tid)
-    return await transition_tenant_status_atomic(
+    res = await transition_tenant_status_atomic(
         target_tenant_id=valid_tid,
         new_status="ACTIVE",
         reason=payload.reason,
@@ -383,6 +397,10 @@ async def reactivate_tenant(
         current_user=current_user,
         conn_factory=get_async_db_conn,
     )
+    from services.auth import invalidate_tenant_status_cache
+
+    invalidate_tenant_status_cache(valid_tid)
+    return res
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -442,30 +460,18 @@ async def patch_feature_flag(
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
     tenant_id = enforce_tenant_data_scope(current_user)
-    existing = await get_feature_flag_repo(
+    updated = await patch_feature_flag_atomic(
         tenant_id=str(tenant_id),
         flag_key=flag_key,
-        read_conn_factory=get_async_db_read_conn,
-    )
-    if not existing:
-        raise HTTPException(status_code=404, detail="Feature flag not found.")
-
-    updated = await upsert_feature_flag_atomic(
-        tenant_id=str(tenant_id),
-        flag_key=existing["flag_key"],
-        name=payload.name if payload.name is not None else existing["name"],
-        description=payload.description if payload.description is not None else existing["description"],
-        enabled=payload.enabled if payload.enabled is not None else existing["enabled"],
-        rollout_percentage=(
-            payload.rollout_percentage if payload.rollout_percentage is not None else existing["rollout_percentage"]
-        ),
-        targeting_rules=(
-            payload.targeting_rules if payload.targeting_rules is not None else existing["targeting_rules"]
-        ),
+        name=payload.name,
+        description=payload.description,
+        enabled=payload.enabled,
+        rollout_percentage=payload.rollout_percentage,
+        targeting_rules=payload.targeting_rules,
         current_user=current_user,
         conn_factory=get_async_db_conn,
     )
-    invalidate_tenant_flag_cache(str(tenant_id), existing["flag_key"])
+    invalidate_tenant_flag_cache(str(tenant_id), updated["flag_key"])
     return updated
 
 
@@ -713,6 +719,15 @@ async def update_subscription(
     _rate_limit=Depends(RateLimiter(limit=15, window=60)),
 ):
     tenant_id = enforce_tenant_data_scope(current_user)
+    if not _is_global_overseer(current_user):
+        cur_sub = await get_tenant_subscription_repo(tenant_id=str(tenant_id), conn_factory=get_async_db_conn)
+        req_plan = (payload.plan_code or "").strip().upper()
+        cur_plan = str(cur_sub.get("plan_code") or "").strip().upper()
+        if req_plan != cur_plan or payload.seat_limit is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Direct subscription tier or seat-limit overrides require SUPER_ADMIN or verified billing checkout.",
+            )
     if payload.cancel_at_period_end is True:
         await enforce_step_up_auth(current_user)
 
@@ -812,7 +827,8 @@ async def generate_billing_invoice(
         )
         now_utc = datetime.now(UTC)
         period_start = now_utc.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        period_end = period_start + timedelta(days=30)
+        period_days = 365 if str(sub.get("billing_cycle") or "MONTHLY").strip().upper() == "ANNUAL" else 30
+        period_end = period_start + timedelta(days=period_days)
 
         provider = get_billing_provider()
         inv_number = provider.generate_invoice_number(str(tenant_id), period_start)
@@ -854,17 +870,31 @@ async def generate_billing_invoice(
 async def pay_billing_invoice(
     invoice_id: str,
     payload: InvoicePayRequest,
-    current_user: dict = Depends(RoleChecker(["ADMIN", "SUPER_ADMIN"])),
+    request: Request = _DEFAULT_REQUEST,
+    current_user: dict = Depends(RoleChecker(["SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
+    await enforce_step_up_auth(current_user)
     valid_inv = _validate_uuid(invoice_id, "invoice_id")
     tenant_id = enforce_tenant_data_scope(current_user)
-    return await mark_invoice_paid_atomic(
-        invoice_id=valid_inv,
+
+    async def _exec():
+        return await mark_invoice_paid_atomic(
+            invoice_id=valid_inv,
+            tenant_id=str(tenant_id),
+            payment_reference=payload.payment_reference,
+            current_user=current_user,
+            conn_factory=get_async_db_conn,
+        )
+
+    return await run_idempotent_operation(
+        request=request,
         tenant_id=str(tenant_id),
-        payment_reference=payload.payment_reference,
-        current_user=current_user,
-        conn_factory=get_async_db_conn,
+        scope=f"enterprise:billing:invoice:pay:{valid_inv}",
+        body=payload.model_dump(mode="json"),
+        handler=_exec,
+        success_status_code=status.HTTP_200_OK,
+        required=False,
     )
 
 
@@ -889,40 +919,53 @@ async def get_tenant_quotas(
 @router.post("/quotas/record", response_model=TenantQuotasResponse)
 async def record_tenant_quota_usage(
     payload: QuotaUsageRecordRequest,
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["ADMIN", "SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
     tenant_id = enforce_tenant_data_scope(current_user)
-    sub = await get_tenant_subscription_repo(tenant_id=str(tenant_id), conn_factory=get_async_db_conn)
-    usage = await increment_quota_usage_repo(
+
+    async def _exec():
+        sub = await get_tenant_subscription_repo(tenant_id=str(tenant_id), conn_factory=get_async_db_conn)
+        usage = await increment_quota_usage_repo(
+            tenant_id=str(tenant_id),
+            transactions_delta=payload.transactions_delta,
+            api_calls_delta=payload.api_calls_delta,
+            storage_bytes_delta=payload.storage_bytes_delta,
+            conn_factory=get_async_db_conn,
+        )
+        evaluated = evaluate_tenant_quotas(sub, usage)
+        if evaluated["breached_metrics"]:
+            m = evaluated["breached_metrics"][0]
+            await mark_quota_threshold_emitted_repo(
+                tenant_id=str(tenant_id),
+                period_month=evaluated["period_month"],
+                metric=m,
+                threshold_pct=100,
+                utilization_pct=evaluated["metrics"][m]["utilization_pct"],
+                conn_factory=get_async_db_conn,
+            )
+        elif evaluated["warning_metrics"]:
+            m = evaluated["warning_metrics"][0]
+            await mark_quota_threshold_emitted_repo(
+                tenant_id=str(tenant_id),
+                period_month=evaluated["period_month"],
+                metric=m,
+                threshold_pct=80,
+                utilization_pct=evaluated["metrics"][m]["utilization_pct"],
+                conn_factory=get_async_db_conn,
+            )
+        return evaluated
+
+    return await run_idempotent_operation(
+        request=request,
         tenant_id=str(tenant_id),
-        transactions_delta=payload.transactions_delta,
-        api_calls_delta=payload.api_calls_delta,
-        storage_bytes_delta=payload.storage_bytes_delta,
-        conn_factory=get_async_db_conn,
+        scope="enterprise:quotas:record",
+        body=payload.model_dump(mode="json"),
+        handler=_exec,
+        success_status_code=status.HTTP_200_OK,
+        required=False,
     )
-    evaluated = evaluate_tenant_quotas(sub, usage)
-    if evaluated["breached_metrics"]:
-        m = evaluated["breached_metrics"][0]
-        await mark_quota_threshold_emitted_repo(
-            tenant_id=str(tenant_id),
-            period_month=evaluated["period_month"],
-            metric=m,
-            threshold_pct=100,
-            utilization_pct=evaluated["metrics"][m]["utilization_pct"],
-            conn_factory=get_async_db_conn,
-        )
-    elif evaluated["warning_metrics"]:
-        m = evaluated["warning_metrics"][0]
-        await mark_quota_threshold_emitted_repo(
-            tenant_id=str(tenant_id),
-            period_month=evaluated["period_month"],
-            metric=m,
-            threshold_pct=80,
-            utilization_pct=evaluated["metrics"][m]["utilization_pct"],
-            conn_factory=get_async_db_conn,
-        )
-    return evaluated
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

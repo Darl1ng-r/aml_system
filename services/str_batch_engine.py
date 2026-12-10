@@ -102,8 +102,8 @@ class STRBatchEngine:
         and seals them into an STR batch package.
         """
         async with get_async_db_conn(tenant_id=tenant_id) as conn:
-            # Audit CRIT-07 / C3: Only batch CLOSED_SAR alerts with NO existing FinCEN tracking ID AND
-            # an APPROVED SAR draft verified by two distinct officers (Four-Eyes SoD).
+            # Audit CRIT-07 / C3 & HIGH-11: Only batch CLOSED_SAR alerts with NO existing FinCEN tracking ID AND
+            # at most ONE latest APPROVED SAR draft per alert (LATERAL LIMIT 1 prevents duplicate rows / 2x totals).
             rows = await conn.fetch(
                 """
                 SELECT a.id, a.threat_level, a.rule_name,
@@ -115,13 +115,19 @@ class STRBatchEngine:
                 JOIN transactions t ON a.transaction_id = t.id
                 JOIN accounts s ON t.sender_account_id = s.id
                 JOIN accounts r ON t.receiver_account_id = r.id
-                JOIN sar_drafts sd ON sd.alert_id = a.id
-                  AND sd.tenant_id = a.tenant_id
-                  AND sd.status = 'APPROVED'
-                  AND sd.drafted_by IS NOT NULL
-                  AND sd.reviewed_by IS NOT NULL
-                  AND sd.drafted_by <> sd.reviewed_by
-                  AND (sd.last_modified_by IS NULL OR sd.last_modified_by <> sd.reviewed_by)
+                JOIN LATERAL (
+                    SELECT sd_inner.narrative
+                    FROM sar_drafts sd_inner
+                    WHERE sd_inner.alert_id = a.id
+                      AND sd_inner.tenant_id = a.tenant_id
+                      AND sd_inner.status = 'APPROVED'
+                      AND sd_inner.drafted_by IS NOT NULL
+                      AND sd_inner.reviewed_by IS NOT NULL
+                      AND sd_inner.drafted_by <> sd_inner.reviewed_by
+                      AND (sd_inner.last_modified_by IS NULL OR sd_inner.last_modified_by <> sd_inner.reviewed_by)
+                    ORDER BY sd_inner.reviewed_at DESC NULLS LAST, sd_inner.created_at DESC
+                    LIMIT 1
+                ) sd ON TRUE
                 WHERE a.status = 'CLOSED_SAR'
                   AND a.str_batch_id IS NULL
                   AND a.fincen_tracking_id IS NULL

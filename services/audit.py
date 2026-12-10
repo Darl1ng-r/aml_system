@@ -156,6 +156,10 @@ async def record_audit_event_tx(
                         )
                     )
                 except Exception as exc:  # noqa: BLE001
+                    from config import settings as _audit_settings
+
+                    if getattr(_audit_settings, "is_hardened", _audit_settings.is_production):
+                        raise
                     logger.debug("Advisory lock skipped during audit append: %s", exc)
             last_hash = await _run_in_savepoint(
                 lambda: conn.fetchval(
@@ -223,8 +227,15 @@ async def record_audit_event_tx(
             )
         )
     except Exception as exc:  # noqa: BLE001
+        exc_name = type(exc).__name__
+        exc_msg = str(exc).lower()
+        is_legacy_missing_col = exc_name == "UndefinedColumnError" or (
+            "column" in exc_msg and ("prev_hash" in exc_msg or "record_hash" in exc_msg) and "does not exist" in exc_msg
+        )
+        if not is_legacy_missing_col:
+            raise
         logger.debug("Audit insert falling back to pre-028 schema: %s", exc)
-        # Backward-compatible fallback if migration 028 columns are not yet present
+        # Backward-compatible fallback strictly if migration 028 columns are not yet present
         await conn.execute(
             """
             INSERT INTO audit_log (

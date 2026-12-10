@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import logging
 import os
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
@@ -472,6 +473,68 @@ def _resolve_auth_token(
     return token or bearer_token or cookie_token
 
 
+_TENANT_STATUS_CACHE: dict[str, tuple[float, str]] = {}
+_TENANT_STATUS_CACHE_TTL_SECONDS = 30.0
+
+
+def invalidate_tenant_status_cache(tenant_id: str | None = None) -> None:
+    """Clears cached tenant lifecycle status immediately on suspend/reactivate."""
+    if tenant_id is None:
+        _TENANT_STATUS_CACHE.clear()
+    else:
+        _TENANT_STATUS_CACHE.pop(str(tenant_id), None)
+
+
+async def verify_tenant_active(tenant_id: str, *, role: str | None = None) -> None:
+    """Enforces that a tenant is ACTIVE (not SUSPENDED/OFFBOARDED) on every authenticated call."""
+    if not tenant_id or str(role or "").upper() == "SUPER_ADMIN":
+        return
+    tid_str = str(tenant_id).strip()
+    now_mono = time.monotonic()
+    cached = _TENANT_STATUS_CACHE.get(tid_str)
+    if cached is not None and (now_mono - cached[0]) < _TENANT_STATUS_CACHE_TTL_SECONDS:
+        if cached[1] in ("SUSPENDED", "OFFBOARDED"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Tenant account is {cached[1].lower()}; access denied.",
+            )
+        return
+
+    try:
+        import uuid as _uuid
+
+        t_uuid = _uuid.UUID(tid_str)
+    except ValueError:
+        return
+
+    try:
+        async with get_async_db_conn(tenant_id=tid_str, auth_lookup=True) as conn:
+            t_status = await conn.fetchval(
+                "SELECT status FROM tenants WHERE id = $1;",
+                t_uuid,
+            )
+            if isinstance(t_status, str) and t_status.strip():
+                norm = t_status.strip().upper()
+                _TENANT_STATUS_CACHE[tid_str] = (now_mono, norm)
+                if norm in ("SUSPENDED", "OFFBOARDED"):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=f"Tenant account is {norm.lower()}; access denied.",
+                    )
+            else:
+                _TENANT_STATUS_CACHE[tid_str] = (now_mono, "ACTIVE")
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        if settings.is_hardened:
+            logger.error("Tenant lifecycle status lookup failed (fail-closed): %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Tenant status verification unavailable.",
+            ) from exc
+        logger.debug("Optional tenant status lookup skipped: %s", exc)
+
+
 async def _verify_token_version(
     user_id: str,
     token_version: Any,
@@ -666,6 +729,7 @@ async def _verify_supabase_user(resolved_token: str, credentials_exception: HTTP
                     logger.error("Supabase DB revocation check failed (fail-closed): %s", sb_db_err)
                     raise credentials_exception from sb_db_err
                 logger.debug("Optional Supabase DB user lookup skipped: %s", sb_db_err)
+        await verify_tenant_active(str(tenant_id), role=str(role))
         from observability.middleware import tenant_id_var, user_id_var, user_role_var
         user_id_var.set(str(user_id))
         tenant_id_var.set(str(tenant_id))
@@ -744,6 +808,7 @@ async def get_current_user(
             jti=jti,
             sid=str(sid) if sid else None,
         )
+        await verify_tenant_active(str(tenant_id), role=str(role))
 
         from observability.middleware import tenant_id_var, user_id_var, user_role_var
         user_id_var.set(str(user_id))
@@ -988,6 +1053,7 @@ class ScopeChecker:
                     key_id=str(identity.get("id", "")),
                 )
 
+            await verify_tenant_active(str(identity.get("tenant_id", "")), role="API_CONSUMER")
             from observability.middleware import tenant_id_var, user_id_var, user_role_var
 
             user_id_var.set(str(identity.get("id", "")))
@@ -1127,8 +1193,8 @@ class DownstreamAuthValidator:
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Access denied: Gateway headers originated from untrusted network peer.",
                 )
-        elif settings.is_production:
-            logger.warning("Internal gateway headers rejected: missing peer IP in production.")
+        elif settings.is_hardened:
+            logger.warning("Internal gateway headers rejected: missing peer IP in hardened environment.")
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: Gateway headers originated from untrusted network peer.",
@@ -1165,7 +1231,7 @@ class DownstreamAuthValidator:
         token = auth_header[7:].strip()
         payload = self.decode_token(token)
         tok_type = payload.get("type")
-        if tok_type is not None and tok_type != "access":
+        if tok_type != "access":
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Only access tokens can be used for API authentication.",
@@ -1204,6 +1270,8 @@ class DownstreamAuthValidator:
                 jti=claims.raw_payload.get("jti"),
                 sid=str(claims.raw_payload.get("sid")) if claims.raw_payload.get("sid") else None,
             )
+        primary_role = claims.roles[0] if claims.roles else None
+        await verify_tenant_active(claims.tenant_id, role=primary_role)
         return claims
 
     def decode_token(self, token: str) -> dict[str, Any]:
@@ -1212,6 +1280,7 @@ class DownstreamAuthValidator:
         or local configured secrets. Never falls back from JWKS to symmetric HS256 (AUTHN-08).
         """
         expected_aud = (getattr(settings, "jwt_audience", "") or "").strip()
+        expected_iss = (getattr(settings, "jwt_issuer", "") or "").strip()
         if self._jwks_client:
             try:
                 signing_key = self._jwks_client.get_signing_key_from_jwt(token)
@@ -1221,11 +1290,14 @@ class DownstreamAuthValidator:
                         "verify_signature": True,
                         "verify_exp": True,
                         "verify_aud": bool(expected_aud),
+                        "verify_iss": bool(expected_iss),
                         "require": ["exp", "sub"],
                     },
                 }
                 if expected_aud:
                     decode_kwargs["audience"] = expected_aud
+                if expected_iss:
+                    decode_kwargs["issuer"] = expected_iss
                 return jwt.decode(
                     token,
                     signing_key.key,

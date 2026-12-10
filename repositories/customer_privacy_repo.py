@@ -583,11 +583,16 @@ async def create_legal_hold_repo(
     reference_number: str,
     reason: str,
     username: str,
+    actor_id: str | None = None,
+    actor_role: str = "MLRO",
     conn_factory: Any = None,
 ) -> uuid.UUID:
+    from database.postgres import maybe_transaction
+    from services.audit import record_audit_event_tx
+
     factory = _write_factory(conn_factory)
     tenant_uuid = uuid.UUID(str(tenant_id))
-    async with factory(tenant_id=tenant_id) as conn:
+    async with factory(tenant_id=tenant_id) as conn, maybe_transaction(conn):
         # Audit H-11: Lock parent account row FOR UPDATE to serialize against concurrent GDPR erasure
         acc_locked = await conn.fetchrow(
             "SELECT id, erased_at FROM accounts WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
@@ -596,7 +601,7 @@ async def create_legal_hold_repo(
         )
         if acc_locked is None:
             raise HTTPException(status_code=404, detail="Account not found.")
-        return await conn.fetchval(
+        hold_id = await conn.fetchval(
             """
             INSERT INTO legal_holds (
                 tenant_id, account_id, case_id, reference_number, reason,
@@ -611,16 +616,35 @@ async def create_legal_hold_repo(
             reason,
             username,
         )
+        await record_audit_event_tx(
+            conn=conn,
+            action="CREATE_LEGAL_HOLD",
+            actor_id=str(actor_id or username),
+            actor_username=username,
+            actor_role=actor_role,
+            resource_type="LEGAL_HOLD",
+            resource_id=str(hold_id),
+            tenant_id=str(tenant_id),
+            after_state={"account_id": str(acc_uuid), "reference_number": reference_number, "is_active": True},
+            details={"reason": reason},
+        )
+        return hold_id
 
 
 async def release_legal_hold_repo(
     *,
     hold_uuid: uuid.UUID,
     tenant_id: str,
+    actor_id: str | None = None,
+    actor_username: str | None = None,
+    actor_role: str = "MLRO",
     conn_factory: Any = None,
 ) -> bool:
+    from database.postgres import maybe_transaction
+    from services.audit import record_audit_event_tx
+
     factory = _write_factory(conn_factory)
-    async with factory(tenant_id=tenant_id) as conn:
+    async with factory(tenant_id=tenant_id) as conn, maybe_transaction(conn):
         result = await conn.execute(
             """
             UPDATE legal_holds
@@ -630,7 +654,21 @@ async def release_legal_hold_repo(
             hold_uuid,
             uuid.UUID(str(tenant_id)),
         )
-        return result != "UPDATE 0"
+        released = result != "UPDATE 0"
+        if released:
+            await record_audit_event_tx(
+                conn=conn,
+                action="RELEASE_LEGAL_HOLD",
+                actor_id=str(actor_id or actor_username or "system"),
+                actor_username=actor_username or "mlro",
+                actor_role=actor_role,
+                resource_type="LEGAL_HOLD",
+                resource_id=str(hold_uuid),
+                tenant_id=str(tenant_id),
+                before_state={"is_active": True},
+                after_state={"is_active": False},
+            )
+        return released
 
 
 async def execute_gdpr_erasure_atomic(
@@ -638,13 +676,19 @@ async def execute_gdpr_erasure_atomic(
     account_number: str,
     safe_reason: str,
     tenant_id: str,
+    actor_id: str | None = None,
+    actor_username: str | None = None,
+    actor_role: str = "MLRO",
     conn_factory: Any = None,
 ) -> dict[str, Any]:
+    from database.postgres import maybe_transaction
+    from services.audit import record_audit_event_tx
+
     five_years_ago = datetime.now(UTC) - timedelta(days=365 * 5)
     tenant_uuid = uuid.UUID(str(tenant_id))
     factory = _write_factory(conn_factory)
 
-    async with factory(tenant_id=tenant_id) as conn:
+    async with factory(tenant_id=tenant_id) as conn, maybe_transaction(conn):
         acc = await conn.fetchrow(
             """
             SELECT id, account_number, owner_name, created_at, erased_at
@@ -676,6 +720,17 @@ async def execute_gdpr_erasure_atomic(
                 detail="Erasure blocked: active regulatory/legal hold prevents PII deletion.",
             )
 
+        open_cases = await conn.fetchval(
+            "SELECT COUNT(*) FROM cases WHERE subject_account_id = $1 AND tenant_id = $2 AND status <> 'CLOSED';",
+            acc_id,
+            tenant_uuid,
+        )
+        if int(open_cases or 0) > 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Erasure blocked: an open compliance investigation case exists for this account.",
+            )
+
         latest_retention_ts = await conn.fetchval(
             """
             SELECT GREATEST(
@@ -685,8 +740,7 @@ async def execute_gdpr_erasure_atomic(
                  JOIN transactions t ON a.transaction_id = t.id
                  WHERE (t.sender_account_id = $1 OR t.receiver_account_id = $1)
                    AND a.fincen_submitted_at IS NOT NULL),
-                (SELECT MAX(COALESCE(filed_at, created_at)) FROM ctr_filings WHERE account_id = $1 AND tenant_id = $2),
-                (SELECT MAX(created_at) FROM cases WHERE subject_account_id = $1 AND tenant_id = $2 AND status <> 'CLOSED')
+                (SELECT MAX(COALESCE(filed_at, created_at)) FROM ctr_filings WHERE account_id = $1 AND tenant_id = $2)
             );
             """,
             acc_id,
@@ -722,6 +776,18 @@ async def execute_gdpr_erasure_atomic(
             safe_reason,
             acc_id,
             tenant_uuid,
+        )
+        await record_audit_event_tx(
+            conn=conn,
+            action="GDPR_ARTICLE_17_ERASURE",
+            actor_id=str(actor_id or actor_username or "system"),
+            actor_username=actor_username or "mlro",
+            actor_role=actor_role,
+            resource_type="ACCOUNT",
+            resource_id=str(acc_id),
+            tenant_id=str(tenant_id),
+            after_state={"status": "CLOSED", "pseudonym": pseudonym},
+            details={"account_number": account_number, "reason": safe_reason},
         )
     return {
         "already_erased": False,

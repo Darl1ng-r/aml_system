@@ -254,16 +254,36 @@ async def add_organization_member_atomic(
 ) -> dict[str, Any]:
     factory = _write_factory(conn_factory)
     async with factory(tenant_id=actor_tenant_id) as conn, conn.transaction():
+        if is_super_admin:
+            await conn.execute("SELECT set_config('app.org_admin_override', 'true', true);")
         if not is_super_admin:
+            actor_uid = str(current_user.get("id") or "").strip()
+            try:
+                actor_uuid = str(uuid.UUID(actor_uid))
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Organization membership management requires an explicit ORG_OWNER/ORG_ADMIN membership.",
+                )
             owns_org = await conn.fetchval(
                 "SELECT 1 FROM tenants WHERE id = $1::uuid AND organization_id = $2::uuid;",
                 str(actor_tenant_id),
                 str(organization_id),
             )
-            if not owns_org:
+            has_org_role = await conn.fetchval(
+                """
+                SELECT 1 FROM organization_members
+                WHERE organization_id = $1::uuid
+                  AND user_id = $2::uuid
+                  AND org_role IN ('ORG_OWNER', 'ORG_ADMIN');
+                """,
+                str(organization_id),
+                actor_uuid,
+            )
+            if not (owns_org and has_org_role):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Forbidden: Organization membership management is restricted to your own organization.",
+                    detail="Forbidden: Organization membership management is restricted to ORG_OWNER/ORG_ADMIN members of your own organization.",
                 )
 
         org_exists = await conn.fetchval(
@@ -310,23 +330,44 @@ async def list_organization_members_repo(
     *,
     organization_id: str,
     tenant_id: str,
+    actor_user_id: str | None = None,
     is_super_admin: bool = False,
     limit: int = 200,
     read_conn_factory: Any = None,
 ) -> list[dict[str, Any]]:
     clamped = max(1, min(int(limit), 500))
     factory = _read_factory(read_conn_factory)
-    async with factory(tenant_id=tenant_id) as conn:
+    async with factory(tenant_id=tenant_id) as conn, conn.transaction():
+        if is_super_admin:
+            await conn.execute("SELECT set_config('app.org_admin_override', 'true', true);")
         if not is_super_admin:
+            actor_uuid: str | None = None
+            if actor_user_id:
+                try:
+                    actor_uuid = str(uuid.UUID(str(actor_user_id)))
+                except ValueError:
+                    actor_uuid = None
             owns_org = await conn.fetchval(
                 "SELECT 1 FROM tenants WHERE id = $1::uuid AND organization_id = $2::uuid;",
                 str(tenant_id),
                 str(organization_id),
             )
-            if not owns_org:
+            is_member = (
+                await conn.fetchval(
+                    """
+                    SELECT 1 FROM organization_members
+                    WHERE organization_id = $1::uuid AND user_id = $2::uuid;
+                    """,
+                    str(organization_id),
+                    actor_uuid,
+                )
+                if actor_uuid
+                else None
+            )
+            if not (owns_org and is_member):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Forbidden: Access is restricted to your own organization.",
+                    detail="Forbidden: Access is restricted to members of your own organization.",
                 )
         rows = await conn.fetch(
             """
@@ -525,8 +566,14 @@ async def update_tenant_atomic(
     settings_json: dict[str, Any] | None,
     actor_tenant_id: str,
     current_user: Mapping[str, Any],
+    is_super_admin: bool = False,
     conn_factory: Any = None,
 ) -> dict[str, Any]:
+    if organization_id is not None and not is_super_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Only SUPER_ADMIN can reassign a tenant's organization_id.",
+        )
     factory = _write_factory(conn_factory)
     async with factory(tenant_id=actor_tenant_id) as conn, conn.transaction():
         before = await conn.fetchrow(
@@ -535,6 +582,13 @@ async def update_tenant_atomic(
         )
         if not before:
             raise HTTPException(status_code=404, detail="Tenant not found.")
+        if organization_id is not None:
+            org_exists = await conn.fetchval(
+                "SELECT id FROM organizations WHERE id = $1::uuid;",
+                str(organization_id),
+            )
+            if not org_exists:
+                raise HTTPException(status_code=404, detail="Organization not found.")
 
         new_name = name.strip() if name is not None else before["name"]
         new_region = data_region.strip().lower() if data_region is not None else before["data_region"]
@@ -1207,6 +1261,8 @@ async def mark_invoice_paid_atomic(
             raise HTTPException(status_code=404, detail="Invoice not found.")
         if before["status"] == "VOID":
             raise HTTPException(status_code=409, detail="Cannot pay a VOID invoice.")
+        if before["status"] == "PAID":
+            raise HTTPException(status_code=409, detail="Invoice is already PAID.")
         row = await conn.fetchrow(
             """
             UPDATE billing_invoices
@@ -1380,6 +1436,102 @@ async def upsert_feature_flag_atomic(
                 if before
                 else None
             ),
+            after_state={
+                "enabled": flag["enabled"],
+                "rollout_percentage": flag["rollout_percentage"],
+            },
+        )
+        return flag
+
+
+async def patch_feature_flag_atomic(
+    *,
+    tenant_id: str,
+    flag_key: str,
+    name: str | None = None,
+    description: str | None = None,
+    enabled: bool | None = None,
+    rollout_percentage: int | None = None,
+    targeting_rules: dict[str, Any] | None = None,
+    current_user: Mapping[str, Any],
+    conn_factory: Any = None,
+) -> dict[str, Any]:
+    """Atomically locks and patches an existing feature flag on the primary DB (no replica read race)."""
+    norm_key = flag_key.strip().lower()
+    _, username, _ = _actor_fields(current_user)
+    factory = _write_factory(conn_factory)
+    async with factory(tenant_id=tenant_id) as conn, conn.transaction():
+        before = await conn.fetchrow(
+            """
+            SELECT id, tenant_id, flag_key, name, description, enabled,
+                   rollout_percentage, targeting_rules, updated_by, created_at, updated_at
+            FROM feature_flags
+            WHERE tenant_id = $1::uuid AND flag_key = $2
+            FOR UPDATE;
+            """,
+            str(tenant_id),
+            norm_key,
+        )
+        if not before:
+            raise HTTPException(status_code=404, detail="Feature flag not found.")
+
+        new_name = name.strip() if name is not None else before["name"]
+        new_desc = description.strip() if description is not None else before["description"]
+        new_enabled = bool(enabled) if enabled is not None else bool(before["enabled"])
+        new_rollout = int(rollout_percentage) if rollout_percentage is not None else int(before["rollout_percentage"])
+        new_rules = (
+            targeting_rules
+            if targeting_rules is not None
+            else _parse_json_obj(before["targeting_rules"], {})
+        )
+
+        row = await conn.fetchrow(
+            """
+            UPDATE feature_flags
+            SET name = $3,
+                description = $4,
+                enabled = $5,
+                rollout_percentage = $6,
+                targeting_rules = $7::jsonb,
+                updated_by = $8,
+                updated_at = NOW()
+            WHERE tenant_id = $1::uuid AND flag_key = $2
+            RETURNING id, tenant_id, flag_key, name, description, enabled,
+                      rollout_percentage, targeting_rules, updated_by, created_at, updated_at;
+            """,
+            str(tenant_id),
+            norm_key,
+            new_name,
+            new_desc,
+            new_enabled,
+            new_rollout,
+            json.dumps(new_rules),
+            username,
+        )
+        flag = _format_flag(row)
+        await enqueue_webhook_event_tx(
+            conn=conn,
+            tenant_id=str(tenant_id),
+            event_type="FEATURE_FLAG_UPDATED",
+            payload={
+                "flag_key": flag["flag_key"],
+                "enabled": flag["enabled"],
+                "rollout_percentage": flag["rollout_percentage"],
+                "updated_by": username,
+            },
+            aggregate_id=flag["id"],
+        )
+        await _audit_tx_safe(
+            conn,
+            action="PATCH_FEATURE_FLAG",
+            current_user=current_user,
+            resource_type="FEATURE_FLAG",
+            resource_id=flag["flag_key"],
+            tenant_id=str(tenant_id),
+            before_state={
+                "enabled": bool(before["enabled"]),
+                "rollout_percentage": int(before["rollout_percentage"]),
+            },
             after_state={
                 "enabled": flag["enabled"],
                 "rollout_percentage": flag["rollout_percentage"],

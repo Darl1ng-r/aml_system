@@ -53,9 +53,9 @@ class EncryptedColumnSpec:
 TARGET_COLUMNS: tuple[EncryptedColumnSpec, ...] = (
     EncryptedColumnSpec("users", "id", "tenant_id", "mfa_secret"),
     EncryptedColumnSpec("api_keys", "id", "tenant_id", "signing_secret_enc"),
-    EncryptedColumnSpec("webhooks", "id", "tenant_id", "signing_secret_enc"),
+    EncryptedColumnSpec("tenant_webhooks", "id", "tenant_id", "signing_secret_enc"),
     EncryptedColumnSpec("sso_providers", "id", "tenant_id", "client_secret_enc"),
-    EncryptedColumnSpec("customers", "id", "tenant_id", "tax_id", "tax_id_hash", "tax_id"),
+    EncryptedColumnSpec("accounts", "id", "tenant_id", "tax_id_enc", "tax_id_hash", "tax_id"),
 )
 
 
@@ -133,7 +133,10 @@ async def _process_spec(
         for r in rows:
             scanned += 1
             tid = str(r["tenant_id"]) if r["tenant_id"] is not None else None
-            aad = f"{tid}:{spec.table}:{spec.cipher_col}"
+            if spec.table == "users" and spec.cipher_col == "mfa_secret":
+                aad = f"{tid or ''}:users:{r['row_id']}:mfa_secret"
+            else:
+                aad = f"{tid}:{spec.table}:{spec.cipher_col}"
             raw_val = str(r["cipher_val"])
             new_val, changed, plaintext = reencrypt_value(
                 raw_val,
@@ -174,9 +177,11 @@ async def _run(args: argparse.Namespace) -> int:
     import asyncpg
 
     from config import POSTGRES_URL
+    from services.tls import get_ssl_context
 
     dsn = os.getenv("DATABASE_URL") or POSTGRES_URL
-    conn = await asyncpg.connect(dsn)
+    ssl_ctx = get_ssl_context()
+    conn = await asyncpg.connect(dsn, ssl=ssl_ctx) if ssl_ctx is not None else await asyncpg.connect(dsn)
     try:
         results = []
         for spec in TARGET_COLUMNS:

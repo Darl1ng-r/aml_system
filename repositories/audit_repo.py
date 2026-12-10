@@ -140,38 +140,82 @@ async def list_audit_logs_repo(
 async def fetch_audit_chain_rows_repo(
     *,
     tenant_id: Any,
+    chunk_size: int = 5000,
+    max_rows: int = 500_000,
     read_conn_factory: Any = None,
 ) -> list[Any]:
     factory = _read_factory(read_conn_factory)
     tenant_uuid = uuid.UUID(str(tenant_id))
+    safe_chunk = max(100, min(int(chunk_size), 10_000))
+    all_rows: list[Any] = []
+    last_ts = None
+    last_id = None
+
+    from database.postgres import maybe_transaction
+
     async with factory(tenant_id=tenant_id) as conn:
-        try:
-            async with conn.transaction():
-                rows = await conn.fetch(
+        while len(all_rows) < max_rows:
+            remaining = min(safe_chunk, max_rows - len(all_rows))
+            try:
+                async with maybe_transaction(conn):
+                    if last_ts is None:
+                        batch = await conn.fetch(
+                            """
+                            SELECT id, tenant_id, created_at, actor_id, actor_role, action,
+                                   resource_type, resource_id, before_state, after_state, details,
+                                   prev_hash, record_hash
+                            FROM audit_log
+                            WHERE tenant_id = $1
+                            ORDER BY created_at ASC, id ASC
+                            LIMIT $2;
+                            """,
+                            tenant_uuid,
+                            remaining,
+                        )
+                    else:
+                        batch = await conn.fetch(
+                            """
+                            SELECT id, tenant_id, created_at, actor_id, actor_role, action,
+                                   resource_type, resource_id, before_state, after_state, details,
+                                   prev_hash, record_hash
+                            FROM audit_log
+                            WHERE tenant_id = $1 AND (created_at, id) > ($2, $3)
+                            ORDER BY created_at ASC, id ASC
+                            LIMIT $4;
+                            """,
+                            tenant_uuid,
+                            last_ts,
+                            last_id,
+                            remaining,
+                        )
+            except Exception as exc:  # noqa: BLE001
+                exc_msg = str(exc).lower()
+                if "prev_hash" not in exc_msg and "record_hash" not in exc_msg and type(exc).__name__ != "UndefinedColumnError":
+                    raise
+                logger.debug("Legacy audit_log schema fallback triggered: %s", exc)
+                batch = await conn.fetch(
                     """
-                    SELECT id, tenant_id, created_at, actor_id, actor_role, action,
-                           resource_type, resource_id, before_state, after_state, details,
-                           prev_hash, record_hash
+                    SELECT id, created_at, actor_id, action, resource_type, resource_id, details
                     FROM audit_log
                     WHERE tenant_id = $1
                     ORDER BY created_at ASC, id ASC
-                    LIMIT 5001;
+                    LIMIT $2;
                     """,
                     tenant_uuid,
+                    remaining,
                 )
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("Legacy audit_log schema fallback triggered: %s", exc)
-            rows = await conn.fetch(
-                """
-                SELECT id, created_at, actor_id, action, resource_type, resource_id, details
-                FROM audit_log
-                WHERE tenant_id = $1
-                ORDER BY created_at ASC, id ASC
-                LIMIT 5001;
-                """,
-                tenant_uuid,
-            )
-    return list(rows or [])
+                all_rows.extend(batch or [])
+                break
+
+            if not batch:
+                break
+            all_rows.extend(batch)
+            if len(batch) < remaining:
+                break
+            tail = batch[-1]
+            last_ts = tail["created_at"]
+            last_id = tail["id"]
+    return all_rows
 
 
 async def fetch_audit_export_rows_repo(
@@ -324,16 +368,20 @@ async def build_examiner_packet_repo(
     case_uuid: uuid.UUID,
     generated_by: str,
     build_packet_fn: Callable[..., Any],
+    caller_role: str | None = None,
     read_conn_factory: Any = None,
 ):
     factory = _read_factory(read_conn_factory)
     async with factory(tenant_id=tenant_id) as conn:
-        return await build_packet_fn(
-            conn=conn,
-            tenant_id=tenant_id,
-            case_id=case_uuid,
-            generated_by=generated_by,
-        )
+        kwargs: dict[str, Any] = {
+            "conn": conn,
+            "tenant_id": tenant_id,
+            "case_id": case_uuid,
+            "generated_by": generated_by,
+        }
+        if caller_role is not None:
+            kwargs["caller_role"] = caller_role
+        return await build_packet_fn(**kwargs)
 
 
 async def create_auditor_room_atomic(

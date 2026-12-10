@@ -208,7 +208,8 @@ async def test_fincen_sar_submit_succeeds_with_mlro_approved_draft():
             "status": "APPROVED",
             "drafted_by": analyst_id,
             "reviewed_by": mlro_id,
-            "reviewed_by_username": "compliance_officer_1"
+            "reviewed_by_username": "compliance_officer_1",
+            "xml_payload": "<SuspiciousActivityReport><Narrative>Test Valid</Narrative></SuspiciousActivityReport>",
         }
     ]
     mock_conn.execute = AsyncMock()

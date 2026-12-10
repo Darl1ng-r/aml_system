@@ -22,10 +22,20 @@ def _resolve_es_credentials() -> tuple[str, str]:
         return settings.elastic_user, settings.elastic_password
 
 
+def _validate_es_host_tls() -> None:
+    if (getattr(settings, "enable_tls", False) or getattr(settings, "is_hardened", settings.is_production)) and not str(
+        ELASTICSEARCH_HOST
+    ).strip().lower().startswith("https://"):
+        raise RuntimeError(
+            "CRITICAL (HIGH-09): Plaintext HTTP Elasticsearch host is forbidden when TLS or hardened mode is enabled."
+        )
+
+
 def get_elasticsearch_client():
     global _es_client
     if _es_client is None:
         try:
+            _validate_es_host_tls()
             ssl_ctx = get_ssl_context()
             user, pw = _resolve_es_credentials()
             kwargs: dict[str, Any] = {"hosts": [ELASTICSEARCH_HOST], "connections_per_node": 10, "request_timeout": 10.0}
@@ -50,6 +60,7 @@ async def get_async_elasticsearch_client():
     global _async_es_client
     if _async_es_client is None:
         try:
+            _validate_es_host_tls()
             ssl_ctx = get_ssl_context()
             user, pw = _resolve_es_credentials()
             kwargs: dict[str, Any] = {"hosts": [ELASTICSEARCH_HOST], "connections_per_node": 10, "request_timeout": 10.0}

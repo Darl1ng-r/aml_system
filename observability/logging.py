@@ -48,12 +48,18 @@ SENSITIVE_KEY_PATTERNS = {
     "email", "dob", "date_of_birth", "phone", "address", "passport",
     "iban", "account_number", "recovery_code", "recovery_codes", "private_key",
     "signing_secret", "client_secret", "mfa_secret",
+    "x_vault_token", "vault_token", "splunk_token", "ticket", "ws_ticket",
+    "mfa_ticket", "sso_state",
 }
-BEARER_TOKEN_REGEX = re.compile(r"(Bearer\s+)[-A-Za-z0-9_.+/=]+", re.IGNORECASE)
+BEARER_TOKEN_REGEX = re.compile(r"((?:Bearer|Splunk)\s+)[-A-Za-z0-9_.+/=]+", re.IGNORECASE)
 BASIC_AUTH_REGEX = re.compile(r"(Basic\s+)[A-Za-z0-9+/=]{6,}", re.IGNORECASE)
 JWT_TOKEN_REGEX = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
-APP_TOKEN_REGEX = re.compile(r"\b(?:rfi|aud)_[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{8,}\b|\baml_live_[A-Za-z0-9_-]{12,}\b|\bwhsec_[A-Za-z0-9_-]{12,}\b")
-QUERY_SECRET_REGEX = re.compile(r"([?&](?:token|secret|api_key|apikey|password|access_token|refresh_token|code)=)[^&\s#]+", re.IGNORECASE)
+APP_TOKEN_REGEX = re.compile(
+    r"\b(?:rfi|aud)_[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{8,}\b"
+    r"|\b(?:aml_live|whsec|whsig|wst|mfa)_[A-Za-z0-9_-]{10,}\b"
+    r"|\bhv[sbr]\.[A-Za-z0-9_-]{12,}\b"
+)
+QUERY_SECRET_REGEX = re.compile(r"([?&](?:token|secret|api_key|apikey|password|access_token|refresh_token|code|ticket|state)=)[^&\s#]+", re.IGNORECASE)
 URL_USERINFO_REGEX = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@")
 PEM_BLOCK_REGEX = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----")
 PASSWORD_URI_REGEX = re.compile(r"((?:pass" + r"word)=)[^&\s]+", re.IGNORECASE)
@@ -148,6 +154,14 @@ def sentry_before_send_scrubber(event: Any, hint: Any = None) -> Any:
         }
     if "extra" in event:
         event["extra"] = mask_dict_data(event["extra"])
+    if "contexts" in event:
+        event["contexts"] = mask_dict_data(event["contexts"])
+    if "tags" in event:
+        event["tags"] = mask_dict_data(event["tags"])
+    if "spans" in event:
+        event["spans"] = mask_dict_data(event["spans"])
+    if "transaction" in event and isinstance(event["transaction"], str):
+        event["transaction"] = mask_sensitive_text(event["transaction"])
     if "breadcrumbs" in event:
         event["breadcrumbs"] = mask_dict_data(event["breadcrumbs"])
     if "exception" in event:

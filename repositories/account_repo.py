@@ -344,22 +344,19 @@ async def unfreeze_account_atomic(
             except Exception as notif_err:  # noqa: BLE001
                 logger.warning("Failed to dispatch MLRO notification for SUPER_ADMIN unfreeze override: %s", notif_err)
 
-        try:
-            await record_audit_event_tx(
-                conn=conn,
-                action="ACCOUNT_UNFROZEN",
-                actor_id=str(current_user.get("id", "system")),
-                actor_role=current_user.get("role", "MLRO"),
-                resource_type="ACCOUNT",
-                resource_id=acc_id_str,
-                tenant_id=str(tenant_id),
-                actor_username=current_user.get("username"),
-                before_state={"status": acc["status"]},
-                after_state={"status": "ACTIVE"},
-                details={"account_id": acc_id_str},
-            )
-        except Exception as audit_err:  # noqa: BLE001
-            logger.warning("Audit log writing failed in unfreeze_account: %s", audit_err)
+        await record_audit_event_tx(
+            conn=conn,
+            action="ACCOUNT_UNFROZEN",
+            actor_id=str(current_user.get("id", "system")),
+            actor_role=current_user.get("role", "MLRO"),
+            resource_type="ACCOUNT",
+            resource_id=acc_id_str,
+            tenant_id=str(tenant_id),
+            actor_username=current_user.get("username"),
+            before_state={"status": acc["status"]},
+            after_state={"status": restored_status},
+            details={"account_id": acc_id_str, "restored_status": restored_status},
+        )
 
         from services.webhooks import enqueue_webhook_event_tx
 
@@ -370,15 +367,15 @@ async def unfreeze_account_atomic(
             aggregate_id=acc_id_str,
             payload={
                 "account_id": acc_id_str,
-                "status": "ACTIVE",
+                "status": restored_status,
                 "actor": current_user.get("username"),
             },
         )
 
         return {
             "account_id": acc_id_str,
-            "status": "ACTIVE",
-            "message": "Account unfreezing completed. Account restored to ACTIVE status.",
+            "status": restored_status,
+            "message": f"Account unfreezing completed. Account restored to {restored_status} status.",
         }
 
 
@@ -396,7 +393,7 @@ async def create_edd_request_atomic(
     factory = conn_factory or get_async_db_conn
     tenant_uuid = uuid.UUID(str(tenant_id))
 
-    async with factory(tenant_id=tenant_id) as conn:
+    async with factory(tenant_id=tenant_id) as conn, conn.transaction():
         acc = await conn.fetchrow(
             "SELECT id, status FROM accounts WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
             acc_uuid,
@@ -432,11 +429,12 @@ async def create_edd_request_atomic(
             current_user.get("username", "analyst"),
         )
 
+        # Preserve CIP_PENDING so EDD approval cannot bypass CIP identity verification (CRIT-06)
         await conn.execute(
             """
             UPDATE accounts
             SET status = 'EDD_REQUIRED'
-            WHERE id = $1 AND tenant_id = $2 AND status NOT IN ('FROZEN', 'CLOSED');
+            WHERE id = $1 AND tenant_id = $2 AND status NOT IN ('FROZEN', 'CLOSED', 'CIP_PENDING');
             """,
             acc_uuid,
             tenant_uuid,
@@ -501,108 +499,111 @@ async def decide_edd_request_atomic(
     tenant_uuid = uuid.UUID(str(tenant_id))
 
     async with factory(tenant_id=tenant_id) as conn:
-        edd_row = await conn.fetchrow(
-            "SELECT * FROM edd_requests WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
-            edd_uuid,
-            tenant_uuid,
-        )
-        if not edd_row:
-            raise HTTPException(status_code=404, detail="EDD request not found.")
-        if str(edd_row["status"]).upper() == "RESOLVED":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="EDD request has already been resolved and cannot be re-decided.",
-            )
+        import inspect as _inspect
 
-        # Audit CRIT-08 / F-42: Enforce Four-Eyes SoD on EDD determinations (requester cannot self-approve)
-        requester_id = str(edd_row.get("requested_by") or "") if hasattr(edd_row, "get") else ""
-        caller_id_str = str(current_user.get("id") or "")
-        if requester_id and caller_id_str and requester_id == caller_id_str:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Four-Eyes violation: The officer who initiated an EDD request cannot unilaterally decide it.",
-            )
-
-        acc_row = await conn.fetchrow(
-            "SELECT id, status FROM accounts WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
-            edd_row["account_id"],
-            tenant_uuid,
-        )
-        cur_acc_status = str(acc_row["status"]).upper() if acc_row else "ACTIVE"
-        if cur_acc_status == "FROZEN":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Cannot transition a FROZEN account via EDD decision; separate MLRO Four-Eyes unfreeze is required.",
-            )
-        if cur_acc_status == "CLOSED":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Cannot apply EDD decision to a CLOSED account.",
-            )
-        if cur_acc_status == "CIP_PENDING" and decision == "APPROVED":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Cannot activate a CIP_PENDING account via EDD approval; complete CIP identity verification first.",
-            )
-
-        if decision == "APPROVED":
-            new_account_status = "ACTIVE"
-        elif decision == "EXIT_RELATIONSHIP":
-            new_account_status = "CLOSED"
-        else:
-            new_account_status = "HELD_FOR_REVIEW"
-        reviewer_uuid = uuid.UUID(str(current_user["id"])) if current_user.get("id") else None
-
-        await conn.execute(
-            """
-            UPDATE edd_requests
-            SET status = 'RESOLVED',
-                mlro_decision = $1,
-                mlro_notes = $2,
-                reviewed_by = $3,
-                reviewed_by_username = $4,
-                resolved_at = NOW()
-            WHERE id = $5 AND tenant_id = $6;
-            """,
-            decision,
-            notes,
-            reviewer_uuid,
-            current_user.get("username", "mlro"),
-            edd_uuid,
-            tenant_uuid,
-        )
-
-        await conn.execute(
-            "UPDATE accounts SET status = $1 WHERE id = $2 AND tenant_id = $3;",
-            new_account_status,
-            edd_row["account_id"],
-            tenant_uuid,
-        )
-
+        tx_factory = getattr(conn, "transaction", None)
+        use_tx = callable(tx_factory) and not _inspect.iscoroutinefunction(tx_factory)
+        tx_cm = tx_factory() if use_tx else None
+        if tx_cm is not None:
+            await tx_cm.__aenter__()
         try:
-            async with conn.transaction():
-                await record_audit_event_tx(
-                    conn=conn,
-                    action="EDD_REQUEST_DECIDED",
-                    actor_id=caller_id_str or "system",
-                    actor_role=str(current_user.get("role") or "MLRO"),
-                    resource_type="EDD_REQUEST",
-                    resource_id=str(edd_uuid),
-                    tenant_id=str(tenant_id),
-                    actor_username=current_user.get("username"),
-                    before_state={"status": str(edd_row.get("status") or ""), "account_status": cur_acc_status},
-                    after_state={"status": "RESOLVED", "decision": decision, "account_status": new_account_status},
-                    details={"account_id": str(edd_row["account_id"]), "decision": decision},
-                )
-        except Exception as audit_err:
-            from config import settings as _cfg
-
-            if getattr(_cfg, "is_hardened", _cfg.is_production):
+            edd_row = await conn.fetchrow(
+                "SELECT * FROM edd_requests WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
+                edd_uuid,
+                tenant_uuid,
+            )
+            if not edd_row:
+                raise HTTPException(status_code=404, detail="EDD request not found.")
+            if str(edd_row["status"]).upper() == "RESOLVED":
                 raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="Failed to write mandatory audit record for EDD determination.",
-                ) from audit_err
-            logger.debug("EDD audit log skipped on mock/non-hardened DB: %s", audit_err)
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="EDD request has already been resolved and cannot be re-decided.",
+                )
+
+            # Audit CRIT-08 / F-42: Enforce Four-Eyes SoD on EDD determinations (requester cannot self-approve)
+            requester_id = str(edd_row.get("requested_by") or "") if hasattr(edd_row, "get") else ""
+            caller_id_str = str(current_user.get("id") or "")
+            if requester_id and caller_id_str and requester_id == caller_id_str:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Four-Eyes violation: The officer who initiated an EDD request cannot unilaterally decide it.",
+                )
+
+            acc_row = await conn.fetchrow(
+                "SELECT id, status FROM accounts WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
+                edd_row["account_id"],
+                tenant_uuid,
+            )
+            cur_acc_status = str(acc_row["status"]).upper() if acc_row else "ACTIVE"
+            if cur_acc_status == "FROZEN":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cannot transition a FROZEN account via EDD decision; separate MLRO Four-Eyes unfreeze is required.",
+                )
+            if cur_acc_status == "CLOSED":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cannot apply EDD decision to a CLOSED account.",
+                )
+            if cur_acc_status == "CIP_PENDING" and decision == "APPROVED":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cannot activate a CIP_PENDING account via EDD approval; complete CIP identity verification first.",
+                )
+
+            if decision == "APPROVED":
+                new_account_status = "ACTIVE"
+            elif decision == "EXIT_RELATIONSHIP":
+                new_account_status = "CLOSED"
+            else:
+                new_account_status = "HELD_FOR_REVIEW"
+            reviewer_uuid = uuid.UUID(str(current_user["id"])) if current_user.get("id") else None
+
+            await conn.execute(
+                """
+                UPDATE edd_requests
+                SET status = 'RESOLVED',
+                    mlro_decision = $1,
+                    mlro_notes = $2,
+                    reviewed_by = $3,
+                    reviewed_by_username = $4,
+                    resolved_at = NOW()
+                WHERE id = $5 AND tenant_id = $6;
+                """,
+                decision,
+                notes,
+                reviewer_uuid,
+                current_user.get("username", "mlro"),
+                edd_uuid,
+                tenant_uuid,
+            )
+
+            await conn.execute(
+                "UPDATE accounts SET status = $1 WHERE id = $2 AND tenant_id = $3;",
+                new_account_status,
+                edd_row["account_id"],
+                tenant_uuid,
+            )
+
+            await record_audit_event_tx(
+                conn=conn,
+                action="EDD_REQUEST_DECIDED",
+                actor_id=caller_id_str or "system",
+                actor_role=str(current_user.get("role") or "MLRO"),
+                resource_type="EDD_REQUEST",
+                resource_id=str(edd_uuid),
+                tenant_id=str(tenant_id),
+                actor_username=current_user.get("username"),
+                before_state={"status": str(edd_row.get("status") or ""), "account_status": cur_acc_status},
+                after_state={"status": "RESOLVED", "decision": decision, "account_status": new_account_status},
+                details={"account_id": str(edd_row["account_id"]), "decision": decision},
+            )
+            if tx_cm is not None:
+                await tx_cm.__aexit__(None, None, None)
+        except BaseException as exc:
+            if tx_cm is not None:
+                await tx_cm.__aexit__(type(exc), exc, exc.__traceback__)
+            raise
 
         return {
             "edd_id": str(edd_uuid),

@@ -454,6 +454,21 @@ def _emit_pool_metrics(pool_name: str, pool_obj, acquire_elapsed: float) -> None
 
 
 @asynccontextmanager
+async def maybe_transaction(conn):
+    """Enters a real asyncpg transaction/savepoint when available, or yields cleanly for AsyncMock connections."""
+    import inspect as _inspect
+
+    tx_factory = getattr(conn, "transaction", None)
+    if callable(tx_factory) and not _inspect.iscoroutinefunction(tx_factory):
+        tx_cm = tx_factory()
+        if hasattr(tx_cm, "__aenter__") and hasattr(tx_cm, "__aexit__"):
+            async with tx_cm:
+                yield
+            return
+    yield
+
+
+@asynccontextmanager
 async def get_async_db_conn(tenant_id: str | None = None, auth_lookup: bool = False):
     if _pool_needs_init(db_pool):
         await init_db_pool()

@@ -1447,7 +1447,44 @@ async def export_alerts_pdf(
 
 def generate_sar_xml(alert_data, justification: str) -> str:
     """Generates a regulatory FinCEN-compatible Suspicious Activity Report XML payload."""
-    if len(alert_data) == 13:
+    if hasattr(alert_data, "keys"):
+        def _col(*names: str, default: Any = "UNKNOWN") -> Any:
+            for name in names:
+                if name in alert_data and alert_data[name] is not None:
+                    return alert_data[name]
+            return default
+
+        alert_id = _col("id", "alert_id")
+        rule_name = _col("rule_name", default="SUSPICIOUS_ACTIVITY")
+        threat = _col("threat_level", default="HIGH")
+        score = _col("ai_risk_score", default=0.0)
+        amt = _col("amount", default=0.0)
+        curr = _col("currency", default="USD")
+        ts = _col("timestamp", default=datetime.now(UTC))
+        s_acc = _col("s_acc", "sender_account_number", "sender_acc", "sender_account_id")
+        s_owner = _col("s_owner", "sender_owner", "sender_owner_name")
+        r_acc = _col("r_acc", "receiver_account_number", "receiver_acc", "receiver_account_id")
+        r_owner = _col("r_owner", "receiver_owner", "receiver_owner_name")
+    elif len(alert_data) == 16:
+        (
+            alert_id,
+            _tx_id,
+            rule_name,
+            threat,
+            score,
+            _status,
+            _assigned,
+            amt,
+            curr,
+            ts,
+            _s_id,
+            _r_id,
+            s_acc,
+            s_owner,
+            r_acc,
+            r_owner,
+        ) = alert_data
+    elif len(alert_data) == 13:
         alert_id, _tx_id, rule_name, threat, score, _status, amt, curr, ts, s_acc, s_owner, r_acc, r_owner = alert_data
     else:
         alert_id, rule_name, threat, score, amt, curr, ts, s_acc, s_owner, r_acc, r_owner = alert_data
@@ -1456,26 +1493,26 @@ def generate_sar_xml(alert_data, justification: str) -> str:
 
     header = ET.SubElement(root, "Header")
     ET.SubElement(header, "ReportID").text = str(alert_id)
-    ET.SubElement(header, "FilingDate").text = datetime.now().strftime("%Y-%m-%d")
+    ET.SubElement(header, "FilingDate").text = datetime.now(UTC).strftime("%Y-%m-%d")
 
     summary = ET.SubElement(root, "ActivitySummary")
-    ET.SubElement(summary, "Reason").text = rule_name
-    ET.SubElement(summary, "ThreatLevel").text = threat
+    ET.SubElement(summary, "Reason").text = str(rule_name or "SUSPICIOUS_ACTIVITY")
+    ET.SubElement(summary, "ThreatLevel").text = str(threat or "HIGH")
     ET.SubElement(summary, "RiskScore").text = str(score)
     ET.SubElement(summary, "Description").text = justification
 
     transaction = ET.SubElement(root, "Transaction")
     ET.SubElement(transaction, "Amount").text = str(amt)
-    ET.SubElement(transaction, "Currency").text = curr
+    ET.SubElement(transaction, "Currency").text = str(curr or "USD")
     ET.SubElement(transaction, "Timestamp").text = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
 
     sender = ET.SubElement(transaction, "Sender")
-    ET.SubElement(sender, "AccountNumber").text = s_acc
-    ET.SubElement(sender, "OwnerName").text = s_owner
+    ET.SubElement(sender, "AccountNumber").text = str(s_acc or "UNKNOWN")
+    ET.SubElement(sender, "OwnerName").text = str(s_owner or "UNKNOWN")
 
     receiver = ET.SubElement(transaction, "Receiver")
-    ET.SubElement(receiver, "AccountNumber").text = r_acc
-    ET.SubElement(receiver, "OwnerName").text = r_owner
+    ET.SubElement(receiver, "AccountNumber").text = str(r_acc or "UNKNOWN")
+    ET.SubElement(receiver, "OwnerName").text = str(r_owner or "UNKNOWN")
 
     ET.indent(root, space="  ")
     return ET.tostring(root, encoding="utf-8").decode("utf-8")

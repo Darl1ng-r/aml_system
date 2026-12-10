@@ -759,6 +759,16 @@ async def enforce_evidence_quotas_tx(
     max_bytes_case = max(1024, int(getattr(settings, "max_evidence_bytes_per_case", 250 * 1024 * 1024)))
     max_bytes_tenant = max(1024, int(getattr(settings, "max_evidence_bytes_per_tenant", 5 * 1024 * 1024 * 1024)))
 
+    # HIGH-15: Serialize concurrent uploads across different cases within the same tenant
+    if hasattr(conn, "execute"):
+        try:
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtext('tenant_evidence_quota:' || $1));",
+                str(tenant_uuid),
+            )
+        except Exception as lock_err:  # noqa: BLE001
+            logger.debug("Tenant evidence quota advisory lock skipped on mock DB: %s", lock_err)
+
     quota_row = await conn.fetchrow(
         """
         SELECT

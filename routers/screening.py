@@ -74,7 +74,15 @@ async def get_screening(
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
     """RESTful idempotent identity screening query via GET."""
-    req = ScreeningRequest(name=name, threshold=threshold, date_of_birth=date_of_birth)
+    from pydantic import ValidationError
+
+    try:
+        req = ScreeningRequest(name=name, threshold=threshold, date_of_birth=date_of_birth)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid screening query parameters: name must contain non-empty text.",
+        ) from exc
     return await search_sanctions_and_pep(payload=req, es=es, current_user=current_user, _rate_limit=_rate_limit)
 
 

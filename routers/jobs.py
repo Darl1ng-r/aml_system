@@ -113,7 +113,7 @@ class AsyncJobCreateRequest(StrictBaseModel):
 # Strict per-job-type RBAC matrix preventing read-only roles (AUDITOR) from triggering
 # outbound email notifications or heavy rule backtest analytics jobs.
 JOB_TYPE_ALLOWED_ROLES: dict[str, frozenset[str]] = {
-    "EMAIL_NOTIFICATION": frozenset({"ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"}),
+    "EMAIL_NOTIFICATION": frozenset({"MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"}),
     "RULE_BACKTEST_ANALYTICS": frozenset({"MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"}),
     "EXAMINER_PACKET_ZIP": frozenset({"AUDITOR", "GLOBAL_AUDITOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"}),
     "ALERT_PDF_EXPORT": frozenset({"L1_ANALYST", "ANALYST", "L2_INVESTIGATOR", "AUDITOR", "GLOBAL_AUDITOR", "MLRO", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"}),
@@ -155,6 +155,18 @@ async def enqueue_async_job(
         )
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    if job_type == "EXAMINER_PACKET_ZIP":
+        from services.abac import enforce_resource_ethical_wall
+
+        case_id_val = str(body.payload.get("case_id") or "").strip()
+        if case_id_val:
+            await enforce_resource_ethical_wall(
+                current_user,
+                tenant_id=str(tenant_id),
+                resource_type="CASE",
+                resource_id=case_id_val,
+                conn_factory=get_async_db_read_conn,
+            )
     topic = resolve_topic_for_job_type(job_type)
     job, deduplicated = await enqueue_async_job_atomic(
         tenant_id=str(tenant_id),

@@ -86,8 +86,25 @@ async def test_sar_drafting_and_four_eyes_dual_control():
     drafter_id = str(uuid.uuid4())
     mlro_id = str(uuid.uuid4())
 
-    drafter_user = {"id": drafter_id, "username": "analyst_sam", "role": "L1_ANALYST", "tenant_id": tenant_id}
-    mlro_user = {"id": mlro_id, "username": "officer_dane", "role": "MLRO", "tenant_id": tenant_id}
+    from datetime import UTC, datetime
+
+    now_epoch = int(datetime.now(UTC).timestamp())
+    drafter_user = {
+        "id": drafter_id,
+        "username": "analyst_sam",
+        "role": "L1_ANALYST",
+        "tenant_id": tenant_id,
+        "auth_time": now_epoch,
+        "mfa_verified": True,
+    }
+    mlro_user = {
+        "id": mlro_id,
+        "username": "officer_dane",
+        "role": "MLRO",
+        "tenant_id": tenant_id,
+        "auth_time": now_epoch,
+        "mfa_verified": True,
+    }
 
     # Pre-seed alert in database to satisfy foreign key constraint
     async with get_async_db_conn(tenant_id=tenant_id) as conn:
@@ -99,11 +116,11 @@ async def test_sar_drafting_and_four_eyes_dual_control():
             uuid.UUID(alert_id), uuid.UUID(tenant_id)
         )
 
-    # 1. Analyst creates SAR draft and submits for MLRO review
+    # 1. Analyst creates SAR draft with reviewed XML payload and submits for MLRO review
     draft_req = SARDraftCreate(
         alert_id=alert_id,
         narrative="Customer conducted multiple structured wire transfers under reporting threshold.",
-        xml_payload=None,
+        xml_payload="<SuspiciousActivityReport><Narrative>Structured wire transfers under threshold</Narrative></SuspiciousActivityReport>",
         case_id=None,
         status="PENDING_MLRO_REVIEW",
     )

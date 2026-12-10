@@ -548,24 +548,33 @@ async def test_sec9_security_posture_and_admin_ip_blocklist_rbac():
             assert r_pos.status_code == 200
             assert r_pos.json()["headers"]["x_frame_options"] == "DENY"
 
+            # Tenant ADMIN cannot mutate cluster-wide IP blocklist (HIGH-01)
+            r_tenant_denied = await ac.post(
+                "/api/v1/security/ip-blocklist",
+                json={"ip": "198.51.100.200", "reason": "tenant admin probe", "ttl_seconds": 300},
+                headers=admin_hdr,
+            )
+            assert r_tenant_denied.status_code == 403
+
+            super_hdr = {"Authorization": f"Bearer {_token_for('SUPER_ADMIN')}", "X-CSRF-Protection": "1"}
             # Refuses blocking loopback or trusted proxy IP
             r_loop = await ac.post(
                 "/api/v1/security/ip-blocklist",
                 json={"ip": "127.0.0.1", "reason": "bad self ban", "ttl_seconds": 300},
-                headers=admin_hdr,
+                headers=super_hdr,
             )
             assert r_loop.status_code == 400
 
-            # Blocks valid external attacker IP, lists it, then unblocks it
+            # Blocks valid external attacker IP, lists it, then unblocks it (SUPER_ADMIN only)
             r_add = await ac.post(
                 "/api/v1/security/ip-blocklist",
                 json={"ip": "198.51.100.200", "reason": "credential stuffing incident", "ttl_seconds": 600},
-                headers=admin_hdr,
+                headers=super_hdr,
             )
             assert r_add.status_code == 201
-            r_list = await ac.get("/api/v1/security/ip-blocklist", headers=admin_hdr)
+            r_list = await ac.get("/api/v1/security/ip-blocklist", headers=super_hdr)
             assert any(item["ip"] == "198.51.100.200" for item in r_list.json()["items"])
-            r_del = await ac.delete("/api/v1/security/ip-blocklist/198.51.100.200", headers=admin_hdr)
+            r_del = await ac.delete("/api/v1/security/ip-blocklist/198.51.100.200", headers=super_hdr)
             assert r_del.status_code == 200
             assert r_del.json()["status"] == "REMOVED"
 

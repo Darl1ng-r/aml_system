@@ -41,7 +41,8 @@ from schemas.architecture import (
     CaseReplayResponse,
     SagaExecutionResponse,
 )
-from services.auth import RoleChecker, enforce_tenant_data_scope
+from services.abac import RequireStepUpAuth
+from services.auth import PermissionChecker, RoleChecker, enforce_tenant_data_scope
 from services.idempotency import run_idempotent_operation
 from services.rate_limiter import RateLimiter
 
@@ -159,13 +160,19 @@ async def append_case_domain_event(
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
     tenant_id = enforce_tenant_data_scope(current_user)
+    clean_case_id = case_id.strip()
+    if not clean_case_id or len(clean_case_id) > 128:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="case_id must be between 1 and 128 characters.",
+        )
 
     async def _exec():
         cmd = RecordCaseEventCommand(
             tenant_id=str(tenant_id),
             actor_id=str(current_user.get("id") or current_user.get("username") or "unknown"),
             actor_role=str(current_user.get("role") or "ANALYST"),
-            case_id=case_id.strip(),
+            case_id=clean_case_id,
             event_type=payload.event_type,
             payload=payload.payload,
             expected_version=payload.expected_version,
@@ -200,6 +207,12 @@ async def replay_case_aggregate(
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):
     tenant_id = enforce_tenant_data_scope(current_user)
+    clean_case_id = case_id.strip()
+    if not clean_case_id or len(clean_case_id) > 128:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="case_id must be between 1 and 128 characters.",
+        )
     parsed_as_of: datetime | None = None
     if as_of:
         try:
@@ -231,7 +244,8 @@ async def run_account_freeze_saga(
     payload: AccountFreezeSagaRequest,
     request: Request = _DEFAULT_REQUEST,
     container: ApplicationContainer = Depends(get_container),
-    current_user: dict = Depends(RoleChecker(["ADMIN", "SUPER_ADMIN", "MLRO"])),
+    current_user: dict = Depends(PermissionChecker("accounts:freeze")),
+    _step_up: dict = Depends(RequireStepUpAuth(require_mfa=True)),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
     tenant_id = enforce_tenant_data_scope(current_user)

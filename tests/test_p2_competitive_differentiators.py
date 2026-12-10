@@ -113,6 +113,7 @@ async def test_p2_1_rfi_lifecycle_zero_tipping_off_malware_reject_and_sla_resume
     mock_conn_ok = AsyncMock()
     mock_conn_ok.fetchrow = AsyncMock(side_effect=[
         {"id": rfi_id, "case_id": case_id, "recipient_role": "CUSTOMER", "status": "OPEN", "expires_at": expires},
+        {"id": rfi_id, "case_id": case_id, "recipient_role": "CUSTOMER", "status": "OPEN", "expires_at": expires},
         {"sla_paused_at": datetime.now(UTC) - timedelta(minutes=10), "sla_paused_seconds": 0, "status": "PENDING_EDD"},
     ])
     mock_conn_ok.fetchval = AsyncMock(side_effect=["PENDING_EDD", uuid.uuid4(), uuid.uuid4(), 0, None, None])

@@ -407,14 +407,30 @@ async def dispatch_webhook_outbox_event(event: dict[str, Any]) -> tuple[bool, st
                 envelope_event_id,
             )
             continue
-        try:
-            secret_plain = decrypt_secret_with_aad(
-                hook["signing_secret_enc"],
-                tenant_id=str(tenant_id),
-                aad=f"{tenant_id}:tenant_webhooks:signing_secret_enc",
-            ) or ""
-        except Exception as dec_err:  # noqa: BLE001
-            logger.debug("Webhook signing secret decryption failed for %s: %s", hook_id_str, dec_err)
+        raw_enc = hook.get("signing_secret_enc") or ""
+        if raw_enc:
+            try:
+                secret_plain = decrypt_secret_with_aad(
+                    raw_enc,
+                    tenant_id=str(tenant_id),
+                    aad=f"{tenant_id}:tenant_webhooks:signing_secret_enc",
+                ) or ""
+            except Exception as dec_err:  # noqa: BLE001
+                logger.error(
+                    "Webhook signing secret decryption failed (fail-closed) for hook %s: %s",
+                    hook_id_str,
+                    dec_err,
+                )
+                secret_plain = ""
+            if not secret_plain:
+                errors.append(f"{hook_id_str}: Signing secret decryption failed")
+                continue
+        else:
+            from config import settings as _wh_settings
+
+            if getattr(_wh_settings, "is_hardened", _wh_settings.is_production):
+                errors.append(f"{hook_id_str}: Missing webhook signing secret in hardened environment")
+                continue
             secret_plain = ""
         previous_secret_plain: str | None = None
         prev_exp = hook.get("previous_secret_expires_at") if hasattr(hook, "get") else None

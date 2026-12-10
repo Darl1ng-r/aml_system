@@ -207,32 +207,37 @@ async def create_local_user_repo(
 
         local_user_id = str(uuid.uuid4())
         normalized_email = email.strip().lower() if email and "@" in email else None
-        if normalized_email:
-            await conn.execute(
-                """
-                INSERT INTO users (id, username, role, tenant_id, password_hash, email, email_verified, email_verified_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $7 THEN NOW() ELSE NULL END);
-                """,
-                local_user_id,
-                username,
-                assigned_role,
-                tenant_id,
-                hashed_pw,
-                normalized_email,
-                email_verified,
-            )
-        else:
-            await conn.execute(
-                """
-                INSERT INTO users (id, username, role, tenant_id, password_hash)
-                VALUES ($1, $2, $3, $4, $5);
-                """,
-                local_user_id,
-                username,
-                assigned_role,
-                tenant_id,
-                hashed_pw,
-            )
+        try:
+            if normalized_email:
+                await conn.execute(
+                    """
+                    INSERT INTO users (id, username, role, tenant_id, password_hash, email, email_verified, email_verified_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $7 THEN NOW() ELSE NULL END);
+                    """,
+                    local_user_id,
+                    username,
+                    assigned_role,
+                    tenant_id,
+                    hashed_pw,
+                    normalized_email,
+                    email_verified,
+                )
+            else:
+                await conn.execute(
+                    """
+                    INSERT INTO users (id, username, role, tenant_id, password_hash)
+                    VALUES ($1, $2, $3, $4, $5);
+                    """,
+                    local_user_id,
+                    username,
+                    assigned_role,
+                    tenant_id,
+                    hashed_pw,
+                )
+        except Exception as exc:
+            if type(exc).__name__ == "UniqueViolationError" or "unique constraint" in str(exc).lower():
+                raise HTTPException(status_code=conflict_status_code, detail=conflict_detail) from exc
+            raise
     return local_user_id
 
 

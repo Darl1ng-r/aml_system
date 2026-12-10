@@ -2,15 +2,8 @@
 Phase 7 Full-Stack Adversarial Audit Verification Suite
 =======================================================
 Targeted negative security, workflow, API contract, DB integrity, and
-encryption/hygiene tests empirically proving each CRITICAL/HIGH finding
-discovered during the 7-phase full-stack audit.
-
-Every test asserts the EXPECTED SECURE / CORRECT behavior and is marked
-`@pytest.mark.xfail(strict=True, ...)` so:
-  - `XFAIL` empirically proves the defect reproduces live today.
-  - `XPASS` (fail) would fire immediately if a claim were a false positive.
-  - As each finding is remediated, remove its `xfail` marker so it becomes a
-    permanent regression guard.
+encryption/hygiene regression tests covering every CRITICAL/HIGH finding
+discovered and remediated during the 7-phase full-stack audit.
 """
 
 from __future__ import annotations
@@ -60,7 +53,6 @@ def _client() -> httpx.AsyncClient:
 # ── 1. CRITICAL: Cross-Org Takeover via PATCH /enterprise/tenants/{id} ───────
 
 
-@pytest.mark.xfail(strict=True, reason="AUDIT-CRIT-01: tenant ADMIN can reparent own tenant to foreign organization_id")
 @pytest.mark.asyncio
 async def test_audit_crit01_cross_org_takeover_via_tenant_patch():
     suffix = uuid.uuid4().hex[:8]
@@ -110,7 +102,6 @@ async def test_audit_crit01_cross_org_takeover_via_tenant_patch():
 # ── 2. CRITICAL: FinCEN Missing-XML Rollback TypeError Deadlock ──────────────
 
 
-@pytest.mark.xfail(strict=True, reason="AUDIT-CRIT-02: routers/fincen.py:362 passes unsupported draft_id= kwarg")
 def test_audit_crit02_fincen_missing_xml_rollback_accepts_draft_id():
     from repositories.fincen_repo import mark_alert_filing_failed_repo
 
@@ -121,7 +112,6 @@ def test_audit_crit02_fincen_missing_xml_rollback_accepts_draft_id():
 # ── 3. CRITICAL: CIP_PENDING Identity Verification Bypass via EDD Workflow ───
 
 
-@pytest.mark.xfail(strict=True, reason="AUDIT-CRIT-03: create_edd_request overwrites CIP_PENDING -> EDD_REQUIRED, bypassing CIP guard")
 @pytest.mark.asyncio
 async def test_audit_crit03_cip_pending_bypass_via_edd_workflow():
     from fastapi import HTTPException
@@ -178,7 +168,6 @@ async def test_audit_crit03_cip_pending_bypass_via_edd_workflow():
 # ── 4. CRITICAL: Post-Commit ValueError Crash in generate_sar_xml (16 cols) ──
 
 
-@pytest.mark.xfail(strict=True, reason="AUDIT-CRIT-04: execute_alert_resolution_atomic returns 16 cols; generate_sar_xml unpacks 11/13")
 def test_audit_crit04_alert_action_close_sar_xml_unpack_handles_16_columns():
     from routers.alerts import generate_sar_xml
 
@@ -208,7 +197,6 @@ def test_audit_crit04_alert_action_close_sar_xml_unpack_handles_16_columns():
 # ── 5. HIGH: Tenant ADMIN Can Mutate Cluster-Wide IP Blocklist ───────────────
 
 
-@pytest.mark.xfail(strict=True, reason="AUDIT-HIGH-01: /api/v1/security/ip-blocklist allows single-tenant ADMIN to ban IPs globally")
 @pytest.mark.asyncio
 async def test_audit_high01_tenant_admin_cannot_ban_global_ip_blocklist():
     from services.threat_protection import unban_ip
@@ -233,7 +221,6 @@ async def test_audit_high01_tenant_admin_cannot_ban_global_ip_blocklist():
 # ── 6. HIGH: IT ADMIN Separation-of-Duties Bypass on Account Freeze Saga ─────
 
 
-@pytest.mark.xfail(strict=True, reason="AUDIT-HIGH-02: /api/v1/architecture/sagas/account-freeze permits IT ADMIN without accounts:freeze")
 @pytest.mark.asyncio
 async def test_audit_high02_it_admin_cannot_run_account_freeze_saga():
     admin_tok = _make_token(role="ADMIN", username="it_admin")
@@ -260,7 +247,6 @@ async def test_audit_high02_it_admin_cannot_run_account_freeze_saga():
 # ── 7. HIGH: Step-Up MFA Bypass via POST /api/v1/auth/password/change ────────
 
 
-@pytest.mark.xfail(strict=True, reason="AUDIT-HIGH-03: /auth/password/change resets auth_time=NOW while preserving mfa_verified=True without step-up MFA")
 @pytest.mark.asyncio
 async def test_audit_high03_password_change_requires_fresh_step_up_when_mfa_enabled():
     # Stale session (auth_time 1 hour ago, beyond 15-min step-up window)
@@ -292,7 +278,6 @@ async def test_audit_high03_password_change_requires_fresh_step_up_when_mfa_enab
 # ── 8. HIGH: TOTP Replay Key Mismatch & Plaintext Code in Redis Keyspace ─────
 
 
-@pytest.mark.xfail(strict=True, reason="AUDIT-HIGH-04: _verify_mfa_code_or_recovery uses raw {code} key instead of sha256(code)")
 def test_audit_high04_totp_replay_keys_use_consistent_hashed_format():
     import pathlib
 
@@ -303,9 +288,10 @@ def test_audit_high04_totp_replay_keys_use_consistent_hashed_format():
 # ── 9. HIGH: Webhook Decryption Failure Fails Open with Empty HMAC Key ───────
 
 
-@pytest.mark.xfail(strict=True, reason="AUDIT-HIGH-05: dispatch_webhook_outbox_event falls back to secret_plain='' on decrypt error")
 @pytest.mark.asyncio
 async def test_audit_high05_webhook_decrypt_error_must_not_deliver_with_empty_secret():
+    from contextlib import asynccontextmanager
+
     from services.webhooks import dispatch_webhook_outbox_event
 
     fake_hook = {
@@ -315,19 +301,29 @@ async def test_audit_high05_webhook_decrypt_error_must_not_deliver_with_empty_se
         "previous_secret_enc": None,
         "previous_secret_expires_at": None,
     }
+    mock_conn = AsyncMock()
+    mock_conn.fetch = AsyncMock(side_effect=[[fake_hook], []])
+
+    @asynccontextmanager
+    async def _fake_db_conn(**_kwargs):
+        yield mock_conn
+
     mock_deliver = AsyncMock(return_value=(True, 200, None))
     with (
-        patch("services.webhooks._fetch_matching_webhooks", new=AsyncMock(return_value=[fake_hook])),
-        patch("services.webhooks._is_webhook_event_already_delivered", new=AsyncMock(return_value=False)),
+        patch("services.webhooks.get_async_db_conn", _fake_db_conn),
         patch("services.webhooks.decrypt_secret_with_aad", side_effect=ValueError("GCM tag mismatch")),
         patch("services.webhooks.deliver_single_webhook", mock_deliver),
     ):
-        await dispatch_webhook_outbox_event(
-            tenant_id=DEFAULT_TENANT,
-            event_type="ALERT_CREATED",
-            payload={"alert_id": str(uuid.uuid4())},
+        ok, err = await dispatch_webhook_outbox_event(
+            {
+                "tenant_id": DEFAULT_TENANT,
+                "event_type": "ALERT_CREATED",
+                "payload": {"event_id": str(uuid.uuid4()), "alert_id": str(uuid.uuid4())},
+            }
         )
         # Must fail closed — NEVER dispatch a compliance webhook signed with an empty HMAC key
+        assert ok is False
+        assert err and "Signing secret decryption failed" in err
         mock_deliver.assert_not_called()
 
 
@@ -371,7 +367,6 @@ async def test_audit_verified_onboarding_get_account_masked_by_middleware_for_au
 # ── 10b. HIGH: Tenant ADMIN Self-Reactivation of SUPER_ADMIN-Suspended Tenant
 
 
-@pytest.mark.xfail(strict=True, reason="AUDIT-HIGH-06: tenant ADMIN can self-reactivate a SUPER_ADMIN-suspended tenant")
 @pytest.mark.asyncio
 async def test_audit_high06_tenant_admin_cannot_self_reactivate_suspended_tenant():
     suffix = uuid.uuid4().hex[:8]
@@ -416,7 +411,6 @@ async def test_audit_high06_tenant_admin_cannot_self_reactivate_suspended_tenant
 # ── 11. HIGH: Unhandled HTTP 500 on Malformed SSO tenant_id & Screening HTML ─
 
 
-@pytest.mark.xfail(strict=True, reason="AUDIT-HIGH-07: malformed SSO tenant_id and HTML-only screening query return HTTP 500")
 @pytest.mark.asyncio
 async def test_audit_high07_malformed_inputs_return_4xx_not_500():
     tok = _make_token(role="ANALYST", username="api_tester")
@@ -439,7 +433,6 @@ async def test_audit_high07_malformed_inputs_return_4xx_not_500():
 # ── 12. HIGH: Log Scrubber Misses WebSocket Tickets, Splunk Auth & Vault Tokens
 
 
-@pytest.mark.xfail(strict=True, reason="AUDIT-HIGH-08: mask_sensitive_text misses ?ticket=wst_, Splunk auth, and hvs. Vault tokens")
 def test_audit_high08_log_scrubber_redacts_ws_tickets_splunk_and_vault_tokens():
     from observability.logging import mask_sensitive_text
 

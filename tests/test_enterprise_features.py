@@ -415,9 +415,19 @@ async def test_sec15_subscriptions_billing_and_pure_asgi_api_quotas():
                 assert inv["provider"] == "manual"
                 assert Decimal(inv["total_usd"]) > Decimal("0.00")
 
-                r_pay = await client.post(
+                # Tenant ADMIN cannot self-mark own invoice PAID (HIGH-05); SUPER_ADMIN settles invoice
+                r_pay_denied = await client.post(
                     f"/api/v1/enterprise/billing/invoices/{created_inv_id}/pay",
                     headers=hdrs,
+                    json={"payment_reference": "WIRE-SELF-PAY-BYPASS"},
+                )
+                assert r_pay_denied.status_code == 403
+
+                super_tok = _make_token(role="SUPER_ADMIN")
+                super_hdrs = {"Authorization": f"Bearer {super_tok}", "X-CSRF-Protection": "1"}
+                r_pay = await client.post(
+                    f"/api/v1/enterprise/billing/invoices/{created_inv_id}/pay",
+                    headers=super_hdrs,
                     json={"payment_reference": "WIRE-SEC15-TEST"},
                 )
                 assert r_pay.status_code == 200

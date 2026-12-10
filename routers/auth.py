@@ -550,7 +550,7 @@ async def _create_mfa_challenge_ticket(
         "email": email,
         "tenant_id": tenant_id,
     }
-    await redis.setex(f"mfa:ticket:{mfa_ticket}", 300, json.dumps(ticket_data))
+    await redis.setex(f"mfa:ticket:{_hash_token_for_key(mfa_ticket)}", 300, json.dumps(ticket_data))
 
     return {
         "mfa_required": True,
@@ -963,6 +963,10 @@ async def provision(
     current_user: dict = Depends(RoleChecker(["SUPER_ADMIN", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=10, window=3600)),
 ):
+    from services.abac import enforce_step_up_auth
+
+    await enforce_step_up_auth(current_user)
+
     caller_role = current_user.get("role", "")
     if caller_role == "SUPER_ADMIN" and payload.tenant_id:
         target_tenant_id = payload.tenant_id
@@ -971,10 +975,10 @@ async def provision(
         if not target_tenant_id:
             raise HTTPException(status_code=403, detail="Caller tenant scope missing.")
 
-    if payload.role in ("SUPER_ADMIN", "GLOBAL_AUDITOR") and caller_role != "SUPER_ADMIN":
+    if payload.role in ("SUPER_ADMIN", "GLOBAL_AUDITOR", "MLRO") and caller_role != "SUPER_ADMIN":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Only SUPER_ADMIN can provision a {payload.role} account.",
+            detail=f"Only SUPER_ADMIN can provision a {payload.role} account (BSA Separation of Duties).",
         )
     assigned_role = payload.role or "ANALYST"
 
@@ -1088,8 +1092,11 @@ async def update_user_role(
 
     caller_role = current_user.get("role", "")
     caller_id = str(current_user.get("id") or "")
-    if payload.role in ("SUPER_ADMIN", "GLOBAL_AUDITOR") and caller_role != "SUPER_ADMIN":
-        raise HTTPException(status_code=403, detail=f"Only SUPER_ADMIN can assign {payload.role} role.")
+    if payload.role in ("SUPER_ADMIN", "GLOBAL_AUDITOR", "MLRO") and caller_role != "SUPER_ADMIN":
+        raise HTTPException(
+            status_code=403,
+            detail=f"Only SUPER_ADMIN can assign {payload.role} role (BSA Separation of Duties).",
+        )
     if caller_id and str(user_id) == caller_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1382,6 +1389,10 @@ async def refresh_access_token(
                 clear_auth_cookies(response)
                 raise
             except Exception as sess_err:  # noqa: BLE001
+                if getattr(settings, "is_hardened", settings.is_production):
+                    clear_auth_cookies(response)
+                    logger.error("Session activity verification failed in hardened mode (fail-closed): %s", sess_err)
+                    raise credentials_exception from sess_err
                 logger.debug("Session activity touch skipped (non-fatal for legacy/mock session): %s", sess_err)
 
         exp = payload.get("exp", 0)
@@ -1506,7 +1517,11 @@ async def logout(
     if revoked_sid:
         if redis:
             try:
-                await redis.setex(f"session:revoked:{revoked_sid}", settings.access_token_expire_minutes * 60, "1")
+                rev_ttl = max(
+                    int(getattr(settings, "refresh_token_expire_days", 7)) * 86400,
+                    settings.access_token_expire_minutes * 60,
+                )
+                await redis.setex(f"session:revoked:{revoked_sid}", rev_ttl, "1")
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Logout Redis session revocation skipped: %s", exc)
         if revoked_sub and revoked_tenant:
@@ -1546,7 +1561,7 @@ async def issue_ws_ticket(
         "tenant_id": str(current_user.get("tenant_id", "")),
         "role": str(current_user.get("role", "")),
     }
-    await redis.setex(f"ws:ticket:{ticket}", 30, json.dumps(payload))
+    await redis.setex(f"ws:ticket:{_hash_token_for_key(ticket)}", 30, json.dumps(payload))
     return {"ticket": ticket, "expires_in_seconds": 30}
 
 
@@ -1697,6 +1712,12 @@ def _mfa_secret_aad(tenant_id: str | None, user_id: str | None = None) -> str:
     return f"{tenant_id or ''}:users:mfa_secret"
 
 
+def _totp_replay_key(user_id: str, code: str) -> str:
+    """Computes a unified SHA-256 Redis replay key so TOTP codes are never stored plaintext and cannot be replayed across endpoints."""
+    digest = hashlib.sha256(f"{user_id}:{str(code).strip()}".encode("utf-8")).hexdigest()
+    return f"mfa:totp_consumed:{user_id}:{digest}"
+
+
 def _decrypt_mfa_secret(
     raw_secret: str,
     tenant_id: str | None = None,
@@ -1705,7 +1726,7 @@ def _decrypt_mfa_secret(
     if not raw_secret:
         return ""
     raw_str = str(raw_secret)
-    if raw_str.startswith("enc:v1:"):
+    if raw_str.startswith(("enc:v1:", "enc:v3:")):
         from services.encryption import DecryptionError, decrypt_pii
 
         candidates: list[str | None] = []
@@ -1782,8 +1803,8 @@ async def mfa_setup(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Valid current 6-digit authenticator code is required to replace active MFA.",
                 )
-            # Prevent TOTP replay inside the 90s skew window during re-enrollment (Audit F-08)
-            replay_key = f"mfa:totp_consumed:{user_id}:{hashlib.sha256(str(provided_code).strip().encode()).hexdigest()}"
+            # Prevent TOTP replay inside the 90s skew window during re-enrollment (Audit F-08 / HIGH-03)
+            replay_key = _totp_replay_key(user_id, str(provided_code))
             claimed = await redis.set(replay_key, "1", ex=90, nx=True)
             if claimed is False:
                 raise HTTPException(
@@ -1886,8 +1907,8 @@ async def mfa_enable(
     if not verify_totp_code(secret, body.code):
         raise HTTPException(status_code=400, detail="Invalid 6-digit verification code. Please check your authenticator app.")
 
-    # Consume TOTP code against 90s replay window (Audit F-08)
-    replay_key = f"mfa:totp_consumed:{user_id}:{hashlib.sha256(str(body.code).strip().encode()).hexdigest()}"
+    # Consume TOTP code against 90s replay window (Audit F-08 / HIGH-03)
+    replay_key = _totp_replay_key(user_id, str(body.code))
     await redis.set(replay_key, "1", ex=90, nx=True)
 
     encrypted_secret = encrypt_pii(
@@ -1982,7 +2003,7 @@ async def _verify_mfa_code_or_recovery(
     from services.mfa import verify_and_consume_recovery_code, verify_totp_code
 
     if len(code) == 6 and code.isdigit():
-        replay_key = f"mfa:totp_consumed:{user_id}:{code}"
+        replay_key = _totp_replay_key(user_id, code)
         if await redis.get(replay_key):
             raise HTTPException(status_code=401, detail="Invalid or already used authenticator code.")
         verified = verify_totp_code(secret, code)
@@ -2023,8 +2044,14 @@ async def mfa_verify(
     if not redis:
         raise HTTPException(status_code=503, detail="Cache service unavailable.")
 
-    ticket_key = f"mfa:ticket:{body.mfa_ticket}"
-    attempts_key = f"mfa:ticket:attempts:{body.mfa_ticket}"
+    hashed_ticket = _hash_token_for_key(body.mfa_ticket)
+    ticket_key = f"mfa:ticket:{hashed_ticket}"
+    attempts_key = f"mfa:ticket:attempts:{hashed_ticket}"
+    # Non-hardened fallback for legacy/unit-test pre-seeded raw keys
+    if not await redis.get(ticket_key) and not getattr(settings, "is_hardened", settings.is_production):
+        legacy_key = f"mfa:ticket:{body.mfa_ticket}"
+        if await redis.get(legacy_key):
+            ticket_key = legacy_key
 
     ticket_raw = await redis.get(ticket_key)
     if not ticket_raw:
@@ -2495,7 +2522,15 @@ async def change_password(
     current_user: dict = Depends(get_current_user),
     _rate_limit=Depends(RateLimiter(limit=5, window=900, fail_closed=True)),
 ):
+    from services.abac import enforce_step_up_auth
     from services.auth import check_breached_password
+
+    # HIGH-02: Require fresh step-up auth (with MFA when session/user is MFA-authenticated)
+    # before rotating password & minting a fresh auth_time token.
+    await enforce_step_up_auth(
+        current_user,
+        require_mfa=bool(current_user.get("mfa_verified", False)),
+    )
 
     if payload.current_password == payload.new_password:
         raise HTTPException(
@@ -2604,7 +2639,14 @@ async def request_email_verification(
     current_user: dict = Depends(get_current_user),
     _rate_limit=Depends(RateLimiter(limit=5, window=3600, fail_closed=True)),
 ):
+    from services.abac import enforce_step_up_auth
     from services.email_delivery import send_security_email
+
+    if payload and payload.email:
+        await enforce_step_up_auth(
+            current_user,
+            require_mfa=bool(current_user.get("mfa_verified", False)),
+        )
 
     user_id = str(current_user["id"])
     tenant_id = str(current_user.get("tenant_id") or "")

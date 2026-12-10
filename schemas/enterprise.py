@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from schemas.base import StrictBaseModel
 from schemas.responses import ResponseBaseModel
@@ -293,6 +293,12 @@ class SubscriptionProrationRequest(StrictBaseModel):
     billing_cycle: Literal["MONTHLY", "ANNUAL"] = "MONTHLY"
     remaining_days: int = Field(default=15, ge=0, le=365)
     total_days: int = Field(default=30, ge=1, le=365)
+
+    @model_validator(mode="after")
+    def _validate_days_bounds(self) -> SubscriptionProrationRequest:
+        if self.remaining_days > self.total_days:
+            raise ValueError("remaining_days cannot exceed total_days.")
+        return self
 
 
 class SubscriptionProrationResponse(ResponseBaseModel):

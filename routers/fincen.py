@@ -626,6 +626,9 @@ async def review_sar_draft(
     except ValueError:
         raise HTTPException(status_code=400, detail=INVALID_DRAFT_ID)
 
+    from services.abac import enforce_step_up_auth
+
+    await enforce_step_up_auth(current_user)
     tenant_id = enforce_tenant_data_scope(current_user)
 
     async def _execute_review():
@@ -757,20 +760,35 @@ async def preview_sar_xml(
 ):
     """Generates a live preview XML payload in either FinCEN BSA or UNODC EU goAML format."""
     from routers.alerts import generate_sar_xml
+    from services.abac import enforce_resource_ethical_wall
     from services.goaml import generate_goaml_xml
+    from services.masking import MASKED_ROLES, mask_account_number, mask_name
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    caller_role = str(current_user.get("role") or "")
+    must_mask = caller_role in MASKED_ROLES
     alert_tuple = None
 
     if payload.alert_id:
         try:
             alert_uuid = uuid.UUID(payload.alert_id)
+            await enforce_resource_ethical_wall(
+                current_user,
+                tenant_id=str(tenant_id),
+                resource_type="ALERT",
+                resource_id=str(alert_uuid),
+                conn_factory=get_async_db_conn,
+            )
             row = await fetch_alert_for_sar_preview_repo(
                 alert_uuid=alert_uuid,
                 tenant_id=str(tenant_id),
                 conn_factory=get_async_db_conn,
             )
             if row:
+                s_acc = mask_account_number(str(row["s_acc"])) if must_mask else row["s_acc"]
+                s_owner = mask_name(str(row["s_owner"])) if must_mask else row["s_owner"]
+                r_acc = mask_account_number(str(row["r_acc"])) if must_mask else row["r_acc"]
+                r_owner = mask_name(str(row["r_owner"])) if must_mask else row["r_owner"]
                 alert_tuple = (
                     row["id"],
                     row["rule_name"],
@@ -779,15 +797,22 @@ async def preview_sar_xml(
                     row["amount"],
                     row["currency"],
                     row["timestamp"],
-                    row["s_acc"],
-                    row["s_owner"],
-                    row["r_acc"],
-                    row["r_owner"],
+                    s_acc,
+                    s_owner,
+                    r_acc,
+                    r_owner,
                 )
+        except HTTPException:
+            raise
         except Exception as e:  # noqa: BLE001
             logger.debug("Alert lookup for XML preview fallback to payload values: %s", e)
 
     if not alert_tuple:
+        s_name = payload.sender_name or "UNKNOWN"
+        r_name = payload.receiver_name or "UNKNOWN"
+        if must_mask:
+            s_name = mask_name(s_name) if s_name != "UNKNOWN" else s_name
+            r_name = mask_name(r_name) if r_name != "UNKNOWN" else r_name
         alert_tuple = (
             payload.alert_id or str(uuid.uuid4()),
             "SUSPICIOUS_ACTIVITY",
@@ -797,9 +822,9 @@ async def preview_sar_xml(
             payload.currency or "USD",
             datetime.now(UTC),
             "UNKNOWN",
-            payload.sender_name or "UNKNOWN",
+            s_name,
             "UNKNOWN",
-            payload.receiver_name or "UNKNOWN",
+            r_name,
         )
 
     if payload.format.upper() == "GOAML":

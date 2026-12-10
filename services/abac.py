@@ -315,3 +315,66 @@ async def enforce_ethical_wall(
                     "message": "Access restricted: This record involves a protected VIP or employee-insider entity (MLRO clearance required).",
                 },
             )
+
+
+async def enforce_resource_ethical_wall(
+    current_user: Mapping[str, Any],
+    *,
+    tenant_id: str,
+    resource_type: str,
+    resource_id: str,
+    conn_factory: Any = None,
+) -> None:
+    """
+    Resolves linked account UUIDs for a CASE or ALERT and enforces the ABAC ethical wall.
+    """
+    from database.postgres import get_async_db_read_conn
+
+    try:
+        res_uuid = uuid.UUID(str(resource_id))
+    except ValueError:
+        return
+
+    factory = conn_factory or get_async_db_read_conn
+    res_upper = str(resource_type or "").upper()
+    try:
+        async with factory(tenant_id=str(tenant_id)) as conn:
+            account_ids: list[uuid.UUID | str | None] = []
+            if res_upper == "CASE":
+                row = await conn.fetchrow(
+                    "SELECT subject_account_id FROM cases WHERE id = $1;",
+                    res_uuid,
+                )
+                if row and not _is_mock_row(row) and (isinstance(row, dict) or hasattr(row, "keys")):
+                    if row.get("subject_account_id"):
+                        account_ids.append(row["subject_account_id"])
+            elif res_upper == "ALERT":
+                row = await conn.fetchrow(
+                    """
+                    SELECT t.sender_account_id, t.receiver_account_id
+                    FROM alerts a
+                    LEFT JOIN transactions t ON a.transaction_id = t.id
+                    WHERE a.id = $1;
+                    """,
+                    res_uuid,
+                )
+                if row and not _is_mock_row(row) and (isinstance(row, dict) or hasattr(row, "keys")):
+                    account_ids.extend([row.get("sender_account_id"), row.get("receiver_account_id")])
+            if account_ids:
+                await enforce_ethical_wall(
+                    conn,
+                    current_user,
+                    account_ids,
+                    resource_type=res_upper,
+                    resource_id=str(res_uuid),
+                )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        if getattr(settings, "is_hardened", settings.is_production):
+            logger.error("Resource ethical-wall check failed (fail-closed): %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to verify entity sensitivity policy; please retry.",
+            ) from exc
+        logger.debug("Optional resource ethical-wall lookup skipped: %s", exc)

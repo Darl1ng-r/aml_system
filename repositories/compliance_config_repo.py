@@ -192,8 +192,21 @@ async def claim_str_batch_for_transmission_repo(
       - `(None, None)`         : Batch not found (`404`).
       - `(None, existing_st)`  : Already transmitting/filed (`409`).
     """
+    from database.postgres import maybe_transaction
+
     factory = conn_factory or get_async_db_conn
-    async with factory(tenant_id=tenant_id) as conn:
+    async with factory(tenant_id=tenant_id) as conn, maybe_transaction(conn):
+        already_filed = await conn.fetchval(
+            """
+            SELECT COUNT(*) FROM alerts
+            WHERE str_batch_id = $1 AND tenant_id = $2::uuid AND fincen_tracking_id IS NOT NULL;
+            """,
+            batch_id,
+            str(tenant_id),
+        )
+        if isinstance(already_filed, int) and not isinstance(already_filed, bool) and already_filed > 0:
+            return None, "CROSS_CHANNEL_CONFLICT"
+
         claimed = await conn.fetchrow(
             """
             UPDATE str_batches

@@ -88,6 +88,7 @@ def init_error_tracking(
             traces_sample_rate=sample_rate,
             send_default_pii=False,
             before_send=_before_send_with_fingerprint,
+            before_send_transaction=sentry_before_send_scrubber,
             before_breadcrumb=sentry_before_breadcrumb_scrubber,
         )
         sentry_sdk.set_tag("service", service_name)

@@ -60,7 +60,7 @@ async def check_preflight_alert_tx(
 ) -> bool:
     existing = await conn.fetchrow(
         """
-        SELECT id, fincen_tracking_id, fincen_filing_status, fincen_submitted_at
+        SELECT id, fincen_tracking_id, fincen_filing_status, fincen_submitted_at, str_batch_id
         FROM alerts
         WHERE id = $1
         FOR UPDATE;
@@ -76,6 +76,14 @@ async def check_preflight_alert_tx(
     )
     if is_mismatched:
         return True
+
+    str_batch_id = extract_row_field(existing, "str_batch_id")
+    if isinstance(str_batch_id, str) and str_batch_id.strip():
+        await clear_idemp_fn(idemp_key, tenant_id=str(tenant_id) if tenant_id else None)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Alert is already sealed in STR batch {str_batch_id}; cross-channel duplicate FinCEN filing blocked.",
+        )
 
     filing_status = str(extract_row_field(existing, "fincen_filing_status") or "").upper()
     if filing_status == "FILING_PENDING":
@@ -109,7 +117,7 @@ async def validate_maker_checker_tx(
             d_uuid = uuid.UUID(str(payload.draft_id))
             draft = await conn.fetchrow(
                 """
-                SELECT id, alert_id, status, drafted_by, reviewed_by, reviewed_by_username, xml_payload
+                SELECT id, alert_id, status, drafted_by, last_modified_by, reviewed_by, reviewed_by_username, xml_payload
                 FROM sar_drafts
                 WHERE id = $1 AND ($2::text IS NULL OR tenant_id = $2::uuid)
                 FOR UPDATE;
@@ -124,7 +132,7 @@ async def validate_maker_checker_tx(
     else:
         draft = await conn.fetchrow(
             """
-            SELECT id, alert_id, status, drafted_by, reviewed_by, reviewed_by_username, xml_payload
+            SELECT id, alert_id, status, drafted_by, last_modified_by, reviewed_by, reviewed_by_username, xml_payload
             FROM sar_drafts
             WHERE alert_id = $1 AND status = 'APPROVED'
               AND ($2::text IS NULL OR tenant_id = $2::uuid)
@@ -161,9 +169,11 @@ async def validate_maker_checker_tx(
         )
     caller_role = current_user.get("role", "")
     drafted_by = extract_row_field(draft, "drafted_by")
+    last_mod_by = extract_row_field(draft, "last_modified_by")
     reviewed_by = extract_row_field(draft, "reviewed_by")
     is_same_author = bool(drafted_by and str(drafted_by) == str(reviewed_by))
-    if is_same_author:
+    is_same_editor = bool(last_mod_by and str(last_mod_by) == str(reviewed_by))
+    if is_same_author or is_same_editor:
         from config import settings
 
         break_glass_allowed = bool(getattr(settings, "allow_sar_break_glass", False))
@@ -171,7 +181,7 @@ async def validate_maker_checker_tx(
         if not (break_glass_allowed and caller_role == "SUPER_ADMIN" and len(break_glass_reason) >= 20):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Segregation of Duties Violation: Filer cannot be both the author and the sole approver of the SAR draft.",
+                detail="Segregation of Duties Violation: Filer/approver cannot be both an author/editor and the sole approver of the SAR draft.",
             )
         await record_audit_event_tx(
             conn=conn,
@@ -186,7 +196,12 @@ async def validate_maker_checker_tx(
         )
 
     approved_xml = extract_row_field(draft, "xml_payload")
-    if isinstance(approved_xml, str) and approved_xml.strip() and payload.sar_xml:
+    if not (isinstance(approved_xml, str) and approved_xml.strip()):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Integrity Violation: Approved SAR draft lacks an immutable MLRO-reviewed XML payload.",
+        )
+    if payload.sar_xml:
         norm_approved = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufeff]", "", approved_xml).strip()
         if payload.sar_xml.strip() != norm_approved:
             raise HTTPException(
@@ -255,22 +270,49 @@ async def mark_alert_filing_failed_repo(
     *,
     alert_uuid: uuid.UUID,
     tenant_id: Any,
+    draft_id: str | uuid.UUID | None = None,
     conn_factory: Any = None,
 ) -> None:
     factory = conn_factory or get_async_db_conn
-    async with factory(tenant_id=tenant_id) as conn:
-        await conn.execute(
-            "UPDATE alerts SET fincen_filing_status = 'FAILED' WHERE id = $1;",
-            alert_uuid,
-        )
-        # Release any draft held in FILING_PENDING back to APPROVED on transient transport failure
+    draft_uuid: uuid.UUID | None = None
+    if draft_id is not None:
         try:
+            draft_uuid = draft_id if isinstance(draft_id, uuid.UUID) else uuid.UUID(str(draft_id))
+        except ValueError:
+            draft_uuid = None
+
+    async with factory(tenant_id=tenant_id) as conn:
+        tx_factory = getattr(conn, "transaction", None)
+        use_tx = callable(tx_factory) and not inspect.iscoroutinefunction(tx_factory)
+        if use_tx:
+            async with tx_factory():
+                await conn.execute(
+                    "UPDATE alerts SET fincen_filing_status = 'FAILED' WHERE id = $1;",
+                    alert_uuid,
+                )
+                if draft_uuid is not None:
+                    await conn.execute(
+                        "UPDATE sar_drafts SET status = 'APPROVED', updated_at = NOW() WHERE id = $1 AND status = 'FILING_PENDING';",
+                        draft_uuid,
+                    )
+                await conn.execute(
+                    "UPDATE sar_drafts SET status = 'APPROVED', updated_at = NOW() WHERE alert_id = $1 AND status = 'FILING_PENDING';",
+                    alert_uuid,
+                )
+        else:
+            await conn.execute(
+                "UPDATE alerts SET fincen_filing_status = 'FAILED' WHERE id = $1;",
+                alert_uuid,
+            )
+            if draft_uuid is not None:
+                await conn.execute(
+                    "UPDATE sar_drafts SET status = 'APPROVED', updated_at = NOW() WHERE id = $1 AND status = 'FILING_PENDING';",
+                    draft_uuid,
+                )
             await conn.execute(
                 "UPDATE sar_drafts SET status = 'APPROVED', updated_at = NOW() WHERE alert_id = $1 AND status = 'FILING_PENDING';",
                 alert_uuid,
             )
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("SAR draft FILING_PENDING rollback skipped: %s", exc)
 
 
 async def fetch_draft_xml_fallback_repo(
@@ -586,6 +628,27 @@ async def review_sar_draft_atomic(
         is_missing_author = drafted_by_val is None or str(drafted_by_val).strip() == ""
         is_self_author = bool(drafted_by_val and str(drafted_by_val) == caller_id)
         is_self_editor = bool(last_mod_val and str(last_mod_val) == caller_id)
+        if action == "APPROVE" and caller_id and not (is_missing_author or is_self_author or is_self_editor):
+            # Also inspect immutable audit_log so an intermediate trivial edit cannot wash out an MLRO's earlier substantive edit
+            try:
+                prior_edits = await conn.fetchval(
+                    """
+                    SELECT COUNT(*) FROM audit_log
+                    WHERE tenant_id = $1::uuid
+                      AND resource_type = 'SAR_DRAFT'
+                      AND resource_id = $2
+                      AND action = 'SAR_DRAFT_UPDATED'
+                      AND actor_id = $3
+                      AND COALESCE((after_state->>'substantive_edit')::boolean, TRUE) = TRUE;
+                    """,
+                    str(tenant_id),
+                    str(draft_uuid),
+                    caller_id,
+                )
+                if isinstance(prior_edits, int) and prior_edits > 0:
+                    is_self_editor = True
+            except Exception as hist_err:  # noqa: BLE001
+                logger.debug("SAR draft historical editor check skipped on mock/legacy DB: %s", hist_err)
         if action == "APPROVE" and (is_missing_author or is_self_author or is_self_editor):
             from config import settings
 
@@ -634,6 +697,13 @@ async def review_sar_draft_atomic(
                 )
             except Exception as notif_err:  # noqa: BLE001
                 logger.warning("Break-glass MLRO notification skipped: %s", notif_err)
+        if action == "APPROVE":
+            draft_xml = extract_row_field(draft, "xml_payload")
+            if not (isinstance(draft_xml, str) and draft_xml.strip()):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="SAR draft must contain a non-empty XML payload before MLRO approval (four-eyes integrity requirement).",
+                )
         user_uuid = None
         if caller_id:
             try:
@@ -781,7 +851,23 @@ async def update_sar_draft_atomic(
         )
         if current_user is not None:
             try:
-                async with conn.transaction():
+                tx_factory = getattr(conn, "transaction", None)
+                if callable(tx_factory) and not inspect.iscoroutinefunction(tx_factory):
+                    async with tx_factory():
+                        await record_audit_event_tx(
+                            conn=conn,
+                            action="SAR_DRAFT_UPDATED",
+                            actor_id=str(current_user.get("id") or "system"),
+                            actor_role=str(current_user.get("role") or "ANALYST"),
+                            actor_username=current_user.get("username"),
+                            resource_type="SAR_DRAFT",
+                            resource_id=str(draft_uuid),
+                            tenant_id=str(tenant_id),
+                            before_state={"status": str(draft["status"])},
+                            after_state={"status": str(new_status), "substantive_edit": substantive_edit, "xml_changed": xml_changed},
+                            details={"last_modified_by": str(editor_uuid) if (substantive_edit and editor_uuid) else None},
+                        )
+                else:
                     await record_audit_event_tx(
                         conn=conn,
                         action="SAR_DRAFT_UPDATED",
@@ -795,8 +881,15 @@ async def update_sar_draft_atomic(
                         after_state={"status": str(new_status), "substantive_edit": substantive_edit, "xml_changed": xml_changed},
                         details={"last_modified_by": str(editor_uuid) if (substantive_edit and editor_uuid) else None},
                     )
-            except Exception as audit_err:  # noqa: BLE001
-                logger.debug("SAR draft update audit write skipped on mock DB: %s", audit_err)
+            except Exception as audit_err:
+                from config import settings as _fincen_cfg
+
+                if getattr(_fincen_cfg, "is_hardened", _fincen_cfg.is_production):
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Mandatory WORM audit logging failed for SAR draft update.",
+                    ) from audit_err
+                logger.warning("SAR draft update audit write failed in non-hardened env: %s", audit_err)
         new_etag = build_entity_etag("sar-draft", draft_uuid, updated_ts or draft["created_at"], new_status)
 
     return {

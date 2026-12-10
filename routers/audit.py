@@ -168,9 +168,7 @@ async def verify_audit_hash_chain(
                 "verified_at": datetime.now(UTC).isoformat(),
             }
 
-        truncated = len(rows) > 5000
-        if truncated:
-            rows = rows[:5000]
+        truncated = len(rows) >= 500_000
 
         from observability.prometheus import set_audit_chain_valid
         from services.audit import (
@@ -556,7 +554,16 @@ async def export_signed_examiner_packet(
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid case ID.")
 
+    from services.abac import enforce_resource_ethical_wall
+
     tenant_id = enforce_tenant_data_scope(current_user)
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="CASE",
+        resource_id=str(case_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
     if async_mode:
         from fastapi.responses import JSONResponse
 
@@ -587,6 +594,7 @@ async def export_signed_examiner_packet(
             tenant_id=tenant_id,
             case_uuid=case_uuid,
             generated_by=current_user.get("username", "mlro"),
+            caller_role=str(current_user.get("role") or ""),
             build_packet_fn=build_signed_examiner_packet,
             read_conn_factory=get_async_db_read_conn,
         )

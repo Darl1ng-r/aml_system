@@ -122,9 +122,13 @@ class FinCENEfilingClient:
             )
         return transport
 
-    def generate_signature(self, payload_bytes: bytes) -> str:
+    def generate_signature(self, payload_bytes: bytes, *, require_key: bool = False) -> str:
         """Computes HMAC-SHA256 signature for electronic transmission validation."""
-        file_password = _get_fincen_secret("file_password", "FINCEN_FILE_PASSWORD", "")
+        file_password = (_get_fincen_secret("file_password", "FINCEN_FILE_PASSWORD", "") or "").strip()
+        if require_key and not file_password:
+            raise RuntimeError(
+                "CRITICAL (MED-05): FINCEN_FILE_PASSWORD must be configured before signing live regulatory filings."
+            )
         secret = file_password.encode("utf-8")
         return hmac.new(secret, payload_bytes, digestmod=hashlib.sha256).hexdigest()
 
@@ -225,7 +229,7 @@ class FinCENEfilingClient:
         transport_mode = self._resolve_transport_mode()
 
         payload_bytes = sar_xml.encode("utf-8")
-        signature = self.generate_signature(payload_bytes)
+        signature = self.generate_signature(payload_bytes, require_key=(transport_mode != "sandbox"))
         tracking_id = f"BSA-{datetime.now(UTC).strftime('%Y')}-{uuid.uuid4().hex[:10].upper()}"
 
         if transport_mode == "sandbox":
@@ -246,6 +250,8 @@ class FinCENEfilingClient:
 
         if httpx is None:
             raise RuntimeError("httpx module is required for production FinCEN HTTP calls.")
+        if getattr(settings, "is_hardened", settings.is_production) and not str(self.api_url).strip().lower().startswith("https://"):
+            raise RuntimeError("CRITICAL (MED-05): FinCEN REST api_url must use https:// in hardened environments.")
 
         headers = {
             "Content-Type": "application/xml",

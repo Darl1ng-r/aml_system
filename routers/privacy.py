@@ -185,6 +185,8 @@ async def create_legal_hold(
             reference_number=payload.reference_number,
             reason=payload.reason,
             username=current_user.get("username", "mlro"),
+            actor_id=str(current_user.get("id") or ""),
+            actor_role=str(current_user.get("role") or "MLRO"),
             conn_factory=get_async_db_conn,
         )
 
@@ -228,6 +230,9 @@ async def release_legal_hold(
     released = await release_legal_hold_repo(
         hold_uuid=hold_uuid,
         tenant_id=str(tenant_id),
+        actor_id=str(current_user.get("id") or ""),
+        actor_username=current_user.get("username", "mlro"),
+        actor_role=str(current_user.get("role") or "MLRO"),
         conn_factory=get_async_db_conn,
     )
     if not released:
@@ -251,6 +256,9 @@ async def execute_gdpr_erasure(
             account_number=payload.account_number,
             safe_reason=safe_reason,
             tenant_id=str(tenant_id),
+            actor_id=str(current_user.get("id") or ""),
+            actor_username=current_user.get("username", "mlro"),
+            actor_role=str(current_user.get("role") or "MLRO"),
             conn_factory=get_async_db_conn,
         )
         if res["already_erased"]:

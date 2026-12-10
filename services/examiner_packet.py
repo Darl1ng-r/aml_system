@@ -167,6 +167,7 @@ async def build_signed_examiner_packet(
     tenant_id: str | uuid.UUID,
     case_id: str | uuid.UUID,
     generated_by: str,
+    caller_role: str | None = None,
 ) -> tuple[bytes, dict[str, Any], str]:
     """
     Compiles a complete, RS256-signed regulator examiner ZIP packet for a case.
@@ -208,6 +209,7 @@ async def build_signed_examiner_packet(
                fincen_tracking_id, statutory_deadline_at, xsd_validated, created_at
         FROM sar_drafts
         WHERE case_id = $1
+           OR alert_id IN (SELECT alert_id FROM case_alerts WHERE case_id = $1)
         ORDER BY created_at DESC;
         """,
         case_uuid,
@@ -271,6 +273,16 @@ async def build_signed_examiner_packet(
     evidence = _norm(ev_rows)
     notes = _norm(note_rows)
     audits = _norm(audit_rows)
+
+    from services.masking import MASKED_ROLES, mask_pii_data
+
+    if caller_role and str(caller_role).upper() in MASKED_ROLES:
+        case_dict = mask_pii_data(case_dict, role=caller_role)
+        alerts = mask_pii_data(alerts, role=caller_role)
+        txs = mask_pii_data(txs, role=caller_role)
+        sars = mask_pii_data(sars, role=caller_role)
+        notes = mask_pii_data(notes, role=caller_role)
+        audits = mask_pii_data(audits, role=caller_role)
 
     generated_at = datetime.now(UTC).isoformat()
 

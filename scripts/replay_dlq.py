@@ -76,11 +76,11 @@ async def replay_dlq_messages(
     from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 
     from config import KAFKA_BOOTSTRAP_SERVERS
-    from services.redpanda import get_kafka_security_kwargs
+    from services.redpanda import build_kafka_security_kwargs
 
     src, dst = validate_replay_pair(dlq_topic, target_topic)
     limit = max(1, min(10_000, int(max_messages)))
-    sec_kwargs = get_kafka_security_kwargs()
+    sec_kwargs = build_kafka_security_kwargs()
 
     consumer = AIOKafkaConsumer(
         src,

@@ -223,6 +223,26 @@ async def submit_public_rfi_atomic(
 ) -> dict[str, Any]:
     factory = conn_factory or get_async_db_conn
 
+    # HIGH-13: Pre-validate RFI token status & expiry BEFORE reading up to 25 MB,
+    # running ClamAV/Pillow, or writing objects to WORM storage.
+    async with factory(tenant_id=tenant_id) as pre_conn:
+        pre_rfi = await pre_conn.fetchrow(
+            "SELECT id, status, expires_at FROM rfi_requests WHERE token_hash = $1;",
+            token_hash,
+        )
+        if pre_rfi is None:
+            raise HTTPException(status_code=404, detail="RFI link not found or invalid.")
+        pre_status = str(pre_rfi.get("status") or "").upper() if hasattr(pre_rfi, "get") else ""
+        if pre_status == "SUBMITTED":
+            raise HTTPException(status_code=410, detail="This RFI has already been submitted.")
+        if pre_status not in ("SENT", "OPEN", ""):
+            raise HTTPException(status_code=410, detail=f"This RFI is no longer accepting submissions (status={pre_status}).")
+        pre_exp = pre_rfi.get("expires_at") if hasattr(pre_rfi, "get") else None
+        if isinstance(pre_exp, datetime):
+            exp_utc = pre_exp.replace(tzinfo=UTC) if pre_exp.tzinfo is None else pre_exp.astimezone(UTC)
+            if exp_utc < datetime.now(UTC):
+                raise HTTPException(status_code=410, detail="This RFI link has expired.")
+
     # Audit H-6: Stream, validate, malware-scan, and upload any external 25 MB attachment
     # OUTSIDE the `FOR UPDATE` PostgreSQL transaction so slow external uploads cannot
     # pin a DB pool connection or row lock.

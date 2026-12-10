@@ -360,6 +360,15 @@ async def verify_api_key(raw_key: str) -> dict[str, Any] | None:
 
             resolved_tenant_id = str(row["tenant_id"])
 
+            # Enforce tenant lifecycle status (suspended/offboarded tenants cannot authenticate M2M keys)
+            t_status = await conn.fetchval(
+                "SELECT status FROM tenants WHERE id = $1::uuid;",
+                resolved_tenant_id,
+            )
+            if isinstance(t_status, str) and t_status.strip().upper() in ("SUSPENDED", "OFFBOARDED"):
+                logger.warning("API key rejected: tenant %s is %s.", resolved_tenant_id, t_status)
+                return None
+
             # Update last_used_at inside a tenant-scoped connection
             try:
                 async with get_async_db_conn(tenant_id=resolved_tenant_id) as wconn:

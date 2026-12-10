@@ -137,16 +137,28 @@ async def create_sso_provider(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+    caller_role = str(current_user.get("role") or "").upper()
     default_role = payload.default_role.upper().strip()
     if default_role not in ALLOWED_SSO_ROLES:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid default_role '{default_role}'. Allowed: {sorted(ALLOWED_SSO_ROLES)}",
         )
+    if default_role == "MLRO" and caller_role != "SUPER_ADMIN":
+        raise HTTPException(
+            status_code=403,
+            detail="Only SUPER_ADMIN can map SSO default_role to MLRO (BSA Separation of Duties).",
+        )
 
     for grp, role in payload.group_role_mapping.items():
-        if str(role).upper().strip() not in ALLOWED_SSO_ROLES:
+        norm_role = str(role).upper().strip()
+        if norm_role not in ALLOWED_SSO_ROLES:
             raise HTTPException(status_code=400, detail=f"Invalid mapped role '{role}' for group '{grp}'.")
+        if norm_role == "MLRO" and caller_role != "SUPER_ADMIN":
+            raise HTTPException(
+                status_code=403,
+                detail=f"Only SUPER_ADMIN can map SSO group '{grp}' to MLRO (BSA Separation of Duties).",
+            )
 
     enc_secret = (
         encrypt_pii(
@@ -218,10 +230,14 @@ async def _load_provider_for_login(provider_id: str, tenant_id: str) -> dict:
         p_uuid = uuid.UUID(provider_id)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid SSO provider ID.")
+    try:
+        valid_tid = str(uuid.UUID(str(tenant_id)))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid tenant_id format.")
 
     provider = await fetch_enabled_sso_provider_repo(
         p_uuid=p_uuid,
-        tenant_id=tenant_id,
+        tenant_id=valid_tid,
         read_conn_factory=get_async_db_read_conn,
     )
     if not provider:
@@ -483,8 +499,13 @@ async def sso_callback(
 
     from datetime import UTC, datetime
 
-    from routers.auth import _register_user_session_safe, _revoke_existing_request_cookies
+    from routers.auth import (
+        _register_user_session_safe,
+        _revoke_existing_request_cookies,
+        _sync_token_version_redis,
+    )
 
+    await _sync_token_version_redis(user_id, token_version)
     await _revoke_existing_request_cookies(request)
     family_id = f"fam_{uuid.uuid4().hex}"
     auth_time_dt = datetime.now(UTC)

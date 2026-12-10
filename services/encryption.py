@@ -241,6 +241,15 @@ def decrypt_pii_envelope(
     if len(parts) != 3:
         raise DecryptionError("Malformed enc:v3 envelope payload.")
     provider_name, wrapped_b64, body_b64 = parts
+    allowed_kms_providers = {"local", "vault", "aws_kms", "gcp_kms"}
+    if provider_name not in allowed_kms_providers:
+        raise DecryptionError("Unsupported KMS provider in enc:v3 envelope payload.")
+    if (
+        getattr(settings, "is_hardened", settings.is_production)
+        and provider_name == "local"
+        and str(getattr(settings, "kms_provider", "local") or "local").strip().lower() != "local"
+    ):
+        raise DecryptionError("Downgrade to local KMS provider rejected in hardened environment.")
     try:
         wrapped_dek = base64.b64decode(wrapped_b64.encode("ascii"), validate=True)
         raw = base64.b64decode(body_b64.encode("ascii"), validate=True)

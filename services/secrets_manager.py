@@ -374,8 +374,8 @@ def decode_jwt_with_rotation(
                 aud_list = tok_aud if isinstance(tok_aud, list) else [tok_aud]
                 if expected_aud not in aud_list:
                     raise jwt.InvalidAudienceError("Invalid JWT audience.")
-            if settings.is_production and (tok_iss != expected_iss or tok_aud is None):
-                raise jwt.InvalidTokenError("Missing mandatory JWT issuer or audience claim in production.")
+            if getattr(settings, "is_hardened", settings.is_production) and (tok_iss != expected_iss or tok_aud is None):
+                raise jwt.InvalidTokenError("Missing mandatory JWT issuer or audience claim in hardened environment.")
             return payload
         except (jwt.InvalidIssuerError, jwt.InvalidAudienceError, jwt.ExpiredSignatureError):
             raise

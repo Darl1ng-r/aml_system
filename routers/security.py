@@ -204,7 +204,7 @@ async def get_security_posture(
 
 @router.get("/ip-blocklist", summary="List Active Dynamic IP Bans")
 async def get_ip_blocklist(
-    current_user: dict = Depends(RoleChecker(["ADMIN", "SUPER_ADMIN"])),
+    current_user: dict = Depends(RoleChecker(["SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ) -> dict[str, Any]:
     enforce_tenant_data_scope(current_user)
@@ -215,9 +215,12 @@ async def get_ip_blocklist(
 @router.post("/ip-blocklist", status_code=status.HTTP_201_CREATED, summary="Temporarily Block a Client IP")
 async def add_ip_to_blocklist(
     payload: IPBlockRequest,
-    current_user: dict = Depends(RoleChecker(["ADMIN", "SUPER_ADMIN"])),
+    current_user: dict = Depends(RoleChecker(["SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ) -> dict[str, Any]:
+    from services.abac import enforce_step_up_auth
+
+    await enforce_step_up_auth(current_user)
     tenant_id = enforce_tenant_data_scope(current_user)
     try:
         normalized_ip = str(ipaddress.ip_address(payload.ip.strip()))
@@ -252,9 +255,12 @@ async def add_ip_to_blocklist(
 @router.delete("/ip-blocklist/{ip}", summary="Remove a Dynamic IP Ban")
 async def remove_ip_from_blocklist(
     ip: str,
-    current_user: dict = Depends(RoleChecker(["ADMIN", "SUPER_ADMIN"])),
+    current_user: dict = Depends(RoleChecker(["SUPER_ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ) -> dict[str, Any]:
+    from services.abac import enforce_step_up_auth
+
+    await enforce_step_up_auth(current_user)
     tenant_id = enforce_tenant_data_scope(current_user)
     try:
         normalized_ip = str(ipaddress.ip_address(ip.strip()))
