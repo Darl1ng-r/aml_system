@@ -76,9 +76,10 @@ rules:
   - id: aml-no-unsafe-yaml-load
     languages: [python]
     severity: ERROR
-    pattern-not: yaml.load($X, Loader=yaml.SafeLoader)
-    pattern-not: yaml.load($X, Loader=yaml.CSafeLoader)
-    pattern: yaml.load(...)
+    patterns:
+      - pattern: yaml.load(...)
+      - pattern-not: yaml.load($X, Loader=yaml.SafeLoader)
+      - pattern-not: yaml.load($X, Loader=yaml.CSafeLoader)
     message: >-
       Unsafe yaml.load() allows arbitrary Python object deserialization. Use yaml.safe_load().
     metadata:
