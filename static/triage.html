@@ -1,0 +1,1551 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="AML Sentinel — Tier 1 & Tier 2 Alert Triage Inbox & Investigation Stream">
+  <title>Alert Triage Inbox — AML Sentinel</title>
+
+  <link rel="stylesheet" href="/static/fonts/fonts.css?v=20261129">
+
+  <!-- Core Stylesheet with Cache Busting -->
+  <!-- @SENTINEL_HEAD_ASSETS -->
+
+  <!-- Shared API Client (CSRF + HttpOnly Cookies + Logout) -->
+<!-- Lucide Icon Library -->
+  <script src="/static/lucide.min.js" defer></script>
+
+  <style>
+    /* Triage Specific Theme Extensions */
+    .triage-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      background: var(--canvas);
+      overflow: hidden;
+      font-family: var(--font-ui);
+    }
+
+    .triage-nav {
+      position: relative;
+      z-index: 1200;
+      background: var(--sidebar);
+      color: var(--sidebar-text-bright);
+      padding: 10px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--sidebar-line);
+      flex-shrink: 0;
+    }
+
+    .nav-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      font-size: 15px;
+    }
+
+    .nav-brand .shield-badge {
+      background: rgba(245, 166, 35, 0.16);
+      color: #F5A623;
+      border: 1px solid rgba(245, 166, 35, 0.35);
+      padding: 4px 9px;
+      border-radius: 9999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .nav-link-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--sidebar-text);
+      padding: 6px 14px;
+      border-radius: var(--r-md);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: all var(--dur-f) ease;
+      text-decoration: none;
+    }
+
+    .nav-link-btn:hover {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--sidebar-text-bright);
+    }
+
+    .nav-link-btn.active {
+      background: #FFFFFF;
+      color: #141517;
+      font-weight: 600;
+      border-color: #FFFFFF;
+    }
+
+    .triage-kpis {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+      padding: 16px 24px 0 24px;
+      flex-shrink: 0;
+    }
+
+    .kpi-card {
+      background: var(--panel);
+      border: 1px solid var(--panel-edge);
+      border-radius: var(--r-lg);
+      padding: 14px 18px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: transform var(--dur-f) ease;
+    }
+
+    .kpi-card:hover {
+      transform: translateY(-1px);
+    }
+
+    .kpi-val {
+      font-family: var(--font-data);
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .kpi-lbl {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-soft);
+      margin-top: 2px;
+    }
+
+    .triage-controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 24px;
+      gap: 16px;
+      flex-shrink: 0;
+    }
+
+    .filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      row-gap: 8px;
+      align-items: center;
+    }
+
+    .pill-btn {
+      padding: 5px 12px;
+      border-radius: var(--r-pill);
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+      border: 1px solid var(--panel-edge);
+      background: var(--panel);
+      color: var(--ink-soft);
+      cursor: pointer;
+      transition: all var(--dur-f) ease;
+    }
+
+    .pill-btn:hover {
+      background: var(--active-bg);
+      color: var(--ink);
+    }
+
+    .pill-btn.active {
+      background: var(--brand);
+      color: #fff;
+      border-color: var(--brand);
+    }
+
+    .pill-btn.danger.active {
+      background: var(--risk-high);
+      border-color: var(--risk-high);
+      color: #fff;
+    }
+
+    .search-box {
+      position: relative;
+      width: 320px;
+    }
+
+    .search-box input {
+      width: 100%;
+      padding: 7px 12px 7px 34px;
+      border-radius: var(--r-md);
+      border: 1px solid var(--panel-edge);
+      font-size: 13px;
+      background: var(--panel);
+      color: var(--ink);
+    }
+
+    .search-box i,
+    .search-box svg {
+      position: absolute;
+      left: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--ink-soft);
+      width: 15px;
+      height: 15px;
+      pointer-events: none;
+    }
+
+    .triage-body {
+      display: flex;
+      flex: 1;
+      padding: 0 24px 20px 24px;
+      gap: 16px;
+      overflow: hidden;
+    }
+
+    .table-container {
+      flex: 1;
+      background: var(--panel);
+      border: 1px solid var(--panel-edge);
+      border-radius: var(--r-lg);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.03);
+    }
+
+    .table-scroll {
+      flex: 1;
+      overflow-y: auto;
+    }
+
+    table.triage-table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 13px;
+    }
+
+    table.triage-table th {
+      background: #F8F6F1;
+      color: var(--ink-soft);
+      font-size: 11px;
+      text-transform: uppercase;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--panel-edge);
+      position: sticky;
+      top: 0;
+      z-index: 2;
+    }
+
+    table.triage-table td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--panel-edge);
+      color: var(--ink);
+      vertical-align: middle;
+    }
+
+    table.triage-table tr {
+      cursor: pointer;
+      transition: background var(--dur-f) ease;
+    }
+
+    table.triage-table tr:hover {
+      background: #F5F4F0;
+    }
+
+    table.triage-table tr.selected {
+      background: var(--active-bg);
+    }
+
+    .score-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: var(--r-pill);
+      font-family: var(--font-data);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .score-badge.critical {
+      background: var(--risk-high-bg);
+      color: var(--risk-high);
+      border: 1px solid rgba(193, 68, 59, 0.25);
+    }
+
+    .score-badge.high {
+      background: #FDF1E8;
+      color: #9A3412;
+      border: 1px solid rgba(154, 52, 18, 0.25);
+    }
+
+    .score-badge.med {
+      background: var(--risk-med-bg);
+      color: var(--risk-med);
+      border: 1px solid rgba(201, 138, 46, 0.25);
+    }
+
+    .score-badge.low {
+      background: var(--risk-low-bg);
+      color: var(--risk-low);
+      border: 1px solid rgba(76, 122, 94, 0.25);
+    }
+
+    .rule-tag {
+      font-family: var(--font-data);
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: var(--r-sm);
+      background: #EFEFED;
+      color: var(--ink-soft);
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    /* Quick Triage Slide-over Drawer (collapsed until a row is selected) */
+    .drawer {
+      width: 440px;
+      flex-shrink: 0;
+      background: var(--panel);
+      border: 1px solid var(--panel-edge);
+      border-radius: var(--r-lg);
+      display: none;
+      flex-direction: column;
+      box-shadow: -4px 0 16px rgba(0,0,0,0.06);
+      transition: transform var(--dur-f) ease;
+    }
+    .drawer.open {
+      display: flex;
+    }
+
+    .drawer-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--panel-edge);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #F5F4F0;
+    }
+
+    .drawer-content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .lock-banner {
+      background: #FFFBEB;
+      border: 1px solid #FDE68A;
+      color: #92400E;
+      padding: 10px 12px;
+      border-radius: var(--r-md);
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .lock-banner.locked-by-other {
+      background: #FEF2F2;
+      border-color: #FECACA;
+      color: #991B1B;
+    }
+
+    .drawer-section {
+      border: 1px solid var(--panel-edge);
+      border-radius: var(--r-md);
+      padding: 12px 14px;
+      background: #FFFFFF;
+    }
+
+    .section-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-soft);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .info-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px 12px;
+      font-size: 12px;
+    }
+
+    .info-label {
+      color: var(--ink-soft);
+    }
+
+    .info-value {
+      font-weight: 600;
+      color: var(--ink);
+      font-family: var(--font-data);
+    }
+
+    .drawer-actions {
+      padding: 16px 20px;
+      border-top: 1px solid var(--panel-edge);
+      background: #F5F4F0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .btn-action {
+      padding: 8px 16px;
+      border-radius: var(--r-md);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border: 1px solid transparent;
+      transition: all var(--dur-f) ease;
+    }
+
+    .btn-claim {
+      background: var(--brand);
+      color: #fff;
+    }
+    .btn-claim:hover { background: var(--brand-dark); }
+
+    .btn-escalate {
+      background: #B45309;
+      color: #fff;
+    }
+    .btn-escalate:hover { background: #92400E; }
+
+    .btn-dismiss {
+      background: transparent;
+      border: 1px solid var(--panel-edge);
+      color: var(--ink);
+    }
+    .btn-dismiss:hover { background: #EFEFED; }
+
+    .btn-case {
+      background: #141517;
+      color: #fff;
+    }
+    .btn-case:hover { background: rgba(255,255,255,0.10); }
+
+    @keyframes pulseSkeleton {
+      0% { opacity: 0.45; }
+      50% { opacity: 0.85; }
+      100% { opacity: 0.45; }
+    }
+    .skeleton-box {
+      display: inline-block;
+      height: 14px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.08);
+      animation: pulseSkeleton 1.4s ease-in-out infinite;
+    }
+    .triage-toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: #1e293b;
+      color: #f8fafc;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-size: 13px;
+      border: 1px solid rgba(255,255,255,0.15);
+      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+      z-index: 9999;
+      display: none;
+    }
+  </style>
+  <script src="/static/ui-dialogs.js?v=20261121-w4"></script>
+</head>
+
+<body>
+
+  <div class="triage-shell">
+
+    <!-- Top Navigation Bar -->
+    <!-- @SENTINEL_TOPBAR -->
+
+    <!-- KPI Metric Cards -->
+    <section class="triage-kpis">
+      <div class="kpi-card">
+        <div>
+          <div class="kpi-val" id="kpi-unresolved">--</div>
+          <div class="kpi-lbl">Unresolved Alerts</div>
+        </div>
+        <i data-lucide="alert-circle" style="color:var(--brand); width:28px; height:28px;"></i>
+      </div>
+      <div class="kpi-card">
+        <div>
+          <div class="kpi-val" id="kpi-critical" style="color:var(--risk-high);">--</div>
+          <div class="kpi-lbl">Critical / High Severity</div>
+        </div>
+        <i data-lucide="flame" style="color:var(--risk-high); width:28px; height:28px;"></i>
+      </div>
+      <div class="kpi-card">
+        <div>
+          <div class="kpi-val" id="kpi-escalated" style="color:#D97706;">--</div>
+          <div class="kpi-lbl">Escalated to Tier 2</div>
+        </div>
+        <i data-lucide="arrow-up-right" style="color:#D97706; width:28px; height:28px;"></i>
+      </div>
+      <div class="kpi-card">
+        <div>
+          <div class="kpi-val" id="kpi-triaged-today" style="color:var(--risk-low);">--</div>
+          <div class="kpi-lbl">Closed Today</div>
+        </div>
+        <i data-lucide="check-circle" style="color:var(--risk-low); width:28px; height:28px;"></i>
+      </div>
+    </section>
+
+    <!-- Controls & Filters -->
+    <div class="triage-controls">
+      <div class="filter-pills">
+        <span style="font-size:11px; font-weight:700; color:var(--ink-soft); margin-right:4px;">SEVERITY:</span>
+        <button type="button" class="pill-btn active" data-sev="ALL" onclick="setSeverityFilter('ALL', this)">All</button>
+        <button type="button" class="pill-btn danger" data-sev="CRITICAL" onclick="setSeverityFilter('CRITICAL', this)">Critical</button>
+        <button type="button" class="pill-btn" data-sev="HIGH" onclick="setSeverityFilter('HIGH', this)">High</button>
+        <button type="button" class="pill-btn" data-sev="MEDIUM" onclick="setSeverityFilter('MEDIUM', this)">Medium</button>
+        <button type="button" class="pill-btn" data-sev="LOW" onclick="setSeverityFilter('LOW', this)">Low</button>
+
+        <span style="font-size:11px; font-weight:700; color:var(--ink-soft); margin:0 4px 0 12px;">STATUS:</span>
+        <button type="button" class="pill-btn active" data-status="ACTIVE" onclick="setStatusFilter('ACTIVE', this)">Active</button>
+        <button type="button" class="pill-btn" data-status="NEW" onclick="setStatusFilter('NEW', this)">New</button>
+        <button type="button" class="pill-btn" data-status="IN_REVIEW" onclick="setStatusFilter('IN_REVIEW', this)">In Review</button>
+        <button type="button" class="pill-btn" data-status="ESCALATED" onclick="setStatusFilter('ESCALATED', this)">Escalated</button>
+
+        <span style="font-size:11px; font-weight:700; color:var(--ink-soft); margin:0 4px 0 12px;">VIEWS:</span>
+        <button type="button" class="pill-btn" id="preset-critical-unassigned" onclick="applyTriagePreset('CRITICAL_UNASSIGNED')">Critical Unassigned</button>
+        <button type="button" class="pill-btn" id="preset-entity-grouped" onclick="toggleEntityGroupedView(this)">Entity Grouped</button>
+      </div>
+
+      <div style="display:flex; align-items:center; gap:8px;">
+        <div class="search-box">
+          <i data-lucide="search"></i>
+          <input type="text" id="triage-search-input" aria-label="Search alerts by account, rule, or alert ID" placeholder="Search account, rule, alert ID..." oninput="handleSearch(this.value)">
+        </div>
+        <button class="btn-action btn-dismiss" onclick="fetchAlerts()" title="Refresh alerts list">
+          <i data-lucide="refresh-cw" style="width:14px; height:14px;"></i> Refresh
+        </button>
+      </div>
+    </div>
+
+    <!-- Main Content: Data Table & Quick Drawer -->
+    <div class="triage-body">
+
+      <!-- Alerts Table View -->
+      <section class="table-container">
+        <div class="table-scroll">
+          <table class="triage-table">
+            <thead>
+              <tr>
+                <th style="width: 32px;"><input type="checkbox" id="triage-select-all" aria-label="Select all visible alerts" onchange="toggleSelectAllAlerts(this.checked)"></th>
+                <th>Alert ID</th>
+                <th>Rule Fired</th>
+                <th>Subject / Account</th>
+                <th>Amount</th>
+                <th>Threat Level</th>
+                <th>AI Risk</th>
+                <th>Status</th>
+                <th>Assignee</th>
+                <th>Lock</th>
+                <th>Detected</th>
+              </tr>
+            </thead>
+            <tbody id="alerts-table-body">
+              <tr>
+                <td colspan="11" style="text-align:center; padding:40px; color:var(--ink-soft);">
+                  Loading alerts stream...
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Quick Triage Drawer (Right Side) -->
+      <aside class="drawer" id="quick-triage-drawer">
+        <div class="drawer-header">
+          <div>
+            <div style="font-weight:700; font-size:14px;" id="drawer-alert-id">Select an Alert</div>
+            <div style="font-size:11px; color:var(--ink-soft);" id="drawer-alert-crumb">Click any row to open quick triage</div>
+          </div>
+          <button style="background:none; border:none; cursor:pointer;" onclick="closeDrawer()">
+            <i data-lucide="x" style="width:16px; height:16px; color:var(--ink-soft);"></i>
+          </button>
+        </div>
+
+        <div class="drawer-content" id="drawer-content-area">
+          <div style="text-align:center; padding:40px 10px; color:var(--ink-soft);">
+            <i data-lucide="inbox" style="width:36px; height:36px; margin-bottom:8px; opacity:0.4;"></i>
+            <p>Select an alert from the table to inspect rule explanations, acquire pessimistic lease, and take triage action.</p>
+          </div>
+        </div>
+
+        <div class="drawer-actions" id="drawer-actions-panel" style="display:none;">
+          <button class="btn-action btn-claim" id="btn-claim-action" onclick="claimSelectedAlert()">
+            <i data-lucide="user-check" style="width:15px; height:15px;"></i> Claim Alert
+          </button>
+          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
+            <button class="btn-action btn-dismiss" onclick="dismissFalsePositive()">
+              <i data-lucide="check" style="width:14px; height:14px;"></i> False Positive
+            </button>
+            <button class="btn-action btn-escalate" onclick="escalateToL2()">
+              <i data-lucide="arrow-up-right" style="width:15px; height:15px;"></i> Escalate L2
+            </button>
+          </div>
+          <button class="btn-action btn-case" onclick="openCaseCockpit()">
+            <i data-lucide="external-link" style="width:15px; height:15px;"></i> Open in Investigation Cockpit
+          </button>
+        </div>
+      </aside>
+
+    </div>
+
+  </div>
+
+  <!-- Floating Bulk Triage Action Bar (P1-3) -->
+  <div id="triage-bulk-bar" style="display:none; position:fixed; bottom:20px; left:50%; transform:translateX(-50%); z-index:990; background:#141517; color:#FFFFFF; padding:10px 16px; border-radius:12px; box-shadow:0 16px 36px rgba(20,21,23,0.35); align-items:center; gap:10px; flex-wrap:wrap;">
+    <span id="triage-bulk-count" style="font-family:'JetBrains Mono',monospace; font-size:12px; font-weight:700; color:#F5A623;">0 selected</span>
+    <button type="button" class="pill-btn" style="background:#FFFFFF; color:#141517;" onclick="executeBulkTriageAction('CLAIM')">Claim Selected</button>
+    <button type="button" class="pill-btn" style="background:#F5A623; color:#141517; border-color:#F5A623;" onclick="executeBulkTriageAction('CORRELATE_CASE')">Correlate into Entity Case</button>
+    <button type="button" class="pill-btn" style="background:#3D1A1A; color:#FCA5A5; border-color:rgba(239,68,68,0.4);" onclick="executeBulkTriageAction('CLOSE_FALSE_POSITIVE')">Dismiss False Positives</button>
+    <button type="button" class="pill-btn" style="background:transparent; color:#CBD5E1; border-color:rgba(255,255,255,0.2);" onclick="clearBulkSelection()">Clear</button>
+  </div>
+
+  <!-- Client-Side Triage Logic -->
+  <script>
+    let allAlerts = [];
+    let currentSeverity = 'ALL';
+    let currentStatus = 'ACTIVE';
+    let entityGroupedMode = false;
+    let selectedAlertIds = new Set();
+    let selectedAlert = null;
+    let lockHeartbeatInterval = null;
+    let currentLockToken = null;
+
+    function syncFiltersToUrl() {
+      const params = new URLSearchParams(window.location.search);
+      if (currentSeverity && currentSeverity !== 'ALL') params.set('severity', currentSeverity); else params.delete('severity');
+      if (currentStatus && currentStatus !== 'ACTIVE') params.set('status', currentStatus); else params.delete('status');
+      const qVal = (document.getElementById('triage-search-input')?.value || '').trim();
+      if (qVal) params.set('search', qVal); else params.delete('search');
+      if (entityGroupedMode) params.set('group', 'entity'); else params.delete('group');
+      const qs = params.toString();
+      window.history.replaceState(null, '', qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
+    }
+
+    function hydrateFiltersFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('severity')) currentSeverity = params.get('severity').toUpperCase();
+      if (params.get('status')) currentStatus = params.get('status').toUpperCase();
+      if (params.get('search')) {
+        const inp = document.getElementById('triage-search-input');
+        if (inp) inp.value = params.get('search');
+      }
+      entityGroupedMode = params.get('group') === 'entity';
+      const grpBtn = document.getElementById('preset-entity-grouped');
+      if (grpBtn) grpBtn.classList.toggle('active', entityGroupedMode);
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      if (window.lucide) lucide.createIcons();
+      decodeUserRole();
+      hydrateFiltersFromUrl();
+      syncFilterButtonStates();
+      await fetchAlerts();
+      setupWebSocket();
+    });
+
+    function decodeUserRole() {
+      const username = localStorage.getItem('username') || 'Analyst';
+      const role = localStorage.getItem('role') || 'ANALYST';
+
+      const userChip = document.getElementById('user-chip');
+      if (userChip) {
+        userChip.innerText = `${username} (${role})`;
+      }
+
+      // Hide admin links if not ADMIN / SUPER_ADMIN
+      if (!['ADMIN', 'SUPER_ADMIN', 'TENANT_ADMIN'].includes(role)) {
+        const ruleNav = document.getElementById('nav-rule-builder');
+        const userNav = document.getElementById('nav-user-admin');
+        if (ruleNav) ruleNav.style.display = 'none';
+        if (userNav) userNav.style.display = 'none';
+      }
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('triage-toast');
+      if (!t) return;
+      t.innerText = msg;
+      t.style.display = 'block';
+      setTimeout(() => { t.style.display = 'none'; }, 3200);
+    }
+
+    function renderSkeletonTable() {
+      const tbody = document.getElementById('alerts-table-body');
+      if (!tbody) return;
+      tbody.innerHTML = new Array(6).fill(0).map(() => `
+        <tr>
+          <td><span class="skeleton-box" style="width:70px;"></span></td>
+          <td><span class="skeleton-box" style="width:140px;"></span></td>
+          <td><span class="skeleton-box" style="width:50px;"></span></td>
+          <td><span class="skeleton-box" style="width:40px;"></span></td>
+          <td><span class="skeleton-box" style="width:70px;"></span></td>
+          <td><span class="skeleton-box" style="width:90px;"></span></td>
+          <td><span class="skeleton-box" style="width:90px;"></span></td>
+          <td><span class="skeleton-box" style="width:70px;"></span></td>
+          <td><span class="skeleton-box" style="width:80px;"></span></td>
+          <td><span class="skeleton-box" style="width:40px;"></span></td>
+          <td><span class="skeleton-box" style="width:30px;"></span></td>
+        </tr>
+      `).join('');
+    }
+
+    async function fetchAlerts(force = false) {
+      try {
+        if (!allAlerts.length) renderSkeletonTable();
+        const data = window.SentinelQuery
+          ? await window.SentinelQuery.fetchJson(['alerts', 'triage'], '/api/v1/alerts?limit=100&fields=summary', {
+              abortKey: 'triage-list',
+              staleTime: 5000,
+              force: Boolean(force),
+            })
+          : await fetch('/api/v1/alerts?limit=100&fields=summary', {
+              headers: { 'X-CSRF-Protection': '1' },
+              credentials: 'include',
+            }).then((res) => {
+              if (!res.ok) throw new Error('Failed to load alerts');
+              return res.json();
+            });
+        const rawAlerts = Array.isArray(data) ? data : (data.alerts || []);
+        allAlerts = rawAlerts.map(a => ({
+          ...a,
+          id: a.id || a.alert_id,
+          alert_id: a.alert_id || a.id
+        }));
+        if (window.SentinelQuery) {
+          window.SentinelQuery.setQueryData(['alerts', 'triage'], allAlerts);
+        }
+        updateKPIs();
+        renderAlertsTable();
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        console.error('Fetch alerts error', err);
+        showToast('Error loading alerts: ' + (window.SentinelApi ? window.SentinelApi.formatError(err) : err.message));
+      }
+    }
+
+    if (window.SentinelQuery) {
+      window.SentinelQuery.onInvalidate(['alerts'], () => {
+        if (!document.hidden) void fetchAlerts(true);
+      });
+    }
+
+    function updateKPIs() {
+      const unresolved = allAlerts.filter(a => !['CLOSED_SAR', 'CLOSED_FALSE_POSITIVE', 'CLOSED'].includes(a.status)).length;
+      const critical = allAlerts.filter(a => ['CRITICAL', 'HIGH'].includes((a.threat_level || '').toUpperCase())).length;
+      const escalated = allAlerts.filter(a => a.status === 'ESCALATED').length;
+      const closed = allAlerts.filter(a => ['CLOSED_SAR', 'CLOSED_FALSE_POSITIVE'].includes(a.status)).length;
+
+      document.getElementById('kpi-unresolved').innerText = unresolved;
+      document.getElementById('kpi-critical').innerText = critical;
+      document.getElementById('kpi-escalated').innerText = escalated;
+      document.getElementById('kpi-triaged-today').innerText = closed;
+    }
+
+    function renderAlertsTable() {
+      const tbody = document.getElementById('alerts-table-body');
+      let filtered = allAlerts.filter(a => {
+        const threat = (a.threat_level || 'LOW').toUpperCase();
+        const st = (a.status || 'OPEN').toUpperCase();
+        if (currentSeverity !== 'ALL' && threat !== currentSeverity) return false;
+        if (currentStatus === 'ACTIVE' && ['CLOSED_SAR', 'CLOSED_FALSE_POSITIVE', 'CLOSED'].includes(st)) return false;
+        if (currentStatus === 'NEW' && st !== 'NEW' && st !== 'OPEN') return false;
+        if (currentStatus === 'IN_REVIEW' && st !== 'IN_REVIEW') return false;
+        if (currentStatus === 'ESCALATED' && st !== 'ESCALATED') return false;
+        if (unassignedOnly) {
+          const hasAssignee = (a.assignee && a.assignee !== 'Unassigned') || Boolean(a.assigned_officer_id);
+          if (hasAssignee) return false;
+        }
+        return true;
+      });
+
+      const q = (document.getElementById('triage-search-input').value || '').toLowerCase();
+      if (q) {
+        filtered = filtered.filter(a => {
+          const tx = a.transaction || {};
+          const acct = a.subject_account_id || tx.sender || '';
+          const owner = a.owner_name || tx.sender_name || '';
+          return (
+            (a.id || '').toLowerCase().includes(q) ||
+            (a.rule_name || '').toLowerCase().includes(q) ||
+            acct.toLowerCase().includes(q) ||
+            owner.toLowerCase().includes(q)
+          );
+        });
+      }
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="11" style="text-align:center; padding:32px; color:var(--ink-soft);">No alerts match your current filters. <button type="button" class="pill-btn" style="margin-left:10px;" onclick="resetTriageFilters()">Reset filters</button></td></tr>';
+        return;
+      }
+
+      const esc = window.escapeHtml || ((v) => String(v ?? ''));
+      tbody.innerHTML = filtered.map(a => {
+        const tx = a.transaction || {};
+        const ownerName = a.owner_name || tx.sender_name || 'Account Holder';
+        const subjectAcct = a.subject_account_id || tx.sender || 'ACC-****';
+        const amountVal = a.amount != null ? a.amount : (tx.amount != null ? tx.amount : 0);
+        const assigneeLabel = (a.assignee && a.assignee !== 'Unassigned')
+          ? a.assignee
+          : (a.assigned_officer_id ? 'Assigned' : null);
+
+        const sevClass = esc((a.threat_level || 'LOW').toLowerCase());
+        const score = Math.round(Number(a.ai_risk_score || 0) * 100);
+        let scoreClass = 'low';
+        if (score > 80) {
+          scoreClass = 'critical';
+        } else if (score > 50) {
+          scoreClass = 'med';
+        }
+        const isSelected = selectedAlert && selectedAlert.id === a.id;
+        const dateStr = a.created_at ? new Date(a.created_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '--';
+
+        const isChecked = selectedAlertIds.has(a.id);
+        const safeId = esc(a.id);
+        const shortId = esc(String(a.id || '').substring(0, 8));
+        return `
+          <tr class="${isSelected ? 'selected' : ''}" tabindex="0" onclick="selectAlert('${safeId}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectAlert('${safeId}');}">
+            <td><input type="checkbox" class="triage-row-cb" data-alert-id="${safeId}" aria-label="Select alert #${shortId}" ${isChecked ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleAlertSelection('${safeId}', this.checked)"></td>
+            <td style="font-family:var(--font-data); font-weight:600;">#${shortId}</td>
+            <td><span class="rule-tag">${esc(a.rule_name || 'MONITORING_HIT')}</span></td>
+            <td>
+              <div style="font-weight:600;">${esc(ownerName)}</div>
+              <div style="font-size:11px; color:var(--ink-soft); font-family:var(--font-data);">${esc(subjectAcct)}</div>
+            </td>
+            <td style="font-family:var(--font-data); font-weight:600;">$${Number(amountVal).toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
+            <td><span class="score-badge ${sevClass}">● ${esc(a.threat_level || 'LOW')}</span></td>
+            <td><span class="score-badge ${scoreClass}">${score}%</span></td>
+            <td><span style="font-size:11px; font-weight:600; text-transform:uppercase;">${esc(a.status || 'OPEN')}</span></td>
+            <td><span style="font-size:12px; color:var(--ink-soft);">${assigneeLabel ? esc(assigneeLabel) : '<span style="color:#D97706;">Unclaimed</span>'}</span></td>
+            <td id="lock-col-${safeId}">--</td>
+            <td style="font-size:11px; color:var(--ink-soft); font-family:var(--font-data);">${esc(dateStr)}</td>
+          </tr>
+        `;
+      }).join('');
+
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function updateBulkBar() {
+      const bar = document.getElementById('triage-bulk-bar');
+      const cnt = document.getElementById('triage-bulk-count');
+      if (!bar || !cnt) return;
+      const n = selectedAlertIds.size;
+      cnt.textContent = `${n} selected`;
+      bar.style.display = n > 0 ? 'flex' : 'none';
+    }
+
+    function toggleAlertSelection(alertId, checked) {
+      if (checked) selectedAlertIds.add(alertId);
+      else selectedAlertIds.delete(alertId);
+      updateBulkBar();
+    }
+
+    function toggleSelectAllAlerts(checked) {
+      document.querySelectorAll('.triage-row-cb').forEach(cb => {
+        const id = cb.getAttribute('data-alert-id');
+        cb.checked = checked;
+        if (id) {
+          if (checked) selectedAlertIds.add(id);
+          else selectedAlertIds.delete(id);
+        }
+      });
+      updateBulkBar();
+    }
+
+    function clearBulkSelection() {
+      selectedAlertIds.clear();
+      const master = document.getElementById('triage-select-all');
+      if (master) master.checked = false;
+      document.querySelectorAll('.triage-row-cb').forEach(cb => { cb.checked = false; });
+      updateBulkBar();
+    }
+
+    async function executeBulkTriageAction(action) {
+      const ids = Array.from(selectedAlertIds);
+      if (!ids.length) return;
+      let justification = `Bulk ${action} via Triage Power-Queue`;
+      if (action === 'CLOSE_FALSE_POSITIVE') {
+        const reason = await window.SentinelDialog.prompt(
+          `Provide audit justification for dismissing ${ids.length} alert(s) as False Positive:`,
+          '',
+          { title: 'Bulk Dismiss False Positives' }
+        );
+        if (!reason || reason.trim().length < 5) return;
+        justification = reason.trim();
+      }
+      try {
+        const data = window.SentinelQuery && window.SentinelApi
+          ? await window.SentinelQuery.mutate({
+              mutationFn: () => window.SentinelApi.mutate('/api/v1/alerts/bulk-action', {
+                method: 'POST',
+                body: { alert_ids: ids, action, justification }
+              }),
+              invalidateKeys: [['alerts'], ['metrics']],
+            })
+          : await fetch('/api/v1/alerts/bulk-action', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ alert_ids: ids, action, justification })
+            }).then(async (res) => {
+              const body = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+              return body;
+            });
+        showToast(data.message || `Bulk action ${action} completed.`);
+        clearBulkSelection();
+        await fetchAlerts(true);
+      } catch (err) {
+        const msg = window.SentinelApi ? window.SentinelApi.formatError(err) : (err.message || 'Bulk action failed.');
+        await window.SentinelDialog.alert(msg, { title: 'Bulk Triage Error' });
+      }
+    }
+
+    let unassignedOnly = false;
+
+    function syncFilterButtonStates() {
+      document.querySelectorAll('.pill-btn[data-sev]').forEach(b => {
+        b.classList.toggle('active', !entityGroupedMode && b.dataset.sev === currentSeverity);
+      });
+      document.querySelectorAll('.pill-btn[data-status]').forEach(b => {
+        b.classList.toggle('active', !entityGroupedMode && b.dataset.status === currentStatus);
+      });
+      const presetBtn = document.getElementById('preset-critical-unassigned');
+      if (presetBtn) presetBtn.classList.toggle('active', !entityGroupedMode && unassignedOnly && currentSeverity === 'CRITICAL');
+      const groupBtn = document.getElementById('preset-entity-grouped');
+      if (groupBtn) groupBtn.classList.toggle('active', entityGroupedMode);
+    }
+
+    function resetTriageFilters() {
+      currentSeverity = 'ALL';
+      currentStatus = 'ACTIVE';
+      unassignedOnly = false;
+      entityGroupedMode = false;
+      const searchInput = document.getElementById('triage-search-input');
+      if (searchInput) searchInput.value = '';
+      syncFilterButtonStates();
+      syncFiltersToUrl();
+      renderAlertsTable();
+    }
+
+    function applyTriagePreset(preset) {
+      if (preset === 'CRITICAL_UNASSIGNED') {
+        const turningOff = unassignedOnly && currentSeverity === 'CRITICAL' && !entityGroupedMode;
+        if (turningOff) {
+          resetTriageFilters();
+          return;
+        }
+        currentSeverity = 'CRITICAL';
+        currentStatus = 'ACTIVE';
+        unassignedOnly = true;
+        entityGroupedMode = false;
+        syncFilterButtonStates();
+        syncFiltersToUrl();
+        renderAlertsTable();
+        showToast('Applied preset: Critical Unassigned Alerts');
+      }
+    }
+
+    async function toggleEntityGroupedView(btn) {
+      entityGroupedMode = !entityGroupedMode;
+      unassignedOnly = false;
+      syncFilterButtonStates();
+      syncFiltersToUrl();
+      if (!entityGroupedMode) {
+        renderAlertsTable();
+        return;
+      }
+      const tbody = document.getElementById('alerts-table-body');
+      const esc = window.escapeHtml || ((v) => String(v ?? ''));
+      try {
+        const res = await fetch('/api/v1/alerts/grouped-by-entity', { credentials: 'include' });
+        if (!res.ok) throw new Error('Failed to load entity groups');
+        const data = await res.json();
+        const entities = data.entities || [];
+        if (!entities.length) {
+          tbody.innerHTML = '<tr><td colspan="11" style="text-align:center; padding:30px; color:var(--ink-soft);">No active entity alert clusters.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = entities.map(ent => `
+          <tr>
+            <td></td>
+            <td style="font-family:var(--font-data); font-weight:700;">${Number(ent.alert_count)} alerts</td>
+            <td><span class="rule-tag">${esc((ent.rules_fired || []).slice(0, 2).join(', ') || 'MULTI_RULE')}</span></td>
+            <td>
+              <div style="font-weight:700;">${esc(ent.owner_name || 'Entity')}</div>
+              <div style="font-size:11px; color:var(--ink-soft); font-family:var(--font-data);">${esc(ent.account_number)}</div>
+            </td>
+            <td style="font-family:var(--font-data); font-weight:600;">$${Number(ent.total_exposure_usd || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
+            <td><span class="score-badge critical">CLUSTER</span></td>
+            <td><span class="score-badge critical">${Math.round(Number(ent.max_risk_score || 0) * 100)}%</span></td>
+            <td>${ent.active_case_id ? '<span style="color:var(--risk-low);font-weight:700;">LINKED CASE</span>' : 'UNCORRELATED'}</td>
+            <td colspan="3">
+              <button type="button" class="pill-btn active" onclick="correlateEntityCluster(${esc(JSON.stringify(ent.alert_ids || []))})">Merge into Entity Case</button>
+            </td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function correlateEntityCluster(alertIds) {
+      try {
+        const res = await fetch('/api/v1/cases/correlate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ alert_ids: alertIds })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        showToast(`Correlated ${data.processed_alerts} alerts into ${(data.cases || []).length} entity case(s).`);
+        toggleEntityGroupedView(document.getElementById('preset-entity-grouped'));
+      } catch (err) {
+        await window.SentinelDialog.alert(err.message, { title: 'Correlation Failed' });
+      }
+    }
+
+    function setSeverityFilter(sev, btn) {
+      currentSeverity = sev;
+      unassignedOnly = false;
+      entityGroupedMode = false;
+      syncFilterButtonStates();
+      syncFiltersToUrl();
+      renderAlertsTable();
+    }
+
+    function setStatusFilter(stat, btn) {
+      currentStatus = stat;
+      unassignedOnly = false;
+      entityGroupedMode = false;
+      syncFilterButtonStates();
+      syncFiltersToUrl();
+      renderAlertsTable();
+    }
+
+    let _triageSearchTimer = null;
+    function handleSearch() {
+      if (_triageSearchTimer) window.clearTimeout(_triageSearchTimer);
+      _triageSearchTimer = window.setTimeout(() => {
+        syncFiltersToUrl();
+        renderAlertsTable();
+      }, 200);
+    }
+
+    let activeSelectSeq = 0;
+
+    async function selectAlert(alertId) {
+      const seq = ++activeSelectSeq;
+      // Release previous alert lock before switching
+      if (selectedAlert && selectedAlert.id !== alertId && currentLockToken) {
+        const prevId = selectedAlert.id;
+        currentLockToken = null;
+        fetch(`/api/v1/locks/ALERT/${prevId}`, { method: 'DELETE' }).catch(() => {});
+      }
+
+      selectedAlert = allAlerts.find(a => a.id === alertId);
+      if (!selectedAlert) return;
+      renderAlertsTable();
+
+      // Clear existing lock heartbeat
+      if (lockHeartbeatInterval) {
+        clearInterval(lockHeartbeatInterval);
+        lockHeartbeatInterval = null;
+      }
+
+      // Render immediate summary snapshot while workbench bundle + lock hydrate in parallel
+      renderDrawer(selectedAlert, null, null);
+
+      const [lockResult, workbenchData] = await Promise.all([
+        (async () => {
+          try {
+            const lockRes = await fetch(`/api/v1/locks/ALERT/${encodeURIComponent(alertId)}`, {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({ttl_seconds: 300})
+            });
+            if (lockRes.status === 409) {
+              const errData = await lockRes.json().catch(() => ({}));
+              return { locked: true, other: true, info: errData.detail ? errData.detail.lock_info : null };
+            }
+            if (lockRes.ok) {
+              const data = await lockRes.json();
+              return { locked: true, other: false, lock: data.lock };
+            }
+          } catch (e) {
+            console.warn('Lock lease acquisition error:', e);
+          }
+          return null;
+        })(),
+        (async () => {
+          if (!window.SentinelQuery) return null;
+          try {
+            return await window.SentinelQuery.fetchJson(
+              ['alerts', 'workbench', alertId],
+              `/api/v1/alerts/${encodeURIComponent(alertId)}/workbench`,
+              { abortKey: 'triage-drawer', staleTime: 10000 }
+            );
+          } catch (e) {
+            if (e && e.name === 'AbortError') return null;
+            return null;
+          }
+        })(),
+      ]);
+
+      // Discard stale completion if user already switched rows
+      if (seq !== activeSelectSeq || !selectedAlert || selectedAlert.id !== alertId) {
+        return;
+      }
+
+      if (lockResult && !lockResult.other && lockResult.lock) {
+        currentLockToken = lockResult.lock.lock_token;
+        lockHeartbeatInterval = setInterval(refreshLockHeartbeat, 60000);
+      }
+
+      if (workbenchData && workbenchData.alert) {
+        selectedAlert = Object.assign({}, selectedAlert, {
+          explainability: workbenchData.alert.explainability || selectedAlert.explainability,
+          escalations: workbenchData.escalations || [],
+          evidence_count: workbenchData.evidence_count || 0,
+        });
+      }
+
+      renderDrawer(selectedAlert, lockResult, workbenchData);
+    }
+
+    async function refreshLockHeartbeat() {
+      if (!selectedAlert || !currentLockToken) return;
+      try {
+        await fetch(`/api/v1/locks/ALERT/${selectedAlert.id}`, {
+          method: 'PUT',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({lock_token: currentLockToken, ttl_seconds: 300})
+        });
+      } catch (e) {
+        console.warn('Heartbeat failed', e);
+      }
+    }
+
+    function renderDrawer(alert, lockState, workbenchData) {
+      const esc = window.escapeHtml || ((v) => String(v ?? ''));
+      const drawerEl = document.querySelector('.drawer');
+      if (drawerEl) drawerEl.classList.add('open');
+      document.getElementById('drawer-alert-id').innerText = `ALERT #${String(alert.id || '').substring(0, 8)}`;
+      document.getElementById('drawer-alert-crumb').innerText = `${alert.rule_name || 'Monitoring Hit'} · ${alert.status}`;
+      const actionsPanel = document.getElementById('drawer-actions-panel');
+      actionsPanel.style.display = 'flex';
+      const isReadOnly = Boolean(lockState && lockState.other);
+      actionsPanel.querySelectorAll('button').forEach(btn => {
+        btn.disabled = isReadOnly;
+        btn.style.opacity = isReadOnly ? '0.5' : '';
+        btn.style.cursor = isReadOnly ? 'not-allowed' : '';
+      });
+
+      let lockBannerHtml = '';
+      if (lockState && lockState.other) {
+        const lockedBy = lockState.info ? lockState.info.locked_by_name : 'another investigator';
+        lockBannerHtml = `
+          <div class="lock-banner locked-by-other">
+            <i data-lucide="lock" style="width:16px; height:16px;"></i>
+            <span><strong>Currently being reviewed by ${esc(lockedBy)}</strong> — viewing in read-only mode.</span>
+          </div>
+        `;
+      }
+
+      const tx = alert.transaction || {};
+      const drawerAmount = alert.amount != null ? alert.amount : (tx.amount != null ? tx.amount : 0);
+      const drawerSender = alert.subject_account_id || tx.sender || 'N/A';
+      const drawerReceiver = alert.counterparty_account_id || tx.receiver || 'N/A';
+      const score = Math.round(Number(alert.ai_risk_score || 0) * 100);
+      const explanation = alert.explainability_payload || alert.explainability || 'Triggered pattern matched regulatory compliance thresholds.';
+      const explanationText = typeof explanation === 'string' ? explanation : JSON.stringify(explanation, null, 2);
+      const escItems = (workbenchData && Array.isArray(workbenchData.escalations)) ? workbenchData.escalations : (alert.escalations || []);
+      const escHtml = escItems.length
+        ? escItems.map(e => `
+            <div style="padding:6px 0; border-bottom:1px solid #ECEBE7;">
+              <strong>Tier ${esc(e.from_tier)} → Tier ${esc(e.to_tier)}</strong> by ${esc(e.escalated_by_name)}<br>
+              <span style="font-size:11px;">${esc(e.escalation_reason)}</span>
+            </div>
+          `).join('')
+        : `Status: <strong>${esc(alert.status)}</strong>`;
+
+      document.getElementById('drawer-content-area').innerHTML = `
+        ${lockBannerHtml}
+
+        <div class="drawer-section">
+          <div class="section-title">
+            <span>Transaction Snapshot</span>
+            <span class="score-badge ${score > 80 ? 'critical' : 'med'}">Risk ${score}/100</span>
+          </div>
+          <div class="info-grid">
+            <div>
+              <div class="info-label">Amount</div>
+              <div class="info-value">$${Number(drawerAmount).toLocaleString(undefined, {minimumFractionDigits: 2})}</div>
+            </div>
+            <div>
+              <div class="info-label">Threat Level</div>
+              <div class="info-value" style="color:var(--risk-high);">${esc(alert.threat_level || 'LOW')}</div>
+            </div>
+            <div>
+              <div class="info-label">Account</div>
+              <div class="info-value">${esc(drawerSender)}</div>
+            </div>
+            <div>
+              <div class="info-label">Counterparty</div>
+              <div class="info-value">${esc(drawerReceiver)}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="drawer-section">
+          <div class="section-title">AI & Rule Explainability</div>
+          <div style="font-size:12px; line-height:1.5; color:var(--ink); white-space:pre-wrap;">${esc(explanationText)}</div>
+        </div>
+
+        <div class="drawer-section">
+          <div class="section-title">
+            <span>Escalation History</span>
+            <button onclick="viewEscalationHistory('${esc(alert.id)}')" style="background:none; border:none; color:var(--brand); cursor:pointer; font-size:11px;">Refresh Log</button>
+          </div>
+          <div id="drawer-escalation-list" style="font-size:12px; color:var(--ink-soft);">
+            ${escHtml}
+          </div>
+        </div>
+      `;
+
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function applyOptimisticAlertPatch(alertId, patchFields) {
+      const snapshot = allAlerts.map(a => Object.assign({}, a));
+      allAlerts = allAlerts.map(a => (a.id === alertId ? Object.assign({}, a, patchFields) : a));
+      if (selectedAlert && selectedAlert.id === alertId) {
+        selectedAlert = Object.assign({}, selectedAlert, patchFields);
+      }
+      updateKPIs();
+      renderAlertsTable();
+      return snapshot;
+    }
+
+    function restoreAlertSnapshot(snapshot, alertId) {
+      if (!snapshot) return;
+      allAlerts = snapshot;
+      if (selectedAlert && selectedAlert.id === alertId) {
+        selectedAlert = allAlerts.find(a => a.id === alertId) || selectedAlert;
+      }
+      updateKPIs();
+      renderAlertsTable();
+    }
+
+    async function claimSelectedAlert() {
+      if (!selectedAlert) return;
+      const targetId = selectedAlert.id;
+      const myName = localStorage.getItem('username') || 'Assigned';
+      let snapshot = null;
+      try {
+        await window.SentinelQuery.mutate({
+          onMutate: () => {
+            snapshot = applyOptimisticAlertPatch(targetId, { status: 'IN_REVIEW', assignee: myName });
+          },
+          mutationFn: () => window.SentinelApi.mutate(`/api/v1/alerts/${encodeURIComponent(targetId)}/claim`, { method: 'POST' }),
+          onError: () => restoreAlertSnapshot(snapshot, targetId),
+          invalidateKeys: [['alerts'], ['metrics']],
+        });
+        window.SentinelDialog.toast('Alert claimed successfully! Status changed to IN_REVIEW.', 'success');
+        await fetchAlerts(true);
+      } catch (e) {
+        console.error('Error claiming alert:', e);
+        const msg = window.SentinelApi ? window.SentinelApi.formatError(e) : (e.message || e);
+        await window.SentinelDialog.alert(`Could not claim: ${msg}`, { title: 'Claim Failed' });
+      }
+    }
+
+    async function dismissFalsePositive() {
+      if (!selectedAlert) return;
+      const targetId = selectedAlert.id;
+      const justification = await window.SentinelDialog.prompt(
+        'Enter mandatory compliance justification for False Positive dismissal:',
+        '',
+        { title: 'False Positive Dismissal' }
+      );
+      if (!justification) return;
+
+      let snapshot = null;
+      try {
+        await window.SentinelQuery.mutate({
+          onMutate: () => {
+            snapshot = applyOptimisticAlertPatch(targetId, { status: 'CLOSED_FALSE_POSITIVE' });
+          },
+          mutationFn: () => window.SentinelApi.mutate(`/api/v1/alerts/${encodeURIComponent(targetId)}/action`, {
+            method: 'POST',
+            body: {
+              action: 'CLOSE_FALSE_POSITIVE',
+              justification: justification,
+              sar_xml_generate: false
+            }
+          }),
+          onError: () => restoreAlertSnapshot(snapshot, targetId),
+          invalidateKeys: [['alerts'], ['metrics']],
+        });
+        window.SentinelDialog.toast('Alert dismissed as False Positive.', 'success');
+        closeDrawer();
+        await fetchAlerts(true);
+      } catch (e) {
+        console.error('Failed to dismiss alert:', e);
+        const msg = window.SentinelApi ? window.SentinelApi.formatError(e) : (e.message || e);
+        await window.SentinelDialog.alert('Failed to dismiss alert: ' + msg, { title: 'Dismissal Error' });
+      }
+    }
+
+    async function escalateToL2() {
+      if (!selectedAlert) return;
+      const targetId = selectedAlert.id;
+      const reason = await window.SentinelDialog.prompt(
+        'Enter rationale for escalating to Tier 2 (L2_INVESTIGATOR):',
+        '',
+        { title: 'Escalate to Tier 2' }
+      );
+      if (!reason) return;
+
+      let snapshot = null;
+      try {
+        await window.SentinelQuery.mutate({
+          onMutate: () => {
+            snapshot = applyOptimisticAlertPatch(targetId, { status: 'ESCALATED' });
+          },
+          mutationFn: () => window.SentinelApi.mutate(`/api/v1/alerts/${encodeURIComponent(targetId)}/escalate`, {
+            method: 'POST',
+            body: { justification: reason }
+          }),
+          onError: () => restoreAlertSnapshot(snapshot, targetId),
+          invalidateKeys: [['alerts'], ['metrics']],
+        });
+        window.SentinelDialog.toast('Alert escalated to Tier 2 with audit trail.', 'success');
+        await fetchAlerts(true);
+        selectAlert(targetId);
+      } catch (e) {
+        console.error('Escalation failed:', e);
+        const msg = window.SentinelApi ? window.SentinelApi.formatError(e) : (e.message || e);
+        await window.SentinelDialog.alert('Failed to escalate alert: ' + msg, { title: 'Escalation Error' });
+      }
+    }
+
+    async function viewEscalationHistory(alertId) {
+      const esc = window.escapeHtml || ((v) => String(v ?? ''));
+      try {
+        const data = window.SentinelQuery
+          ? await window.SentinelQuery.fetchJson(
+              ['alerts', 'escalations', alertId],
+              `/api/v1/alerts/${encodeURIComponent(alertId)}/escalations`,
+              { abortKey: 'triage-escalations', force: true }
+            )
+          : await fetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/escalations`).then(r => r.json());
+        const listDiv = document.getElementById('drawer-escalation-list');
+        if (!listDiv) return;
+        if (!Array.isArray(data) || data.length === 0) {
+          listDiv.innerHTML = '<em>No prior escalations recorded for this alert.</em>';
+        } else {
+          listDiv.innerHTML = data.map(e => `
+            <div style="padding:6px 0; border-bottom:1px solid #ECEBE7;">
+              <strong>Tier ${esc(e.from_tier)} → Tier ${esc(e.to_tier)}</strong> by ${esc(e.escalated_by_name)}<br>
+              <span style="font-size:11px;">${esc(e.escalation_reason)}</span>
+            </div>
+          `).join('');
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+        console.error('Failed to load escalations', e);
+      }
+    }
+
+    function openCaseCockpit() {
+      if (selectedAlert && selectedAlert.id) {
+        window.location.href = `/dashboard?alert_id=${encodeURIComponent(selectedAlert.id)}&from=triage`;
+      } else {
+        window.location.href = '/dashboard?from=triage';
+      }
+    }
+
+    function closeDrawer() {
+      if (selectedAlert && currentLockToken) {
+        fetch(`/api/v1/locks/ALERT/${selectedAlert.id}`, {method: 'DELETE'});
+      }
+      if (lockHeartbeatInterval) {
+        clearInterval(lockHeartbeatInterval);
+        lockHeartbeatInterval = null;
+      }
+      selectedAlert = null;
+      currentLockToken = null;
+      const drawerEl = document.querySelector('.drawer');
+      if (drawerEl) drawerEl.classList.remove('open');
+      document.getElementById('drawer-alert-id').innerText = 'Select an Alert';
+      document.getElementById('drawer-alert-crumb').innerText = 'Click any row to open quick triage';
+      document.getElementById('drawer-actions-panel').style.display = 'none';
+      document.getElementById('drawer-content-area').innerHTML = `
+        <div style="text-align:center; padding:40px 10px; color:var(--ink-soft);">
+          <i data-lucide="inbox" style="width:36px; height:36px; margin-bottom:8px; opacity:0.4;"></i>
+          <p>Select an alert from the table to inspect rule explanations, acquire pessimistic lease, and take triage action.</p>
+        </div>
+      `;
+      renderAlertsTable();
+    }
+
+    let triageWs = null;
+    let triageWsAttempts = 0;
+    let triageWsReconnectTimer = null;
+
+    function setupWebSocket() {
+      if (triageWsReconnectTimer) {
+        clearTimeout(triageWsReconnectTimer);
+        triageWsReconnectTimer = null;
+      }
+      if (triageWs) {
+        triageWs.onclose = null;
+        try { triageWs.close(); } catch (_) {}
+      }
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${proto}//${window.location.host}/ws/live-stream`;
+      const ws = new WebSocket(wsUrl);
+      triageWs = ws;
+      let pingTimer = null;
+      const seenWsEvents = new Set();
+      let wsRefreshTimer = null;
+
+      ws.onopen = () => {
+        triageWsAttempts = 0;
+        if (window.SentinelShell) window.SentinelShell.setConnectionState('connected');
+        pingTimer = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) ws.send('ping');
+        }, 30000);
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          if (event.data === 'pong') return;
+          const msg = JSON.parse(event.data);
+          if (msg.event === 'pong') return;
+          const dedupKey = msg.event_id || (msg.event && (msg.alert_id || msg.id) ? `${msg.event}:${msg.alert_id || msg.id}` : null);
+          if (dedupKey) {
+            if (seenWsEvents.has(dedupKey)) return;
+            seenWsEvents.add(dedupKey);
+            if (seenWsEvents.size > 500) seenWsEvents.clear();
+          }
+          if (msg.event === 'NEW_ALERT' || msg.event === 'ALERT_CREATED' || msg.event === 'ALERT_ESCALATED' || msg.event === 'ALERT_RESOLVED' || msg.event === 'ALERT_ASSIGNED') {
+            clearTimeout(wsRefreshTimer);
+            wsRefreshTimer = setTimeout(() => {
+              if (window.SentinelQuery) {
+                window.SentinelQuery.invalidateQueries(['alerts'], { broadcast: false });
+              } else {
+                fetchAlerts(true);
+              }
+            }, 350);
+          }
+        } catch (e) {
+          console.debug('Ignoring non-JSON or invalid WebSocket payload:', e);
+        }
+      };
+
+      ws.onclose = (ev) => {
+        if (pingTimer) clearInterval(pingTimer);
+        if (wsRefreshTimer) clearTimeout(wsRefreshTimer);
+        if (ev && (ev.code === 1008 || ev.code === 4401 || ev.code === 4403)) {
+          if (window.SentinelShell) window.SentinelShell.setConnectionState('offline', 'Live stream closed');
+          return;
+        }
+        const ceiling = Math.min(30000, 1000 * Math.pow(2, Math.min(triageWsAttempts, 5)));
+        const delay = Math.max(500, Math.round(Math.random() * ceiling));
+        triageWsAttempts++;
+        if (window.SentinelShell) {
+          window.SentinelShell.setConnectionState(
+            triageWsAttempts >= 3 ? 'offline' : 'reconnecting',
+            `Live stream disconnected — retrying in ${(delay / 1000).toFixed(0)}s`
+          );
+        }
+        triageWsReconnectTimer = setTimeout(setupWebSocket, delay);
+      };
+    }
+
+    function toggleTriageAppMenu(force) {
+      const menu = document.getElementById('triage-app-menu-popover');
+      const btn = document.getElementById('btn-triage-app-menu');
+      if (!menu) return;
+      const isOpen = force !== undefined ? force : menu.style.display !== 'block';
+      if (isOpen) {
+        menu.style.display = 'block';
+        menu.classList.add('show');
+        if (btn) btn.setAttribute('aria-expanded', 'true');
+      } else {
+        menu.style.display = 'none';
+        menu.classList.remove('show');
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+      }
+    }
+
+    document.addEventListener('click', (e) => {
+      const dropdown = document.querySelector('.app-launcher-dropdown');
+      if (dropdown && !dropdown.contains(e.target)) {
+        toggleTriageAppMenu(false);
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        toggleTriageAppMenu(false);
+      }
+    });
+
+    window.addEventListener('beforeunload', () => {
+      if (selectedAlert && currentLockToken) {
+        fetch(`/api/v1/locks/ALERT/${selectedAlert.id}`, {
+          method: 'DELETE',
+          keepalive: true,
+          credentials: 'include',
+          headers: { 'X-CSRF-Protection': '1' }
+        }).catch(() => {});
+      }
+    });
+  </script>
+  <div id="triage-toast" class="triage-toast"></div>
+</body>
+
+</html>

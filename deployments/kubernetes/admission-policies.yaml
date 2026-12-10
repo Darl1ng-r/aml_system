@@ -1,0 +1,223 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Native Kubernetes Admission Controllers — ValidatingAdmissionPolicy (CEL)
+# (Section 11: Fail-Closed Admission Control — Kubernetes v1.30+ GA)
+# ════════════════════════════════════════════════════════════════════════════
+# Enforces non-bypassable cluster admission guardrails on `aml-system` without
+# requiring external webhooks:
+#   1. `aml-enforce-container-hardening`: non-root, drop ALL caps, read-only
+#      rootfs, no privilege escalation, no privileged, RuntimeDefault/Localhost
+#      seccomp & AppArmor, zero hostNetwork/hostPID/hostIPC/hostPath.
+#   2. `aml-enforce-trusted-registries-and-immutable-tags`: blocks `:latest` &
+#      untagged images and enforces approved container registries.
+#   3. `aml-enforce-resources-and-no-secret-envfrom`: enforces CPU/memory/
+#      ephemeral-storage requests & limits and blocks bulk `envFrom[].secretRef`.
+#   4. `aml-enforce-no-default-sa-token`: blocks `default` ServiceAccount token
+#      auto-mounting.
+# ════════════════════════════════════════════════════════════════════════════
+
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: aml-enforce-container-hardening
+  labels:
+    app.kubernetes.io/part-of: aml-platform
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["pods"]
+  validations:
+  - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
+    message: "hostNetwork is strictly forbidden in aml-system."
+  - expression: "!has(object.spec.hostPID) || !object.spec.hostPID"
+    message: "hostPID is strictly forbidden in aml-system."
+  - expression: "!has(object.spec.hostIPC) || !object.spec.hostIPC"
+    message: "hostIPC is strictly forbidden in aml-system."
+  - expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))"
+    message: "hostPath volumes are strictly forbidden in aml-system."
+  - expression: >-
+      has(object.spec.securityContext) &&
+      has(object.spec.securityContext.runAsNonRoot) &&
+      object.spec.securityContext.runAsNonRoot == true &&
+      has(object.spec.securityContext.runAsUser) &&
+      object.spec.securityContext.runAsUser > 0
+    message: "Pod securityContext must enforce runAsNonRoot: true and numeric runAsUser > 0."
+  - expression: >-
+      has(object.spec.securityContext) &&
+      has(object.spec.securityContext.seccompProfile) &&
+      object.spec.securityContext.seccompProfile.type in ['RuntimeDefault', 'Localhost']
+    message: "Pod securityContext must enforce seccompProfile.type RuntimeDefault or Localhost."
+  - expression: >-
+      has(object.spec.securityContext) &&
+      has(object.spec.securityContext.appArmorProfile) &&
+      object.spec.securityContext.appArmorProfile.type in ['RuntimeDefault', 'Localhost']
+    message: "Pod securityContext must enforce appArmorProfile.type RuntimeDefault or Localhost."
+  - expression: >-
+      object.spec.containers.all(c,
+        has(c.securityContext) &&
+        has(c.securityContext.allowPrivilegeEscalation) &&
+        c.securityContext.allowPrivilegeEscalation == false &&
+        (!has(c.securityContext.privileged) || c.securityContext.privileged == false) &&
+        has(c.securityContext.readOnlyRootFilesystem) &&
+        c.securityContext.readOnlyRootFilesystem == true &&
+        has(c.securityContext.capabilities) &&
+        has(c.securityContext.capabilities.drop) &&
+        'ALL' in c.securityContext.capabilities.drop &&
+        (!has(c.securityContext.capabilities.add) || size(c.securityContext.capabilities.add) == 0)
+      )
+    message: "Every container must set allowPrivilegeEscalation: false, privileged: false, readOnlyRootFilesystem: true, and capabilities.drop: [ALL]."
+  - expression: >-
+      !has(object.spec.initContainers) ||
+      object.spec.initContainers.all(c,
+        has(c.securityContext) &&
+        has(c.securityContext.allowPrivilegeEscalation) &&
+        c.securityContext.allowPrivilegeEscalation == false &&
+        (!has(c.securityContext.privileged) || c.securityContext.privileged == false) &&
+        has(c.securityContext.readOnlyRootFilesystem) &&
+        c.securityContext.readOnlyRootFilesystem == true &&
+        has(c.securityContext.capabilities) &&
+        has(c.securityContext.capabilities.drop) &&
+        'ALL' in c.securityContext.capabilities.drop
+      )
+    message: "Every initContainer must set allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, and capabilities.drop: [ALL]."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: aml-enforce-container-hardening-binding
+spec:
+  policyName: aml-enforce-container-hardening
+  validationActions: [Deny, Audit]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: aml-system
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: aml-enforce-trusted-registries-and-immutable-tags
+  labels:
+    app.kubernetes.io/part-of: aml-platform
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["pods"]
+  validations:
+  - expression: >-
+      object.spec.containers.all(c,
+        !c.image.endsWith(':latest') &&
+        (c.image.contains(':') || c.image.contains('@sha256:'))
+      )
+    message: "Mutable ':latest' and untagged container images are strictly forbidden in aml-system."
+  - expression: >-
+      object.spec.containers.all(c,
+        c.image.startsWith('ghcr.io/aml-sentinel/') ||
+        c.image.startsWith('gcr.io/distroless/') ||
+        c.image.startsWith('docker.redpanda.com/redpandadata/') ||
+        c.image.startsWith('edoburu/pgbouncer:') ||
+        c.image.startsWith('clamav/clamav:') ||
+        c.image.startsWith('alpine/k8s:') ||
+        c.image.startsWith('postgres:') ||
+        c.image.startsWith('redis:') ||
+        c.image.startsWith('elasticsearch:') ||
+        c.image.startsWith('neo4j:')
+      )
+    message: "Container image must come from an approved AML Sentinel trusted registry."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: aml-enforce-trusted-registries-binding
+spec:
+  policyName: aml-enforce-trusted-registries-and-immutable-tags
+  validationActions: [Deny, Audit]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: aml-system
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: aml-enforce-resources-and-no-secret-envfrom
+  labels:
+    app.kubernetes.io/part-of: aml-platform
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["pods"]
+  validations:
+  - expression: >-
+      object.spec.containers.all(c,
+        has(c.resources) &&
+        has(c.resources.requests) &&
+        'cpu' in c.resources.requests &&
+        'memory' in c.resources.requests &&
+        'ephemeral-storage' in c.resources.requests &&
+        has(c.resources.limits) &&
+        'cpu' in c.resources.limits &&
+        'memory' in c.resources.limits &&
+        'ephemeral-storage' in c.resources.limits
+      )
+    message: "Every container must declare cpu, memory, and ephemeral-storage requests and limits."
+  - expression: >-
+      object.spec.containers.all(c,
+        !has(c.envFrom) || c.envFrom.all(ef, !has(ef.secretRef))
+      )
+    message: "Bulk envFrom[].secretRef is forbidden; inject individual keys via least-privilege secretKeyRef."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: aml-enforce-resources-and-no-secret-envfrom-binding
+spec:
+  policyName: aml-enforce-resources-and-no-secret-envfrom
+  validationActions: [Deny, Audit]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: aml-system
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: aml-enforce-no-default-sa-token
+  labels:
+    app.kubernetes.io/part-of: aml-platform
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["pods"]
+  validations:
+  - expression: >-
+      (has(object.spec.serviceAccountName) && object.spec.serviceAccountName != '' && object.spec.serviceAccountName != 'default') ||
+      (has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false)
+    message: "Pods using the default ServiceAccount must explicitly set automountServiceAccountToken: false."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: aml-enforce-no-default-sa-token-binding
+spec:
+  policyName: aml-enforce-no-default-sa-token
+  validationActions: [Deny, Audit]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: aml-system

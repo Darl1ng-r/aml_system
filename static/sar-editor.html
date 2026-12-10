@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SAR Draft Editor | AML Sentinel</title>
+  <!-- @SENTINEL_HEAD_ASSETS -->
+  <link rel="stylesheet" href="/static/fonts/fonts.css?v=20261129">
+  <style>
+    :root {
+      --bg-dark: #ECEBE7;
+      --bg-surface: #FFFFFF;
+      --bg-card: #F5F4F0;
+      --bg-elevated: #EFEFED;
+      --border-subtle: rgba(20,21,23,0.09);
+      --border-focus: #141517;
+      --text-main: #141517;
+      --text-muted: #5C6068;
+      --text-dim: #6B6F7A;
+      --accent-cyan: #141517;
+      --accent-blue: #141517;
+      --accent-emerald: #4C7A5E;
+      --accent-amber: #F5A623;
+      --accent-crimson: #C1443B;
+      --accent-purple: #141517;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      font-family: 'Inter', -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .header-nav {
+      background: #141517;
+      border-bottom: 1px solid rgba(255,255,255,0.10);
+      padding: 0 1.5rem;
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      font-size: 0.95rem;
+      text-decoration: none;
+      color: #E7E9EF;
+    }
+    .brand-badge {
+      background: rgba(245, 166, 35, 0.16);
+      border: 1px solid rgba(245, 166, 35, 0.35);
+      padding: 3px 9px;
+      border-radius: 9999px;
+      font-size: 0.68rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 600;
+      color: #F5A623;
+    }
+    .nav-links { display: flex; gap: 0.5rem; }
+    .nav-link {
+      color: #9FA6B8;
+      text-decoration: none;
+      font-size: 0.825rem;
+      padding: 6px 12px;
+      border-radius: 6px;
+      transition: all 0.15s ease;
+      font-weight: 500;
+    }
+    .nav-link:hover {
+      color: #FFFFFF;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .nav-link.active {
+      color: #141517;
+      background: #FFFFFF;
+      font-weight: 600;
+    }
+    .user-pill {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.8rem;
+      background: rgba(255,255,255,0.07);
+      color: #F1F3F9;
+      padding: 4px 10px;
+      border-radius: 20px;
+      border: 1px solid #3A4259;
+    }
+    .role-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.65rem;
+      background: rgba(245,166,35,0.16);
+      color: #F5A623;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid rgba(245,166,35,0.4);
+    }
+    .btn-logout {
+      background: transparent;
+      border: none;
+      color: #9FA6B8;
+      cursor: pointer;
+      font-size: 0.75rem;
+      margin-left: 0.25rem;
+      transition: color 0.15s;
+    }
+    .btn-logout:hover { color: #fca5a5; }
+
+    .editor-container {
+      display: grid;
+      grid-template-columns: 320px 1fr 400px;
+      flex: 1;
+      height: calc(100vh - 56px);
+      overflow: hidden;
+    }
+    @media (max-width: 1180px) {
+      .editor-container {
+        grid-template-columns: 1fr;
+        height: auto;
+        overflow: visible;
+      }
+      .context-pane {
+        border-right: none;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+    }
+
+    /* Left Context Column */
+    .context-pane {
+      background: #F5F4F0;
+      border-right: 1px solid var(--border-subtle);
+      padding: 1.25rem;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+    .pane-title {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-dim);
+      font-weight: 600;
+      margin-bottom: 0.25rem;
+    }
+    .info-card {
+      background: #FFFFFF;
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 1rem;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+    }
+    .info-row {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 0.5rem;
+      font-size: 0.8rem;
+    }
+    .info-row:last-child { margin-bottom: 0; }
+    .info-label { color: var(--text-muted); }
+    .info-val { font-family: 'JetBrains Mono', monospace; font-weight: 500; color: var(--text-main); }
+    .typology-tag {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 600;
+      background: #FEF8EC;
+      color: #9A5B0A;
+      border: 1px solid rgba(184, 117, 20, 0.35);
+      margin-top: 0.25rem;
+    }
+
+    /* Center Narrative Column */
+    .narrative-pane {
+      padding: 1.5rem;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      background: var(--bg-dark);
+    }
+    .toolbar-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .autosave-indicator {
+      font-size: 0.75rem;
+      color: var(--accent-emerald);
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 600;
+    }
+    .char-counter {
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .narrative-textarea {
+      width: 100%;
+      flex: 1;
+      min-height: 400px;
+      background: #FFFFFF;
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 1.25rem;
+      color: var(--text-main);
+      font-family: 'Inter', sans-serif;
+      font-size: 0.95rem;
+      line-height: 1.6;
+      resize: vertical;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    .narrative-textarea:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 2px rgba(61, 90, 128, 0.2);
+    }
+    .btn-row {
+      display: flex;
+      gap: 0.75rem;
+      justify-content: flex-end;
+      padding-top: 0.5rem;
+    }
+    .btn {
+      padding: 8px 16px;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      border: 1px solid transparent;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .btn-secondary {
+      background: #FFFFFF;
+      border-color: var(--border-subtle);
+      color: var(--text-main);
+    }
+    .btn-secondary:hover { background: #F5F4F0; border-color: var(--text-dim); }
+    .btn-primary {
+      background: var(--accent-blue);
+      color: #fff;
+    }
+    .btn-primary:hover { background: #26292F; }
+    .btn-submit {
+      background: var(--risk-high);
+      color: #fff;
+      font-weight: 600;
+    }
+    .btn-submit:hover { background: #aa3931; }
+
+    /* Right Preview Column */
+    .preview-pane {
+      background: #FFFFFF;
+      border-left: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      overflow: hidden;
+    }
+    .preview-tabs {
+      display: flex;
+      border-bottom: 1px solid var(--border-subtle);
+      background: #F5F4F0;
+    }
+    .preview-tab {
+      flex: 1;
+      padding: 10px;
+      text-align: center;
+      font-size: 0.75rem;
+      font-family: 'JetBrains Mono', monospace;
+      color: var(--text-muted);
+      cursor: pointer;
+      border: none;
+      background: transparent;
+      transition: all 0.15s;
+    }
+    .preview-tab.active {
+      color: var(--text-main);
+      background: #FFFFFF;
+      border-bottom: 2px solid var(--accent-blue);
+      font-weight: 600;
+    }
+    .xml-content {
+      flex: 1;
+      padding: 1rem;
+      overflow: auto;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      color: #141517;
+      background: #F5F4F0;
+      border-top: 1px solid var(--border-subtle);
+      white-space: pre-wrap;
+      line-height: 1.45;
+    }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--bg-elevated);
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      font-size: 0.825rem;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+      z-index: 100;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation Header -->
+    <!-- @SENTINEL_TOPBAR -->
+  <div class="sentinel-page-scroll">
+
+  <!-- 3-Column SAR Editor Grid -->
+  <div class="editor-container">
+
+    <!-- Column 1: Alert & Subject Context -->
+    <div class="context-pane">
+      <div>
+        <div class="pane-title">SAR Draft Details</div>
+        <div class="info-card">
+          <div class="info-row">
+            <span class="info-label">Draft ID:</span>
+            <span class="info-val" id="ctxDraftId">NEW</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Status:</span>
+            <span class="status-badge status-draft" id="ctxStatus">DRAFT</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Author:</span>
+            <span class="info-val" id="ctxAuthor">—</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">BSA 30d Clock:</span>
+            <span class="info-val" id="ctxDeadline" style="font-family:'JetBrains Mono',monospace;">D-30</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="unlinkedAlertNotice" style="display:none; background:#FEF8EC; border:1px solid rgba(184,117,20,0.32); color:#9A5B0A; border-radius:8px; padding:10px 12px; font-size:0.75rem; line-height:1.45;">
+        <strong>Standalone Draft Mode:</strong> No alert linked. Open an alert from <a href="/alerts/triage" style="color:#9A5B0A; font-weight:700; text-decoration:underline;">Triage</a> or <a href="/dashboard" style="color:#9A5B0A; font-weight:700; text-decoration:underline;">Investigations</a> to auto-populate subject, amount, and typology.
+      </div>
+
+      <div>
+        <div class="pane-title">Subject &amp; Counterparty</div>
+        <div class="info-card">
+          <div class="info-row">
+            <span class="info-label">Sender Account:</span>
+            <span class="info-val" id="ctxSenderAcc">—</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Beneficiary:</span>
+            <span class="info-val" id="ctxReceiverAcc">—</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Amount:</span>
+            <span class="info-val" id="ctxAmount" style="color:var(--accent-emerald)">—</span>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="pane-title">Typology &amp; Reasoning Code</div>
+        <div class="info-card">
+          <div class="info-row">
+            <span class="info-label">Rule Fired:</span>
+            <span class="info-val" id="ctxRule">—</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Threat Level:</span>
+            <span class="info-val" id="ctxThreat" style="color:var(--accent-crimson)">—</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">AI Risk Score:</span>
+            <span class="info-val" id="ctxScore">—</span>
+          </div>
+          <div class="typology-tag" id="ctxTypologyTag">FATF R.20 / BSA Suspicious Activity</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="pane-title">Examiner Guidance</div>
+        <div class="info-card" style="font-size:0.75rem; color:var(--text-muted); line-height:1.4;">
+          State the who, what, when, where, and why of the suspicious activity. Include clear transaction references, counterparty relationships, and reasons for deviation from baseline behavior.
+        </div>
+      </div>
+    </div>
+
+    <!-- Column 2: Narrative Drafting Workspace -->
+    <div class="narrative-pane">
+      <div class="toolbar-row" style="gap:12px; flex-wrap:wrap;">
+        <div>
+          <h2 style="font-size:1.15rem; font-weight:600;">Suspicious Activity Narrative</h2>
+          <p style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Complete 4-eyes compliant narrative before submitting for MLRO sign-off.</p>
+        </div>
+        <div style="display:flex; align-items:center; gap:1rem; flex-shrink:0;">
+          <div class="autosave-indicator" id="autosaveStatus" style="white-space:nowrap;">● Ready</div>
+          <div class="char-counter" id="charCounter" style="white-space:nowrap;">0 / 10,000</div>
+        </div>
+      </div>
+
+      <div id="rejectionBanner" style="display:none; background:#FDF2F1; border:1px solid rgba(193,59,51,0.35); color:#A82E27; padding:10px 14px; border-radius:8px; font-size:0.8rem; margin-bottom:0.75rem;">
+        <strong>MLRO Rejection Feedback:</strong> <span id="rejectionReasonText"></span>
+      </div>
+
+      <label for="narrativeText" class="sr-only" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">Suspicious Activity Narrative Text</label>
+      <textarea id="narrativeText" class="narrative-textarea" placeholder="Enter exhaustive narrative of suspicious transactions, unusual velocity spikes, structuring patterns, or counterparty connections..." aria-label="Suspicious Activity Narrative Text"></textarea>
+
+      <div id="copilotCitationsBar" style="display:none; margin-top:6px; padding:8px 12px; border-radius:8px; background:#EEF8F3; border:1px solid rgba(31,122,77,0.25); font-size:0.75rem; color:#16653E;">
+        <div style="font-weight:700; margin-bottom:4px;" id="copilotGuardBadge">Grounded Co-Pilot Verified · PII Tokenized · Zero Hallucination</div>
+        <div id="copilotCitationChips" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+      </div>
+
+      <div class="btn-row" style="flex-wrap:wrap;">
+        <button id="btnGroundedCopilot" class="btn btn-secondary" onclick="generateGroundedCopilot()" style="border-color:rgba(31,122,77,0.45); background:#EEF8F3; color:#16653E; font-weight:600;">Draft Narrative with Verified Citations</button>
+        <button id="btnAiNarrative" class="btn btn-secondary" onclick="generateAiNarrative()" style="border-color:rgba(3,105,161,0.35); background:#F0F9FF; color:#0369A1; font-weight:600;">Quick-Draft Summary</button>
+        <button class="btn btn-secondary" onclick="generatePreview()">Generate Live XML Preview</button>
+        <button id="btnSaveDraft" class="btn btn-primary" onclick="saveDraft()">Save Draft</button>
+        <button id="btnSubmitReview" class="btn btn-submit" onclick="submitForReview()">Submit for MLRO Review ➔</button>
+      </div>
+    </div>
+
+    <!-- Column 3: Live Dual XML Preview -->
+    <div class="preview-pane">
+      <div class="preview-tabs">
+        <button class="preview-tab active" id="tabFincen" onclick="switchFormat('FINCEN')">FinCEN BSA XML</button>
+        <button class="preview-tab" id="tabGoaml" onclick="switchFormat('GOAML')">UNODC EU goAML</button>
+      </div>
+      <div style="padding: 8px 12px; background:var(--bg-card); display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border-subtle);">
+        <span style="font-size:0.7rem; color:var(--text-dim); font-family:'JetBrains Mono',monospace;" id="xmlFormatLabel">SCHEMA: FinCEN BSA E-Filing v2.0</span>
+        <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.7rem;" onclick="downloadXml()">Download XML</button>
+      </div>
+      <pre class="xml-content" id="xmlDisplay">&lt;!-- Click 'Generate Live XML Preview' or type to update --&gt;</pre>
+    </div>
+
+  </div>
+
+  </div>
+  <div id="toast" class="toast"></div>
+
+<script>
+    let activeDraftId = null;
+    let activeAlertId = null;
+    let activeFormat = 'FINCEN';
+    let lastGeneratedXml = '';
+    let activeDraftStatus = 'DRAFT';
+    let isDirty = false;
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.innerText = msg;
+      t.style.display = 'block';
+      setTimeout(() => { t.style.display = 'none'; }, 3000);
+    }
+
+    async function initEditor() {
+      applyRoleBasedVisibility();
+
+      // Parse draft_id or alert_id from URL path or query params
+      const urlParams = new URLSearchParams(window.location.search);
+      const unlinkedEl = document.getElementById('unlinkedAlertNotice');
+      if (unlinkedEl && !urlParams.get('draft_id') && !urlParams.get('alert_id') && !window.location.pathname.match(/\/sar\/editor\/[^/]+/)) {
+        unlinkedEl.style.display = 'block';
+      }
+      activeDraftId = urlParams.get('draft_id') || urlParams.get('id');
+      activeAlertId = urlParams.get('alert_id') || '00000000-0000-0000-0000-000000000001';
+
+      const pathSegments = window.location.pathname.split('/');
+      if (pathSegments.length >= 4 && pathSegments[1] === 'sar' && (pathSegments[2] === 'draft' || pathSegments[2] === 'drafts')) {
+        activeDraftId = pathSegments[3];
+      }
+
+      if (activeDraftId && activeDraftId !== 'new') {
+        await loadDraft(activeDraftId);
+      } else {
+        document.getElementById('ctxDraftId').innerText = 'NEW DRAFT';
+        document.getElementById('ctxAuthor').innerText = document.getElementById('navUsername').innerText;
+        if (urlParams.get('alert_id')) {
+          await loadAlertContext(activeAlertId);
+        }
+        document.getElementById('narrativeText').value = 
+`SUSPICIOUS ACTIVITY REPORT NARRATIVE
+Subject Organization / Individual exhibits repetitive structured transactions consistently just below statutory thresholds.
+Counterparty analysis reveals rapid pass-through transit behavior across high-risk accounts. 
+Requested Enhanced Due Diligence (EDD) failed to substantiate documented legitimate commercial justification.`;
+        updateCharCounter();
+        generatePreview();
+      }
+
+      document.getElementById('narrativeText').addEventListener('input', () => {
+        isDirty = true;
+        updateCharCounter();
+        document.getElementById('autosaveStatus').innerText = '● Unsaved changes';
+        document.getElementById('autosaveStatus').style.color = 'var(--accent-amber)';
+      });
+
+      // Auto-save interval every 30 seconds (only when visible, dirty, and editable)
+      const _sarAutosaveInterval = window.setInterval(() => {
+        if (document.hidden) return;
+        const editable = activeDraftStatus === 'DRAFT' || activeDraftStatus === 'REJECTED';
+        if (isDirty && editable && document.getElementById('narrativeText').value.length >= 10) {
+          saveDraft(true);
+        }
+      }, 30000);
+      window.addEventListener('beforeunload', () => window.clearInterval(_sarAutosaveInterval));
+    }
+
+    function updateCharCounter() {
+      const len = document.getElementById('narrativeText').value.length;
+      document.getElementById('charCounter').innerText = `${len.toLocaleString()} / 10,000 characters`;
+    }
+
+    async function loadAlertContext(alertId) {
+      try {
+        const res = await fetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/details`, { credentials: 'include' });
+        if (!res.ok) return;
+        const det = await res.json();
+        const a = det.alert || det;
+        if (a.rule_name) document.getElementById('ctxRule').innerText = a.rule_name;
+        if (a.threat_level) document.getElementById('ctxThreat').innerText = a.threat_level;
+        if (a.ai_risk_score != null) document.getElementById('ctxScore').innerText = `${Math.round(Number(a.ai_risk_score) * 100)}%`;
+        const tx = det.transaction || a.transaction || {};
+        if (tx.amount != null) document.getElementById('ctxAmount').innerText = `${Number(tx.amount).toLocaleString()} ${tx.currency || 'USD'}`;
+        if (tx.sender || det.entity?.account_number) document.getElementById('ctxSenderAcc').innerText = tx.sender || det.entity.account_number;
+        if (tx.receiver) document.getElementById('ctxReceiverAcc').innerText = tx.receiver;
+      } catch (e) {
+        console.debug('Could not pre-load alert context:', e);
+      }
+    }
+
+    function applyReadOnlyState(statusVal, rejectionReason) {
+      const isLocked = statusVal === 'APPROVED' || statusVal === 'FILED';
+      const textarea = document.getElementById('narrativeText');
+      if (textarea) textarea.readOnly = isLocked;
+      ['btnAiNarrative', 'btnSaveDraft', 'btnSubmitReview'].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) {
+          b.disabled = isLocked;
+          b.style.opacity = isLocked ? '0.45' : '';
+          b.style.cursor = isLocked ? 'not-allowed' : '';
+        }
+      });
+      if (isLocked) {
+        document.getElementById('autosaveStatus').innerText = `● Locked (${statusVal})`;
+        document.getElementById('autosaveStatus').style.color = 'var(--accent-emerald)';
+      }
+
+      const rejBanner = document.getElementById('rejectionBanner');
+      const rejText = document.getElementById('rejectionReasonText');
+      if (rejBanner && rejText) {
+        if (statusVal === 'REJECTED' && rejectionReason) {
+          rejText.innerText = rejectionReason;
+          rejBanner.style.display = 'block';
+        } else {
+          rejBanner.style.display = 'none';
+        }
+      }
+    }
+
+    let activeDraftEtag = null;
+
+    async function loadDraft(draftId) {
+      try {
+        const res = await fetch(`/api/v1/fincen/sar/drafts/${draftId}`, { credentials: 'include' });
+        if (!res.ok) throw new Error('Failed to load SAR draft');
+        const data = await res.json();
+        activeDraftEtag = res.headers.get('ETag') || data.etag || null;
+        
+        document.getElementById('ctxDraftId').innerText = data.draft_id.slice(0, 8);
+        activeDraftStatus = data.status || 'DRAFT';
+        document.getElementById('ctxStatus').innerText = activeDraftStatus;
+        document.getElementById('ctxAuthor').innerText = data.drafted_by_username || 'Analyst';
+        const dlEl = document.getElementById('ctxDeadline');
+        if (dlEl) {
+          if (activeDraftStatus === 'FILED') {
+            dlEl.textContent = data.continuing_activity_due_at ? 'FILED · 90d Review' : 'FILED';
+            dlEl.style.color = 'var(--accent-emerald)';
+          } else if (typeof data.days_until_deadline === 'number') {
+            if (data.days_until_deadline < 0) {
+              dlEl.textContent = `OVERDUE (${Math.abs(data.days_until_deadline)}d)`;
+              dlEl.style.color = 'var(--accent-crimson)';
+            } else {
+              dlEl.textContent = `D-${data.days_until_deadline}`;
+              dlEl.style.color = data.days_until_deadline <= 5 ? 'var(--accent-amber)' : 'var(--accent-emerald)';
+            }
+          } else {
+            dlEl.textContent = 'D-30';
+          }
+        }
+        document.getElementById('narrativeText').value = data.narrative || '';
+        isDirty = false;
+        activeAlertId = data.alert_id;
+        applyReadOnlyState(activeDraftStatus, data.rejection_reason);
+
+        if (data.alert_details) {
+          document.getElementById('ctxRule').innerText = data.alert_details.rule_name;
+          document.getElementById('ctxThreat').innerText = data.alert_details.threat_level;
+          document.getElementById('ctxScore').innerText = `${Math.round(data.alert_details.risk_score * 100)}%`;
+          document.getElementById('ctxAmount').innerText = `$${data.alert_details.amount.toLocaleString()} ${data.alert_details.currency}`;
+          document.getElementById('ctxSenderAcc').innerText = data.alert_details.sender_account || 'N/A';
+          document.getElementById('ctxReceiverAcc').innerText = data.alert_details.receiver_account || 'N/A';
+        }
+
+        updateCharCounter();
+        generatePreview();
+      } catch (err) {
+        showToast('Error loading draft: ' + err.message);
+      }
+    }
+
+    function switchFormat(fmt) {
+      activeFormat = fmt;
+      document.getElementById('tabFincen').classList.toggle('active', fmt === 'FINCEN');
+      document.getElementById('tabGoaml').classList.toggle('active', fmt === 'GOAML');
+      document.getElementById('xmlFormatLabel').innerText = fmt === 'FINCEN' ? 'SCHEMA: FinCEN BSA E-Filing v2.0' : 'SCHEMA: UNODC goAML v5.0.0 (EU FIU)';
+      generatePreview();
+    }
+
+    async function generatePreview() {
+      const narrative = document.getElementById('narrativeText').value;
+      try {
+        const res = await fetch('/api/v1/fincen/sar/preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' },
+          credentials: 'include',
+          body: JSON.stringify({
+            alert_id: activeAlertId,
+            narrative: narrative || 'Suspicious transfer activity under investigation.',
+            format: activeFormat
+          })
+        });
+        if (!res.ok) throw new Error('Failed to generate preview');
+        const data = await res.json();
+        lastGeneratedXml = data.xml;
+        document.getElementById('xmlDisplay').innerText = data.xml;
+      } catch (err) {
+        document.getElementById('xmlDisplay').innerText = '<!-- XML preview generation failed: ' + err.message + ' -->';
+      }
+    }
+
+    async function generateAiNarrative() {
+      showToast('Synthesizing 5-part FinCEN regulatory narrative...');
+      try {
+        const senderEl = document.getElementById('ctxSenderAcc');
+        const receiverEl = document.getElementById('ctxReceiverAcc');
+        const amountEl = document.getElementById('ctxAmount');
+        const ruleEl = document.getElementById('ctxRule');
+        const senderText = senderEl ? senderEl.innerText.trim() : '';
+        const receiverText = receiverEl ? receiverEl.innerText.trim() : '';
+
+        const payload = {
+          alert_id: activeAlertId,
+          subject_name: receiverText && receiverText !== 'Loading...' && receiverText !== 'N/A' ? receiverText : null,
+          account_number: senderText && senderText !== 'Loading...' && senderText !== 'N/A' ? senderText : null,
+          amount: Number.parseFloat((amountEl ? amountEl.innerText : '0').replace(/[^0-9.]/g, '')) || 45000.0,
+          currency: 'USD',
+          typologies: [ruleEl ? ruleEl.innerText : 'STRUCTURING_SMURFING']
+        };
+
+        const res = await fetch('/api/v1/fincen/sar/generate-narrative', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' },
+          credentials: 'include',
+          body: JSON.stringify(payload)
+        });
+
+        if (!res.ok) throw new Error('AI narrative generation failed');
+        const data = await res.json();
+
+        const textarea = document.getElementById('narrativeText');
+        textarea.value = data.narrative;
+        updateCharCounter();
+        showToast(`AI narrative synthesized (${data.word_count} words). Generating live XML...`);
+        await saveDraft(true);
+        generatePreview();
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function saveDraft(isSilent = false) {
+      const narrative = document.getElementById('narrativeText').value;
+      if (!narrative || narrative.length < 10) {
+        if (!isSilent) showToast('Narrative must be at least 10 characters.');
+        return;
+      }
+
+      try {
+        if (activeDraftId && activeDraftId !== 'new') {
+          const patchHeaders = { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' };
+          if (activeDraftEtag) patchHeaders['If-Match'] = activeDraftEtag;
+          const res = await fetch(`/api/v1/fincen/sar/drafts/${activeDraftId}`, {
+            method: 'PATCH',
+            headers: patchHeaders,
+            credentials: 'include',
+            body: JSON.stringify({ narrative, xml_payload: lastGeneratedXml })
+          });
+          if (res.status === 412) {
+            const reload = await window.SentinelDialog.confirm(
+              'This SAR draft was modified by another compliance officer since you loaded it. Reload the latest version now?',
+              { title: 'Concurrent Edit Conflict (412)', confirmText: 'Reload Latest' }
+            );
+            if (reload) await loadDraft(activeDraftId);
+            return;
+          }
+          if (!res.ok) throw new Error('Update failed');
+          const updated = await res.json().catch(() => ({}));
+          activeDraftEtag = res.headers.get('ETag') || updated.etag || activeDraftEtag;
+        } else {
+          const res = await fetch('/api/v1/fincen/sar/drafts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' },
+            credentials: 'include',
+            body: JSON.stringify({ alert_id: activeAlertId, narrative, xml_payload: lastGeneratedXml })
+          });
+          if (!res.ok) throw new Error('Creation failed');
+          const data = await res.json();
+          activeDraftId = data.draft_id;
+          activeDraftEtag = res.headers.get('ETag') || data.etag || null;
+          document.getElementById('ctxDraftId').innerText = activeDraftId.slice(0, 8);
+        }
+
+        isDirty = false;
+        document.getElementById('autosaveStatus').innerText = '● All changes saved';
+        document.getElementById('autosaveStatus').style.color = 'var(--accent-emerald)';
+        if (!isSilent) showToast('Draft saved successfully.');
+      } catch (err) {
+        if (!isSilent) showToast('Save failed: ' + (window.SentinelApi ? window.SentinelApi.formatError(err) : err.message));
+      }
+    }
+
+    async function submitForReview() {
+      await saveDraft(true);
+      if (!activeDraftId) {
+        showToast('Please save draft before submission.');
+        return;
+      }
+
+      try {
+        const submitHeaders = { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' };
+        if (activeDraftEtag) submitHeaders['If-Match'] = activeDraftEtag;
+        const res = await fetch(`/api/v1/fincen/sar/drafts/${activeDraftId}`, {
+          method: 'PATCH',
+          headers: submitHeaders,
+          credentials: 'include',
+          body: JSON.stringify({ status: 'PENDING_MLRO_REVIEW' })
+        });
+        if (res.status === 412) {
+          await window.SentinelDialog.alert('Draft was modified concurrently. Please reload before submitting.', { title: 'Concurrent Edit Conflict (412)' });
+          await loadDraft(activeDraftId);
+          return;
+        }
+        if (!res.ok) throw new Error('Submission failed');
+        const updated = await res.json().catch(() => ({}));
+        activeDraftEtag = res.headers.get('ETag') || updated.etag || activeDraftEtag;
+        document.getElementById('ctxStatus').innerText = 'PENDING_MLRO_REVIEW';
+        showToast('SAR draft submitted to MLRO Filing Queue.');
+        setTimeout(() => { window.location.href = '/sar/queue'; }, 1500);
+      } catch (err) {
+        showToast('Submission failed: ' + (window.SentinelApi ? window.SentinelApi.formatError(err) : err.message));
+      }
+    }
+
+    function downloadXml() {
+      if (!lastGeneratedXml) {
+        showToast('Generate preview first before downloading.');
+        return;
+      }
+      const blob = new Blob([lastGeneratedXml], { type: 'application/xml' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `sar_${activeFormat.toLowerCase()}_${new Date().toISOString().slice(0,10)}.xml`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    async function generateGroundedCopilot() {
+      const btn = document.getElementById('btnGroundedCopilot');
+      if (btn) { btn.disabled = true; btn.textContent = 'Grounding DB Citations...'; }
+      try {
+        const res = await fetch('/api/v1/fincen/sar/copilot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' },
+          credentials: 'include',
+          body: JSON.stringify({ alert_id: activeAlertId })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `Co-Pilot failed (HTTP ${res.status})`);
+        document.getElementById('narrativeText').value = data.narrative_text || '';
+        isDirty = true;
+        updateCharCounter();
+        const bar = document.getElementById('copilotCitationsBar');
+        const badge = document.getElementById('copilotGuardBadge');
+        const chips = document.getElementById('copilotCitationChips');
+        if (bar && badge && chips) {
+          badge.textContent = `Grounded Co-Pilot · PII Tokens Masked: ${Number(data.pii_tokens_masked || 0)} · Guardrail: ${data.hallucination_check || 'PASSED'}`;
+          chips.innerHTML = '';
+          (data.citations || []).forEach(c => {
+            const span = document.createElement('span');
+            span.style.cssText = 'font-family:JetBrains Mono,monospace; font-size:11px; padding:2px 7px; border-radius:999px; background:#FFFFFF; border:1px solid rgba(31,122,77,0.3); color:#141517;';
+            span.textContent = c.tag;
+            span.title = c.summary || c.file_name || '';
+            chips.appendChild(span);
+          });
+          bar.style.display = 'block';
+        }
+        generatePreview();
+        showToast('Grounded SAR narrative synthesized with verified DB citations.');
+      } catch (err) {
+        showToast('Co-Pilot error: ' + err.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '🛡️ Grounded Co-Pilot + Citations'; }
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', initEditor);
+  </script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Prometheus Precomputed SLI / SLO & Error-Budget Recording Rules
+# ════════════════════════════════════════════════════════════════════════════
+# Kept in a dedicated PrometheusRule manifest separate from alert rules so
+# dashboards and multi-window burn-rate queries execute in O(1) without
+# rescanning raw 30-day histogram/counter series.
+# Target Availability SLO: 99.95% (error budget fraction = 0.0005).
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: aml-platform-recording-rules
+  namespace: aml-system
+  labels:
+    app.kubernetes.io/name: aml-platform
+    role: recording-rules
+spec:
+  groups:
+  - name: aml.slo.recording
+    interval: 30s
+    rules:
+    - record: aml:http_requests:rate5m
+      expr: sum(rate(http_requests_total[5m]))
+
+    - record: aml:http_requests_errors:ratio_rate5m
+      expr: |
+        sum(rate(http_requests_total{status=~"5.."}[5m]))
+        /
+        clamp_min(sum(rate(http_requests_total[5m])), 1)
+
+    - record: aml:http_requests_errors:ratio_rate30m
+      expr: |
+        sum(rate(http_requests_total{status=~"5.."}[30m]))
+        /
+        clamp_min(sum(rate(http_requests_total[30m])), 1)
+
+    - record: aml:http_requests_errors:ratio_rate1h
+      expr: |
+        sum(rate(http_requests_total{status=~"5.."}[1h]))
+        /
+        clamp_min(sum(rate(http_requests_total[1h])), 1)
+
+    - record: aml:http_requests_errors:ratio_rate6h
+      expr: |
+        sum(rate(http_requests_total{status=~"5.."}[6h]))
+        /
+        clamp_min(sum(rate(http_requests_total[6h])), 1)
+
+    - record: aml:http_requests_errors:ratio_rate3d
+      expr: |
+        sum(rate(http_requests_total{status=~"5.."}[3d]))
+        /
+        clamp_min(sum(rate(http_requests_total[3d])), 1)
+
+    - record: aml:slo:availability_30d
+      expr: |
+        1 - (
+          sum(increase(http_requests_total{status=~"5.."}[30d]))
+          /
+          clamp_min(sum(increase(http_requests_total[30d])), 1)
+        )
+
+    - record: aml:slo:error_budget_remaining_ratio
+      expr: |
+        clamp_min(
+          1 - (
+            (
+              sum(increase(http_requests_total{status=~"5.."}[30d]))
+              /
+              clamp_min(sum(increase(http_requests_total[30d])), 1)
+            ) / 0.0005
+          ),
+          0
+        )
+
+    - record: aml:slo:error_budget_burn_rate_1h
+      expr: aml:http_requests_errors:ratio_rate1h / 0.0005
+
+    - record: aml:slo:http_latency_p99_5m
+      expr: |
+        histogram_quantile(
+          0.99,
+          sum by (le) (rate(http_request_duration_seconds_bucket[5m]))
+        )
+
+    - record: aml:slo:score_latency_p99_5m
+      expr: |
+        histogram_quantile(
+          0.99,
+          sum by (le) (rate(http_request_duration_seconds_bucket{endpoint="/api/v1/transactions/score"}[5m]))
+        )

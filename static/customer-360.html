@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Customer 360 Dossier | AML Sentinel</title>
+  <!-- @SENTINEL_HEAD_ASSETS -->
+  <link rel="stylesheet" href="/static/fonts/fonts.css?v=20261129">
+  <style>
+    :root {
+      --bg-dark: #ECEBE7;
+      --bg-surface: #FFFFFF;
+      --bg-card: #FFFFFF;
+      --bg-elevated: #F5F4F0;
+      --border-subtle: rgba(20,21,23,0.09);
+      --border-focus: #141517;
+      --text-main: #141517;
+      --text-muted: #5C6068;
+      --text-dim: #6B6F7A;
+      --accent-cyan: #141517;
+      --accent-blue: #141517;
+      --accent-emerald: #4C7A5E;
+      --accent-amber: #F5A623;
+      --accent-crimson: #C1443B;
+      --accent-purple: #141517;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      font-family: 'Inter', -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .header-nav {
+      background: #141517;
+      border-bottom: 1px solid rgba(255,255,255,0.10);
+      padding: 0 1.5rem;
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      font-size: 0.95rem;
+      text-decoration: none;
+      color: #E7E9EF;
+    }
+    .brand-badge {
+      background: rgba(245, 166, 35, 0.16);
+      border: 1px solid rgba(245, 166, 35, 0.35);
+      padding: 3px 9px;
+      border-radius: 9999px;
+      font-size: 0.68rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 600;
+      color: #F5A623;
+    }
+    .nav-links { display: flex; gap: 0.5rem; }
+    .nav-link {
+      color: #9FA6B8;
+      text-decoration: none;
+      font-size: 0.825rem;
+      padding: 6px 12px;
+      border-radius: 6px;
+      transition: all 0.15s ease;
+      font-weight: 500;
+    }
+    .nav-link:hover {
+      color: #FFFFFF;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .nav-link.active {
+      color: #141517;
+      background: #FFFFFF;
+      font-weight: 600;
+    }
+    .user-pill {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.8rem;
+      background: rgba(255,255,255,0.07);
+      color: #E7E9EF;
+      padding: 4px 10px;
+      border-radius: 20px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+    }
+    .role-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.65rem;
+      background: rgba(245,166,35,0.16);
+      color: #F5A623;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid rgba(61, 90, 128, 0.4);
+    }
+    .btn-logout {
+      background: transparent;
+      border: none;
+      color: #9FA6B8;
+      cursor: pointer;
+      font-size: 0.75rem;
+      margin-left: 0.25rem;
+      transition: color 0.15s;
+    }
+    .btn-logout:hover { color: #fca5a5; }
+
+    .dossier-layout {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      flex: 1;
+      height: calc(100vh - 56px);
+      overflow: hidden;
+    }
+    .customer-sidebar {
+      background: #F5F4F0;
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+    .search-box {
+      padding: 1rem;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .search-input {
+      width: 100%;
+      background: #FFFFFF;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 8px 12px;
+      color: var(--text-main);
+      font-size: 0.825rem;
+      outline: none;
+    }
+    .customer-list {
+      flex: 1;
+      overflow-y: auto;
+    }
+    .customer-item {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .customer-item:hover, .customer-item.active {
+      background: #E7EDF4;
+      border-left: 3px solid var(--accent-blue);
+    }
+    .customer-name { font-weight: 600; font-size: 0.85rem; color: var(--text-main); }
+    .customer-sub { font-size: 0.725rem; color: var(--text-dim); margin-top: 2px; font-family: 'JetBrains Mono', monospace; }
+
+    .dossier-pane {
+      padding: 1.5rem 2rem;
+      overflow-y: auto;
+      background: var(--bg-dark);
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+    }
+
+    .hero-strip {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 1.25rem 1.5rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+    }
+    .hero-meta { display: flex; align-items: center; gap: 1.25rem; min-width: 260px; }
+    .hero-avatar {
+      width: 48px;
+      height: 48px;
+      flex-shrink: 0;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent-blue), var(--accent-purple));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 1.1rem;
+      color: #fff;
+    }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    .hero-actions .btn { white-space: nowrap; text-decoration: none; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.25rem;
+    }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 1.25rem;
+    }
+    .card-title {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-dim);
+      font-weight: 600;
+      margin-bottom: 0.75rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .gauge-container {
+      display: flex;
+      align-items: center;
+      gap: 1.5rem;
+    }
+    .gauge-circle {
+      width: 100px;
+      height: 100px;
+      border-radius: 50%;
+      background: conic-gradient(var(--accent-crimson) 0% 75%, rgba(255,255,255,0.08) 75% 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    .gauge-inner {
+      width: 76px;
+      height: 76px;
+      border-radius: 50%;
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .gauge-val { font-size: 1.3rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; }
+    .gauge-lbl { font-size: 0.6rem; color: var(--text-dim); text-transform: uppercase; }
+
+    .factor-table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
+    .factor-table th {
+      padding: 4px 0 6px 0;
+      text-align: left;
+      font-size: 0.65rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-dim);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .factor-table td { padding: 5px 0; }
+    .factor-bar {
+      height: 6px;
+      border-radius: 3px;
+      background: var(--border-subtle);
+      overflow: hidden;
+      margin-top: 3px;
+    }
+    .factor-fill { height: 100%; background: var(--accent-blue); border-radius: 3px; }
+
+    .badge-strip { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .status-pill {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.7rem;
+      padding: 3px 8px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-weight: 600;
+    }
+    .pill-green { background: #E9F1EC; color: #2D6343; border: 1px solid rgba(76, 122, 94, 0.35); }
+    .pill-amber { background: #FBF1DF; color: #8A5816; border: 1px solid rgba(201, 138, 46, 0.35); }
+    .pill-red { background: #FBEAE8; color: #A8322A; border: 1px solid rgba(193, 68, 59, 0.35); }
+
+    .ubo-tree-node {
+      background: #F5F4F0;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 8px 12px;
+      margin-bottom: 0.5rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.8rem;
+    }
+
+    .btn {
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid var(--border-subtle);
+      background: #FFFFFF;
+      color: var(--text-main);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      transition: all 0.15s;
+    }
+    .btn:hover { background: #F5F4F0; border-color: var(--text-dim); }
+    .btn-danger { background: #FBEAE8; color: #A8322A; border-color: rgba(193, 68, 59, 0.35); }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    .btn-danger:hover { background: #F5D5D2; }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--bg-elevated);
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      font-size: 0.825rem;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+      z-index: 100;
+      display: none;
+    }
+
+    @keyframes pulseSkeleton {
+      0% { opacity: 0.4; }
+      50% { opacity: 0.85; }
+      100% { opacity: 0.4; }
+    }
+    .skeleton-box {
+      display: inline-block;
+      height: 14px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.08);
+      animation: pulseSkeleton 1.4s ease-in-out infinite;
+    }
+  </style>
+  <script src="/static/ui-dialogs.js?v=20261121-w4"></script>
+</head>
+<body>
+
+  <!-- Top Navigation Header -->
+    <!-- @SENTINEL_TOPBAR -->
+  <div class="sentinel-page-scroll">
+
+  <div class="dossier-layout">
+    <!-- Customer List Sidebar -->
+    <div class="customer-sidebar">
+      <div class="search-box">
+        <label for="customerSearch" class="sr-only">Search accounts by name, account number, or BIC</label>
+        <input type="text" id="customerSearch" class="search-input" placeholder="Search name, account, BIC..." aria-label="Search name, account, BIC" oninput="handleSearch()">
+      </div>
+      <div class="customer-list" id="customerList">
+        <div style="padding:1.5rem; text-align:center; color:var(--text-dim); font-size:0.8rem;">Loading accounts...</div>
+      </div>
+    </div>
+
+    <!-- Main Customer Dossier Workspace -->
+    <div class="dossier-pane" id="dossierPane">
+      
+      <!-- Hero Header Strip -->
+      <div class="hero-strip">
+        <div class="hero-meta">
+          <div class="hero-avatar" id="dossierAvatar">JS</div>
+          <div>
+            <div style="display:flex; align-items:center; gap:0.6rem;">
+              <h2 style="font-size:1.25rem; font-weight:700;" id="dossierName">Acme International Holdings Ltd</h2>
+              <span class="status-pill pill-amber" id="dossierRiskTier">HIGH RISK</span>
+              <span class="status-pill pill-green" id="dossierStatus">ACTIVE</span>
+            </div>
+            <div style="font-size:0.75rem; color:var(--text-muted); margin-top:4px; font-family:'JetBrains Mono',monospace;">
+              ACC: <span id="dossierAccNum" style="color:var(--text-main);">—</span> &bull;
+              BIC: <span id="dossierBic" style="color:var(--text-main); font-weight:600;">DEUTDEDDFXX</span> &bull;
+              ONBOARDED: <span id="dossierCreated">2026-01-14</span>
+            </div>
+          </div>
+        </div>
+        <div class="hero-actions">
+          <button class="btn" onclick="rescreenCustomer()">Run Watchlist Check</button>
+          <button class="btn" onclick="runLiveAdverseMedia()">Screen Negative News</button>
+          <button class="btn" onclick="requestEdd()">Initiate EDD Review</button>
+          <button class="btn btn-danger" id="freezeBtn" onclick="toggleFreeze()">Freeze Account</button>
+          <a class="btn" id="networkGraphLink" href="/network">View Network ➔</a>
+        </div>
+      </div>
+
+      <!-- Risk Factors & Screening Strip -->
+      <div class="grid-2">
+        <!-- Card 1: Risk Gauge Breakdown -->
+        <div class="card">
+          <div class="card-title">
+            <span>Dynamic Risk Score Engine</span>
+            <span style="font-family:'JetBrains Mono',monospace; color:var(--text-dim);" id="riskModelVer">MODEL: BLENDED-v2</span>
+          </div>
+          <div class="gauge-container">
+            <div class="gauge-circle" id="riskGaugeCircle">
+              <div class="gauge-inner">
+                <div class="gauge-val" id="riskScoreVal">82%</div>
+                <div class="gauge-lbl">Risk Score</div>
+              </div>
+            </div>
+            <div style="flex:1;">
+              <table class="factor-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Risk Dimension</th>
+                    <th scope="col" style="text-align:right;">Score</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Geographic Risk (BIC)</td>
+                    <td style="text-align:right;" id="fGeo">65%</td>
+                  </tr>
+                  <tr><td colspan="2"><div class="factor-bar"><div class="factor-fill" id="fGeoBar" style="width:65%"></div></div></td></tr>
+                  <tr>
+                    <td>Velocity & Turnover</td>
+                    <td style="text-align:right;" id="fVel">78%</td>
+                  </tr>
+                  <tr><td colspan="2"><div class="factor-bar"><div class="factor-fill" id="fVelBar" style="width:78%; background:var(--accent-amber)"></div></div></td></tr>
+                  <tr>
+                    <td>Sanctions & PEP Proximity</td>
+                    <td style="text-align:right;" id="fPep">85%</td>
+                  </tr>
+                  <tr><td colspan="2"><div class="factor-bar"><div class="factor-fill" id="fPepBar" style="width:85%; background:var(--accent-crimson)"></div></div></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 2: Screening & Watchlist Badges -->
+        <div class="card">
+          <div class="card-title">Watchlist & Adverse Media Screening</div>
+          <div class="badge-strip" style="margin-bottom:1rem;">
+            <span class="status-pill pill-green" id="ofacBadge">✓ OFAC SDN: CLEARED</span>
+            <span class="status-pill pill-green" id="unBadge">✓ UN CONSOLIDATED: CLEARED</span>
+            <span class="status-pill pill-amber" id="pepBadge">⚠ PEP: TIER-2 ASSOCIATE</span>
+            <span class="status-pill pill-green" id="mediaBadge">✓ ADVERSE MEDIA: 0 HITS</span>
+          </div>
+          <div style="font-size:0.75rem; color:var(--text-muted); line-height:1.5;">
+            Automated nightly batch re-screening matches against U.S. Treasury OFAC, UN 1267, EU Consolidated sanctions, and Dow Jones PEP databases.
+          </div>
+          <div style="margin-top:0.75rem; font-size:0.7rem; font-family:'JetBrains Mono',monospace; color:var(--text-dim);">
+            Last Screened: <span id="lastScreenTime">Today, 04:00 UTC</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Corporate UBO & Transaction Timeline -->
+      <div class="grid-2">
+        <!-- Card 3: Neo4j UBO Corporate Hierarchy -->
+        <div class="card">
+          <div class="card-title">Beneficial Ownership (UBO Graph)</div>
+          <div id="uboContainer">
+            <div class="ubo-tree-node">
+              <div>
+                <strong style="color:#fff;">Elena Rostova</strong>
+                <div style="font-size:0.7rem; color:var(--text-dim); font-family:'JetBrains Mono',monospace;">TAX-ID: CY99182301 &bull; Direct Shareholder</div>
+              </div>
+              <span class="status-pill pill-amber">55.0% UBO</span>
+            </div>
+            <div class="ubo-tree-node">
+              <div>
+                <strong style="color:#fff;">Valentin Korolev</strong>
+                <div style="font-size:0.7rem; color:var(--text-dim); font-family:'JetBrains Mono',monospace;">TAX-ID: CY44192004 &bull; Managing Director</div>
+              </div>
+              <span class="status-pill pill-green">25.0% UBO</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 4: Historical Alerts & EDD -->
+        <div class="card">
+          <div class="card-title">Linked Alerts & EDD Inquiries</div>
+          <div id="alertHistoryList" style="max-height:220px; overflow-y:auto;">
+            <div style="font-size:0.8rem; color:var(--text-dim);">Loading alert history...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Transaction History Table -->
+      <div class="card">
+        <div class="card-title">Recent Transaction Activity</div>
+        <table style="width:100%; border-collapse:collapse; font-size:0.8rem;">
+          <thead>
+            <tr style="text-align:left; border-bottom:1px solid var(--border-subtle); color:var(--text-dim); font-size:0.7rem;">
+              <th style="padding:6px 0;">DIRECTION</th>
+              <th>COUNTERPARTY</th>
+              <th>AMOUNT</th>
+              <th>TIMESTAMP</th>
+            </tr>
+          </thead>
+          <tbody id="txHistoryBody">
+            <tr><td colspan="4" style="padding:1rem 0; color:var(--text-dim);">Loading transactions...</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+    </div>
+  </div>
+
+  </div>
+  <div id="toast" class="toast"></div>
+
+<script>
+    let activeCustomerId = null;
+    let customerListCache = [];
+    let activeCustomerData = null;
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.innerText = msg;
+      t.style.display = 'block';
+      setTimeout(() => { t.style.display = 'none'; }, 3000);
+    }
+
+    async function initCustomerDossier() {
+      applyRoleBasedVisibility();
+
+      // Parse ID from URL path or query parameter
+      const urlParams = new URLSearchParams(window.location.search);
+      const queryId = urlParams.get('id') || urlParams.get('account_id');
+      const pathSegments = window.location.pathname.split('/');
+      if (pathSegments.length >= 3 && pathSegments[1] === 'customers' && pathSegments[2]) {
+        activeCustomerId = pathSegments[2];
+      } else if (queryId) {
+        activeCustomerId = queryId;
+      }
+
+      await loadCustomerList();
+      if (activeCustomerId) {
+        await loadDossier(activeCustomerId);
+      } else if (customerListCache.length > 0) {
+        await loadDossier(customerListCache[0].id);
+      }
+    }
+
+    function renderSkeletonCustomerList() {
+      const listEl = document.getElementById('customerList');
+      if (!listEl) return;
+      listEl.innerHTML = new Array(5).fill(0).map(() => `
+        <div class="customer-item" style="pointer-events:none;">
+          <div class="skeleton-box" style="width:120px; height:14px; margin-bottom:6px;"></div>
+          <div class="skeleton-box" style="width:160px; height:10px;"></div>
+        </div>
+      `).join('');
+    }
+
+    let customerSearchTimer = null;
+    let customerListAbort = null;
+    let dossierAbort = null;
+
+    async function loadCustomerList(search = '') {
+      if (customerListAbort) customerListAbort.abort();
+      customerListAbort = new AbortController();
+      try {
+        if (!customerListCache.length) renderSkeletonCustomerList();
+        const url = search ? `/api/v1/customers?search=${encodeURIComponent(search)}` : '/api/v1/customers';
+        const res = await fetch(url, { credentials: 'include', signal: customerListAbort.signal });
+        if (!res.ok) throw new Error('Failed to load customers');
+        const data = await res.json();
+        customerListCache = data.items || [];
+        renderCustomerList();
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+        showToast('Error loading customer list: ' + err.message);
+      }
+    }
+
+    function renderCustomerList() {
+      const listEl = document.getElementById('customerList');
+      if (!customerListCache.length) {
+        listEl.innerHTML = '<div style="padding:1.5rem; text-align:center; color:var(--text-dim); font-size:0.8rem;">No customer accounts found.</div>';
+        return;
+      }
+
+      const _escC = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      listEl.innerHTML = customerListCache.map(c => {
+        const isActive = c.id === activeCustomerId;
+        const safeId = _escC(String(c.id ?? ''));
+        return `
+          <div class="customer-item ${isActive ? 'active' : ''}" tabindex="0" role="button" data-customer-id="${safeId}">
+            <div class="customer-name">${_escC(c.owner_name || 'Anonymous Account')}</div>
+            <div class="customer-sub">${_escC(c.account_number)} &bull; ${Math.round(Number(c.risk_score || 0) * 100)}% Risk</div>
+          </div>
+        `;
+      }).join('');
+      listEl.querySelectorAll('.customer-item').forEach(el => {
+        const cid = el.dataset.customerId || '';
+        el.addEventListener('click', () => selectCustomer(cid));
+        el.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectCustomer(cid); }
+        });
+      });
+    }
+
+    function handleSearch() {
+      const q = document.getElementById('customerSearch').value;
+      clearTimeout(customerSearchTimer);
+      customerSearchTimer = setTimeout(() => loadCustomerList(q), 300);
+    }
+
+    function selectCustomer(id) {
+      activeCustomerId = id;
+      renderCustomerList();
+      loadDossier(id);
+    }
+
+    function getRiskGaugeColor(scorePct) {
+      if (scorePct >= 80) return 'var(--accent-crimson)';
+      if (scorePct >= 50) return 'var(--accent-amber)';
+      return 'var(--accent-emerald)';
+    }
+
+    function safeScorePercentage(score) {
+      const isValidNumber = typeof score === 'number' && !Number.isNaN(score);
+      const rawScore = isValidNumber ? score : 0.8;
+      return Math.min(Math.max(Math.round(rawScore * 100), 0), 100);
+    }
+
+    function safeBarPct(val, def) {
+      const resolved = val !== undefined && val !== null ? val : def;
+      return Math.min(Math.max(Math.round(resolved * 100), 0), 100);
+    }
+
+    function updateRiskGauge(d) {
+      const rawPct = Number(safeScorePercentage(d.risk_score));
+      const scorePct = Number.isFinite(rawPct) ? Math.min(100, Math.max(0, Math.round(rawPct))) : 0;
+      document.getElementById('riskScoreVal').innerText = `${scorePct}%`;
+      const gaugeColor = getRiskGaugeColor(scorePct);
+      document.getElementById('riskGaugeCircle').style.background = `conic-gradient(${gaugeColor} 0% ${scorePct}%, rgba(20,21,23,0.08) ${scorePct}% 100%)`;
+
+      const rb = d.risk_breakdown || {};
+      const geoPct = safeBarPct(rb.jurisdiction_risk, 0.2);
+      document.getElementById('fGeo').innerText = `${geoPct}%`;
+      document.getElementById('fGeoBar').style.width = `${geoPct}%`;
+
+      const velPct = safeBarPct(rb.velocity_risk, 0.4);
+      document.getElementById('fVel').innerText = `${velPct}%`;
+      document.getElementById('fVelBar').style.width = `${velPct}%`;
+
+      const pepPct = safeBarPct(rb.pep_risk, 0.1);
+      document.getElementById('fPep').innerText = `${pepPct}%`;
+      document.getElementById('fPepBar').style.width = `${pepPct}%`;
+    }
+
+    function renderUbos(ubos) {
+      const uboContainer = document.getElementById('uboContainer');
+      if (!ubos || ubos.length === 0) {
+        uboContainer.innerHTML = '<div style="font-size:0.8rem; color:var(--text-dim); padding:0.5rem 0;">No corporate UBO tree recorded for this individual account.</div>';
+        return;
+      }
+      const _escU = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      uboContainer.innerHTML = ubos.map(u => `
+        <div class="ubo-tree-node">
+          <div>
+            <strong style="color:var(--text-main);">${_escU(u.name)}</strong>
+            <div style="font-size:0.7rem; color:var(--text-dim); font-family:'JetBrains Mono',monospace;">TAX-ID: ${_escU(u.tax_id)} &bull; Beneficial Owner</div>
+          </div>
+          <span class="status-pill pill-amber">${_escU(u.percentage)}% UBO</span>
+        </div>
+      `).join('');
+    }
+
+    function renderAlerts(alerts) {
+      const alertHistoryList = document.getElementById('alertHistoryList');
+      if (!alerts || alerts.length === 0) {
+        alertHistoryList.innerHTML = '<div style="font-size:0.8rem; color:var(--text-dim); padding:0.5rem 0;">No active alerts on this account.</div>';
+        return;
+      }
+      const _escA = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      alertHistoryList.innerHTML = alerts.map(a => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid rgba(20,21,23,0.08); font-size:0.75rem;">
+          <div>
+            <span class="status-pill ${a.threat_level === 'CRITICAL' ? 'pill-red' : 'pill-amber'}">${_escA(a.threat_level)}</span>
+            <span style="color:var(--text-main); font-weight:600; margin-left:6px;">${_escA(a.rule_name)}</span>
+          </div>
+          <span style="font-family:'JetBrains Mono',monospace; color:var(--text-dim);">${_escA(String(a.created_at || '').slice(0,10))}</span>
+        </div>
+      `).join('');
+    }
+
+    function renderTransactions(transactions) {
+      const txHistoryBody = document.getElementById('txHistoryBody');
+      if (!transactions || transactions.length === 0) {
+        txHistoryBody.innerHTML = '<tr><td colspan="4" style="padding:1rem 0; color:var(--text-dim);">No recent transaction history recorded.</td></tr>';
+        return;
+      }
+      const _escT = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      txHistoryBody.innerHTML = transactions.map(t => `
+        <tr style="border-bottom:1px solid rgba(20,21,23,0.08);">
+          <td style="padding:6px 0;"><span class="status-pill ${t.type === 'INBOUND' ? 'pill-green' : 'pill-amber'}">${_escT(t.type)}</span></td>
+          <td class="mono" style="font-size:0.75rem;">${_escT(t.counterparty)}</td>
+          <td class="mono" style="font-weight:600; color:var(--text-main);">$${Number(t.amount || 0).toLocaleString()} ${_escT(t.currency)}</td>
+          <td class="mono" style="font-size:0.7rem; color:var(--text-dim);">${_escT(String(t.timestamp || '').slice(0,16).replace('T', ' '))}</td>
+        </tr>
+      `).join('');
+    }
+
+    function updateWatchlistCard(d) {
+      const rb = d.risk_breakdown || {};
+      const pepScore = Number(rb.pep_risk || 0);
+      const mediaScore = Number(rb.adverse_media_risk || 0);
+      const isHighSanctions = (d.alerts || []).some(a => String(a.rule_name || '').toUpperCase().includes('SANCTION'));
+
+      const ofacEl = document.getElementById('ofacBadge');
+      const unEl = document.getElementById('unBadge');
+      const pepEl = document.getElementById('pepBadge');
+      const mediaEl = document.getElementById('mediaBadge');
+      const lastScreenEl = document.getElementById('lastScreenTime');
+
+      if (ofacEl) {
+        ofacEl.className = `status-pill ${isHighSanctions ? 'pill-red' : 'pill-green'}`;
+        ofacEl.innerText = isHighSanctions ? '⚠ OFAC SDN: REVIEW REQUIRED' : '✓ OFAC SDN: CLEARED';
+      }
+      if (unEl) {
+        unEl.className = `status-pill ${isHighSanctions ? 'pill-amber' : 'pill-green'}`;
+        unEl.innerText = isHighSanctions ? '⚠ UN CONSOLIDATED: REVIEW' : '✓ UN CONSOLIDATED: CLEARED';
+      }
+      if (pepEl) {
+        const eddList = Array.isArray(d.edd_history) ? d.edd_history : [];
+        const pepEdd = eddList.find(e => String(e.trigger_reason || '').toUpperCase().includes('PEP'));
+        const pepFlag = pepScore >= 0.5 || Boolean(pepEdd);
+        pepEl.className = `status-pill ${pepFlag ? 'pill-amber' : 'pill-green'}`;
+        if (pepScore >= 0.8) {
+          pepEl.innerText = `⚠ PEP RISK: ${Math.round(pepScore * 100)}%`;
+        } else if (pepEdd) {
+          const st = String(pepEdd.status || 'REVIEW').toUpperCase();
+          pepEl.innerText = st === 'RESOLVED' ? '⚠ PEP: HISTORICAL HIT (RESOLVED)' : `⚠ PEP: EDD ${st}`;
+        } else {
+          pepEl.innerText = '✓ PEP: CLEARED';
+        }
+      }
+      if (mediaEl) {
+        const mediaFlag = mediaScore >= 0.5;
+        mediaEl.className = `status-pill ${mediaFlag ? 'pill-amber' : 'pill-green'}`;
+        mediaEl.innerText = mediaFlag ? `⚠ ADVERSE MEDIA: FLAGGED (${Math.round(mediaScore * 100)}%)` : '✓ ADVERSE MEDIA: 0 HITS';
+      }
+      if (lastScreenEl) {
+        const ts = d.updated_at || d.created_at;
+        lastScreenEl.innerText = ts ? ts.slice(0, 16).replace('T', ' ') + ' UTC' : 'Not yet screened';
+      }
+    }
+
+    function renderEddHistory(eddList) {
+      const container = document.getElementById('alertHistoryList');
+      if (!container || !Array.isArray(eddList) || !eddList.length) return;
+      const _escE = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      const eddHtml = eddList.map(e => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--border-subtle);">
+          <div>
+            <div style="font-size:0.75rem; font-weight:600; color:#f59e0b;">EDD: ${_escE(e.trigger_reason || 'REVIEW')}</div>
+            <div style="font-size:0.7rem; color:var(--text-dim); font-family:'JetBrains Mono',monospace;">${_escE(e.status || 'OPEN')} &bull; ${e.created_at ? _escE(String(e.created_at).slice(0, 10)) : ''}</div>
+          </div>
+          <span class="status-pill pill-amber">EDD</span>
+        </div>
+      `).join('');
+      container.insertAdjacentHTML('beforeend', eddHtml);
+    }
+
+    async function loadDossier(id) {
+      if (dossierAbort) dossierAbort.abort();
+      dossierAbort = new AbortController();
+      try {
+        const res = await fetch(`/api/v1/customers/${id}/dossier`, { credentials: 'include', signal: dossierAbort.signal });
+        if (!res.ok) throw new Error('Failed to load dossier');
+        const d = await res.json();
+        activeCustomerData = d;
+
+        const safeName = d.owner_name || 'Unknown Entity';
+        document.getElementById('dossierName').innerText = safeName;
+        document.getElementById('dossierAvatar').innerText = safeName.slice(0,2).toUpperCase();
+        document.getElementById('dossierAccNum').innerText = d.account_number;
+        document.getElementById('dossierBic').innerText = d.swift_bic || 'N/A';
+        document.getElementById('dossierCreated').innerText = d.created_at ? d.created_at.slice(0,10) : 'N/A';
+
+        const statusEl = document.getElementById('dossierStatus');
+        statusEl.innerText = d.status;
+        statusEl.className = `status-pill ${d.status === 'FROZEN' ? 'pill-red' : 'pill-green'}`;
+
+        const tierEl = document.getElementById('dossierRiskTier');
+        tierEl.innerText = d.risk_tier;
+        const tierUpper = String(d.risk_tier || '').toUpperCase();
+        tierEl.className = `status-pill ${tierUpper.includes('CRITICAL') || tierUpper.includes('HIGH') ? 'pill-red' : (tierUpper.includes('MED') ? 'pill-amber' : 'pill-green')}`;
+
+        const isFrozen = d.status === 'FROZEN';
+        const freezeBtn = document.getElementById('freezeBtn');
+        freezeBtn.innerText = isFrozen ? 'Unfreeze Account' : 'Freeze Account';
+        freezeBtn.className = isFrozen ? 'btn' : 'btn btn-danger';
+
+        updateRiskGauge(d);
+        updateWatchlistCard(d);
+        renderUbos(d.ubos);
+        renderAlerts(d.alerts);
+        renderEddHistory(d.edd_history);
+        renderTransactions(d.recent_transactions);
+
+        document.getElementById('networkGraphLink').href = `/network/${d.account_number}`;
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+        showToast('Error loading dossier: ' + err.message);
+      }
+    }
+
+    async function rescreenCustomer() {
+      if (!activeCustomerId) return;
+      try {
+        const res = await fetch('/api/v1/watchlist/rescreen', {
+          method: 'POST',
+          headers: { 'X-CSRF-Protection': '1' },
+          credentials: 'include'
+        });
+        if (!res.ok) throw new Error('Re-screening trigger failed');
+        const data = await res.json();
+        showToast(`Re-screening completed. ${data.accounts_checked} evaluated, ${data.hits_detected} hits.`);
+        loadDossier(activeCustomerId);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function requestEdd() {
+      if (!activeCustomerId) return;
+      const trigger = await window.SentinelDialog.prompt('Enter EDD trigger reason (e.g., PEP_HIT, HIGH_RISK_JURISDICTION, UNUSUAL_ACTIVITY):', 'UNUSUAL_ACTIVITY', { title: 'Request Enhanced Due Diligence' });
+      if (!trigger || !trigger.trim()) return;
+      const sow = (await window.SentinelDialog.prompt('Documented Source of Wealth (optional):', '', { title: 'Source of Wealth' })) || '';
+      const sof = (await window.SentinelDialog.prompt('Documented Source of Funds (optional):', '', { title: 'Source of Funds' })) || '';
+      try {
+        const res = await fetch('/api/v1/edd/requests', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' },
+          credentials: 'include',
+          body: JSON.stringify({
+            account_id: activeCustomerId,
+            trigger_reason: trigger.trim(),
+            source_of_wealth: sow.trim() || 'Pending customer disclosure',
+            source_of_funds: sof.trim() || 'Pending customer disclosure'
+          })
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || `EDD request failed (HTTP ${res.status})`);
+        }
+        showToast('Enhanced Due Diligence (EDD) workflow initiated.');
+        loadDossier(activeCustomerId);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function toggleFreeze() {
+      if (!activeCustomerData) return;
+      const isFrozen = activeCustomerData.status === 'FROZEN';
+      const endpoint = isFrozen ? `/api/v1/accounts/${activeCustomerId}/unfreeze` : `/api/v1/accounts/${activeCustomerId}/freeze`;
+      let body = {};
+      if (!isFrozen) {
+        const reason = await window.SentinelDialog.prompt('Enter regulatory justification for freezing this account:', '', { title: 'Regulatory Account Freeze' });
+        if (!reason || !reason.trim()) return;
+        const orderRef = (await window.SentinelDialog.prompt('Enter court/regulatory order reference (optional):', '', { title: 'Order Reference' })) || '';
+        body = { reason: reason.trim(), freezing_order_ref: orderRef.trim() || undefined };
+      }
+
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' },
+          credentials: 'include',
+          body: JSON.stringify(body)
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || `Freeze/Unfreeze action failed (HTTP ${res.status})`);
+        }
+        showToast(isFrozen ? 'Account successfully unfrozen.' : 'Account frozen under regulatory mandate.');
+        loadDossier(activeCustomerId);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function runLiveAdverseMedia() {
+      const name = (document.getElementById('dossierName')?.innerText || '').trim();
+      if (!name) return;
+      showToast(`Screening live OSINT adverse media for ${name}...`);
+      try {
+        const res = await fetch('/api/v1/screening/adverse-media/live', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' },
+          credentials: 'include',
+          body: JSON.stringify({ subject_name: name, max_articles: 8 })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `OSINT screening failed (HTTP ${res.status})`);
+        const summary = `Scanned ${Number(data.total_articles_scanned || 0)} article(s) · ${Number(data.adverse_hits_count || 0)} verified adverse hit(s) · ${Number(data.false_positives_suppressed || 0)} namesake FP(s) suppressed · Highest Risk: ${Math.round(Number(data.highest_risk_score || 0) * 100)}%`;
+        await window.SentinelDialog.alert(summary, { title: 'Live Adverse Media NLP Screening' });
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', initCustomerDossier);
+  </script>
+</body>
+</html>

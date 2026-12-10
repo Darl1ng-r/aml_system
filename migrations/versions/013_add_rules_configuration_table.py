@@ -1,0 +1,41 @@
+"""add_rules_configuration_table
+
+Revision ID: 013
+Revises: 012
+Create Date: 2026-09-12 04:35:00.000000
+
+"""
+from collections.abc import Sequence
+
+from alembic import op
+
+# revision identifiers, used by Alembic.
+revision: str = '013'
+down_revision: str | None = '012'
+branch_labels: Sequence[str] | None = None
+depends_on: Sequence[str] | None = None
+
+
+def upgrade() -> None:
+    op.execute(
+        """
+        CREATE TABLE IF NOT EXISTS rules_configuration (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            rules_json JSONB NOT NULL,
+            version INTEGER NOT NULL DEFAULT 1,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_by VARCHAR(100) NOT NULL DEFAULT 'SYSTEM'
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_rules_config_updated_at
+            ON rules_configuration (updated_at DESC);
+        """
+    )
+
+
+def downgrade() -> None:
+    op.execute(
+        """
+        DROP TABLE IF EXISTS rules_configuration CASCADE;
+        """
+    )

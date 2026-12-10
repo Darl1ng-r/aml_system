@@ -1,0 +1,237 @@
+services:
+  # ════════════════════════════════════════════════════════════════════════
+  # API Gateway: Envoy Proxy (Single Ingress Point)
+  # ════════════════════════════════════════════════════════════════════════
+  envoy-gateway:
+    build:
+      context: ./deployments/docker/envoy
+      dockerfile: Dockerfile
+    container_name: aml-envoy-gateway
+    user: "101:101"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    pids_limit: 128
+    mem_limit: 256m
+    environment:
+      - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?INTERNAL_GATEWAY_SECRET must be set}
+    ports:
+      - "127.0.0.1:10000:10000" # Ingress routing port
+      - "127.0.0.1:9901:9901"   # Admin dashboard & stats
+    depends_on:
+      iam-service:
+        condition: service_healthy
+      fastapi-app:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ════════════════════════════════════════════════════════════════════════
+  # Microservice: Identity & Access Management (IAM)
+  # ════════════════════════════════════════════════════════════════════════
+  iam-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aml-iam-service
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+    pids_limit: 256
+    mem_limit: 1g
+    command: ["python", "/app/scripts/container_entrypoint.py", "--app", "services.iam.app:app", "--port", "8001"]
+    expose:
+      - "8001"
+    environment:
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?INTERNAL_GATEWAY_SECRET must be set}
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=aml_db
+      - POSTGRES_USER=${POSTGRES_APP_USER:-aml_app}
+      - POSTGRES_PASSWORD=${AML_APP_PASSWORD}
+      - AML_APP_PASSWORD=${AML_APP_PASSWORD}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/health/live', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ════════════════════════════════════════════════════════════════════════
+  # Core Monolith / Transition Engine (Strangler Fig)
+  # ════════════════════════════════════════════════════════════════════════
+  fastapi-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aml-fastapi-app
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+    pids_limit: 256
+    mem_limit: 2g
+    expose:
+      - "8000"
+    environment:
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - RUN_EMBEDDED_WORKER=false
+      - ENABLE_ELASTICSEARCH=false
+      - ENABLE_NEO4J=true
+      - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?INTERNAL_GATEWAY_SECRET must be set}
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_REPLICA_HOST=postgres
+      - POSTGRES_REPLICA_PORT=5432
+      - POSTGRES_DB=aml_db
+      - POSTGRES_USER=${POSTGRES_APP_USER:-aml_app}
+      - POSTGRES_PASSWORD=${AML_APP_PASSWORD}
+      - AML_APP_PASSWORD=${AML_APP_PASSWORD}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      - NEO4J_URI=bolt://neo4j:7687
+      - NEO4J_USER=neo4j
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:?NEO4J_PASSWORD must be set}
+      - KAFKA_BOOTSTRAP_SERVERS=redpanda-0:29092
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ════════════════════════════════════════════════════════════════════════
+  # Relational Database: PostgreSQL Primary
+  # ════════════════════════════════════════════════════════════════════════
+  postgres:
+    image: postgres:15-alpine
+    container_name: aml-postgres
+    environment:
+      POSTGRES_DB: aml_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgrespassword}
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deployments/docker/postgres-primary.conf:/etc/postgresql/postgresql.conf:ro
+      - ./deployments/docker/pg_hba_replication.conf:/etc/postgresql/pg_hba.conf:ro
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf -c hba_file=/etc/postgresql/pg_hba.conf
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d aml_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ════════════════════════════════════════════════════════════════════════
+  # In-Memory Cache: Redis
+  # ════════════════════════════════════════════════════════════════════════
+  redis:
+    image: redis:7-alpine
+    container_name: aml-redis
+    user: "999:999"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    pids_limit: 128
+    mem_limit: 512m
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+    command: >
+      sh -c 'printf "requirepass %s\n" "$$REDISCLI_AUTH" > /tmp/redis-auth.conf &&
+      chmod 600 /tmp/redis-auth.conf &&
+      exec redis-server --include /tmp/redis-auth.conf --maxmemory 512mb --maxmemory-policy allkeys-lru --appendonly yes'
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ════════════════════════════════════════════════════════════════════════
+  # Message Queue: Redpanda (Kafka Compatible)
+  # ════════════════════════════════════════════════════════════════════════
+  redpanda-0:
+    image: docker.redpanda.com/redpandadata/redpanda:v23.3.3
+    container_name: aml-redpanda-0
+    command:
+      - redpanda start
+      - --smp 1
+      - --memory 512M
+      - --overprovisioned
+      - --node-id 0
+      - --kafka-addr PLAINTEXT://0.0.0.0:29092,OUTSIDE://0.0.0.0:9092
+      - --advertise-kafka-addr PLAINTEXT://redpanda-0:29092,OUTSIDE://localhost:9092
+      - --rpc-addr 0.0.0.0:33145
+      - --advertise-rpc-addr redpanda-0:33145
+      - --set redpanda.auto_create_topics_enabled=true
+    ports:
+      - "127.0.0.1:9092:9092"
+    volumes:
+      - redpanda_0_data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster info --brokers redpanda-0:29092"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+  # ════════════════════════════════════════════════════════════════════════
+  # Graph Database: Neo4j
+  # ════════════════════════════════════════════════════════════════════════
+  neo4j:
+    image: neo4j:5.15-community
+    container_name: aml-neo4j
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-passwordpassword}
+      NEO4J_PLUGINS: '["apoc"]'
+    ports:
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
+    volumes:
+      - neo4j_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p $${NEO4J_PASSWORD:-passwordpassword} 'RETURN 1'"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+volumes:
+  postgres_data:
+  redis_data:
+  redpanda_0_data:
+  neo4j_data:

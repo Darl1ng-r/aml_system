@@ -1,0 +1,91 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: aml-alembic-migration
+  namespace: aml-system
+  labels:
+    app.kubernetes.io/name: aml-migration
+    app.kubernetes.io/part-of: aml-platform
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "1"
+    helm.sh/hook-delete-policy: hook-succeeded
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        # P0-04: Matches NetworkPolicy allow-db-migrations-egress & allow-apps-to-postgres
+        job: aml-db-migrations
+        app: aml-migration
+    spec:
+      serviceAccountName: aml-maintenance-sa
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
+      containers:
+      - name: alembic-migrator
+        image: ghcr.io/aml-sentinel/aml-fastapi-app:${IMAGE_TAG}
+        imagePullPolicy: Always
+        command: ["alembic", "upgrade", "head"]
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+            ephemeral-storage: "128Mi"
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+            ephemeral-storage: "256Mi"
+        env:
+        - name: ENVIRONMENT
+          valueFrom: { configMapKeyRef: { name: aml-config, key: ENVIRONMENT } }
+        - name: ENABLE_TLS
+          valueFrom: { configMapKeyRef: { name: aml-config, key: ENABLE_TLS } }
+        - name: STRICT_MTLS
+          valueFrom: { configMapKeyRef: { name: aml-config, key: STRICT_MTLS } }
+        - name: POSTGRES_USER
+          value: "postgres"
+        # P0-04: Connect directly to primary PostgreSQL:5432 for DDL locks (bypassing PgBouncer)
+        - name: POSTGRES_HOST
+          value: "aml-postgres-primary"
+        - name: POSTGRES_PORT
+          value: "5432"
+        - name: POSTGRES_DB
+          valueFrom: { configMapKeyRef: { name: aml-config, key: POSTGRES_DB } }
+        # P2-19: Least-privilege secrets (DB admin + aml_app password for role sync only)
+        - name: POSTGRES_PASSWORD
+          valueFrom: { secretKeyRef: { name: aml-secrets, key: POSTGRES_PASSWORD } }
+        - name: AML_APP_PASSWORD
+          valueFrom: { secretKeyRef: { name: aml-secrets, key: AML_APP_PASSWORD } }
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        - name: tls-certs
+          mountPath: /var/run/secrets/tls
+          readOnly: true
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 64Mi
+      - name: tls-certs
+        secret:
+          secretName: aml-internal-services-tls-secret

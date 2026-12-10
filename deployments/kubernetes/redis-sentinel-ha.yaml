@@ -1,0 +1,191 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Redis Sentinel HA Quorum (Opt-In 3-Node State Redis Failover — Section 6)
+# ════════════════════════════════════════════════════════════════════════════
+# Eliminates single-node State Redis SPOF via 3-node Sentinel quorum (quorum=2)
+# with strict mTLS. Enable app discovery by setting in ConfigMap:
+#   REDIS_SENTINEL_NODES: "aml-redis-sentinel-0.aml-redis-sentinel-headless.aml-system.svc.cluster.local:26379,aml-redis-sentinel-1.aml-redis-sentinel-headless.aml-system.svc.cluster.local:26379,aml-redis-sentinel-2.aml-redis-sentinel-headless.aml-system.svc.cluster.local:26379"
+#   REDIS_SENTINEL_MASTER: "aml-state-master"
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: aml-redis-sentinel
+  namespace: aml-system
+  labels:
+    app: aml-redis-sentinel
+spec:
+  serviceName: aml-redis-sentinel-headless
+  replicas: 3
+  selector:
+    matchLabels:
+      app: aml-redis-sentinel
+  template:
+    metadata:
+      labels:
+        app: aml-redis-sentinel
+    spec:
+      serviceAccountName: aml-datastore-sa
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app: aml-redis-sentinel
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: aml-redis-sentinel
+              topologyKey: kubernetes.io/hostname
+      containers:
+      - name: sentinel
+        image: redis:7-alpine
+        env:
+        - name: REDIS_PASSWORD
+          valueFrom: { secretKeyRef: { name: aml-secrets, key: REDIS_PASSWORD } }
+        - name: REDISCLI_AUTH
+          valueFrom: { secretKeyRef: { name: aml-secrets, key: REDIS_PASSWORD } }
+        command:
+        - sh
+        - -eu
+        - -c
+        - |
+          umask 077
+          cat > /tmp/sentinel.conf <<EOF
+          port 0
+          tls-port 26379
+          tls-cert-file /etc/redis/certs/tls.crt
+          tls-key-file /etc/redis/certs/tls.key
+          tls-ca-cert-file /etc/redis/certs/ca.crt
+          tls-auth-clients yes
+          tls-replication yes
+          requirepass ${REDIS_PASSWORD}
+          sentinel resolve-hostnames yes
+          sentinel announce-hostnames yes
+          sentinel monitor aml-state-master aml-redis-service.aml-system.svc.cluster.local 6379 2
+          sentinel auth-pass aml-state-master ${REDIS_PASSWORD}
+          sentinel down-after-milliseconds aml-state-master 5000
+          sentinel parallel-syncs aml-state-master 1
+          sentinel failover-timeout aml-state-master 30000
+          EOF
+          exec redis-sentinel /tmp/sentinel.conf
+        ports:
+        - containerPort: 26379
+          name: sentinel-tls
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: "50m"
+            memory: "64Mi"
+            ephemeral-storage: "32Mi"
+          limits:
+            cpu: "250m"
+            memory: "128Mi"
+            ephemeral-storage: "64Mi"
+        readinessProbe:
+          exec:
+            command:
+            - redis-cli
+            - --tls
+            - --cacert
+            - /etc/redis/certs/ca.crt
+            - --cert
+            - /etc/redis/certs/tls.crt
+            - --key
+            - /etc/redis/certs/tls.key
+            - -p
+            - "26379"
+            - ping
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        livenessProbe:
+          exec:
+            command:
+            - redis-cli
+            - --tls
+            - --cacert
+            - /etc/redis/certs/ca.crt
+            - --cert
+            - /etc/redis/certs/tls.crt
+            - --key
+            - /etc/redis/certs/tls.key
+            - -p
+            - "26379"
+            - ping
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          failureThreshold: 3
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        - name: tls-certs
+          mountPath: /etc/redis/certs
+          readOnly: true
+      volumes:
+      - name: tmp
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Mi
+      - name: tls-certs
+        secret:
+          secretName: aml-internal-services-tls-secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aml-redis-sentinel-headless
+  namespace: aml-system
+spec:
+  clusterIP: None
+  ports:
+  - port: 26379
+    targetPort: 26379
+    name: sentinel-tls
+  selector:
+    app: aml-redis-sentinel
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aml-redis-sentinel-service
+  namespace: aml-system
+spec:
+  sessionAffinity: None
+  ports:
+  - port: 26379
+    targetPort: 26379
+    name: sentinel-tls
+  selector:
+    app: aml-redis-sentinel
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: aml-redis-sentinel-pdb
+  namespace: aml-system
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: aml-redis-sentinel

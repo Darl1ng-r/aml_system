@@ -1,0 +1,90 @@
+{
+  "test_metrics": {
+    "roc_auc": 0.953,
+    "pr_auc": 0.6521,
+    "best_f1": 0.1568,
+    "recommended_threshold": 0.9
+  },
+  "threshold_calibration": [
+    {
+      "threshold": 0.1,
+      "tpr": 0.8462,
+      "fpr": 0.0711,
+      "precision": 0.0046,
+      "f1_score": 0.0092,
+      "alert_volume": 0.0714
+    },
+    {
+      "threshold": 0.2,
+      "tpr": 0.8462,
+      "fpr": 0.0552,
+      "precision": 0.0059,
+      "f1_score": 0.0118,
+      "alert_volume": 0.0555
+    },
+    {
+      "threshold": 0.3,
+      "tpr": 0.8462,
+      "fpr": 0.0479,
+      "precision": 0.0068,
+      "f1_score": 0.0136,
+      "alert_volume": 0.0482
+    },
+    {
+      "threshold": 0.4,
+      "tpr": 0.8462,
+      "fpr": 0.0435,
+      "precision": 0.0075,
+      "f1_score": 0.0149,
+      "alert_volume": 0.0438
+    },
+    {
+      "threshold": 0.5,
+      "tpr": 0.8205,
+      "fpr": 0.0178,
+      "precision": 0.0176,
+      "f1_score": 0.0345,
+      "alert_volume": 0.0181
+    },
+    {
+      "threshold": 0.6,
+      "tpr": 0.8205,
+      "fpr": 0.0154,
+      "precision": 0.0204,
+      "f1_score": 0.0398,
+      "alert_volume": 0.0157
+    },
+    {
+      "threshold": 0.7,
+      "tpr": 0.8205,
+      "fpr": 0.0124,
+      "precision": 0.0251,
+      "f1_score": 0.0487,
+      "alert_volume": 0.0127
+    },
+    {
+      "threshold": 0.75,
+      "tpr": 0.8205,
+      "fpr": 0.0117,
+      "precision": 0.0267,
+      "f1_score": 0.0518,
+      "alert_volume": 0.012
+    },
+    {
+      "threshold": 0.8,
+      "tpr": 0.7949,
+      "fpr": 0.0092,
+      "precision": 0.0326,
+      "f1_score": 0.0627,
+      "alert_volume": 0.0095
+    },
+    {
+      "threshold": 0.9,
+      "tpr": 0.7436,
+      "fpr": 0.003,
+      "precision": 0.0876,
+      "f1_score": 0.1568,
+      "alert_volume": 0.0033
+    }
+  ]
+}

@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#141517" />
+  <title>Sentinel AML — Sign In</title>
+
+  <!-- Matching Landing Page Typography: Manrope, Inter, JetBrains Mono -->
+  <link rel="preload" as="font" href="/static/fonts/inter-var-latin.woff2" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/static/fonts/fonts.css?v=20261129" />
+
+  <!-- Dedicated Minimalist Auth Stylesheet -->
+  <link rel="stylesheet" href="/static/login.css?v=20261120-v3" />
+
+  <!-- Local Lucide Icon Library & Enterprise Auth Controller -->
+  <script src="/static/lucide.min.js" defer></script>
+  <script src="/static/login.js?v=20261120-v1" defer></script>
+</head>
+<body class="auth-canvas">
+
+  <main class="auth-shell" aria-label="Sentinel AML Authentication">
+
+    <!-- =================================================================== -->
+    <!-- LEFT PANEL: MINIMALIST FORM COLUMN                                  -->
+    <!-- =================================================================== -->
+    <section class="auth-form-pane">
+      <!-- Top Bar: Back to Landing + Minimal Brand Mark -->
+      <div class="auth-top-nav">
+        <a href="/landing" class="auth-back-link">
+          <span aria-hidden="true">←</span>
+          <span>Back to home</span>
+        </a>
+        <a href="/landing" class="auth-brand-inline" aria-label="Sentinel AML Home">
+          <span class="auth-brand-badge" aria-hidden="true">
+            <i data-lucide="shield-check" style="width:16px;height:16px;stroke-width:2.2;"></i>
+          </span>
+          <span class="auth-brand-name">Sentinel</span>
+        </a>
+      </div>
+
+      <!-- Centered Auth Form Column -->
+      <div class="auth-center-col">
+        <div class="auth-heading-block">
+          <h1 id="auth-main-heading" class="auth-heading">
+            Welcome back<span class="dot">.</span>
+          </h1>
+          <p id="auth-main-subtitle" class="auth-subtitle">
+            Sign in to access your compliance workspace.
+          </p>
+        </div>
+
+        <!-- Segmented Mode Switcher -->
+        <div id="auth-tab-bar" class="auth-tabs" role="tablist" aria-label="Authentication mode">
+          <button
+            type="button"
+            id="tab-login"
+            class="auth-tab-btn active"
+            role="tab"
+            aria-selected="true"
+            aria-controls="form-login"
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            id="tab-signup"
+            class="auth-tab-btn"
+            role="tab"
+            aria-selected="false"
+            aria-controls="form-signup"
+          >
+            Create Account
+          </button>
+        </div>
+
+        <!-- Status Feedback Banners -->
+        <div id="auth-error" class="error-banner" role="alert"></div>
+        <output id="auth-success" class="success-banner"></output>
+
+        <!-- 1. LOGIN FORM (Reference 2 Field Structure) -->
+        <form id="form-login" class="auth-form active" role="tabpanel" novalidate>
+          <div class="form-group">
+            <label for="login-username">Username or Email <span class="req-star" aria-hidden="true">*</span></label>
+            <input
+              type="text"
+              id="login-username"
+              placeholder="officer@institution.com"
+              autocomplete="username"
+              required
+            />
+          </div>
+
+          <div class="form-group">
+            <label for="login-password">Password <span class="req-star" aria-hidden="true">*</span></label>
+            <div class="password-wrapper">
+              <input
+                type="password"
+                id="login-password"
+                placeholder="Enter your password"
+                autocomplete="current-password"
+                required
+              />
+              <button
+                type="button"
+                id="toggle-login-pass"
+                class="password-toggle-btn"
+                aria-label="Show password"
+              >
+                Show
+              </button>
+            </div>
+          </div>
+
+          <div class="auth-inline-row">
+            <label class="auth-checkbox-label">
+              <input type="checkbox" id="login-remember" checked />
+              <span>Remember this device</span>
+            </label>
+            <button type="button" id="btn-forgot-help" class="auth-muted-link">
+              Need help?
+            </button>
+          </div>
+
+          <button type="submit" id="btn-login-submit" class="btn-primary-auth">
+            <span>Sign in</span>
+            <span aria-hidden="true">→</span>
+          </button>
+
+          <!-- Clean SSO Divider (honestly disabled until OIDC IdP is configured) -->
+          <div class="auth-divider">or continue with SSO</div>
+          <div class="sso-grid">
+            <button
+              type="button"
+              id="btn-sso-google"
+              class="btn-secondary-auth"
+              disabled
+              title="Configure OIDC Identity Provider to enable Google SSO"
+            >
+              <span>Google SSO</span>
+            </button>
+            <button
+              type="button"
+              id="btn-sso-github"
+              class="btn-secondary-auth"
+              disabled
+              title="Configure OIDC Identity Provider to enable GitHub SSO"
+            >
+              <span>GitHub Corp</span>
+            </button>
+          </div>
+
+          <div class="auth-switch-footer">
+            Don’t have an account?
+            <button type="button" class="auth-muted-link" data-switch-tab="signup">Create account</button>
+          </div>
+        </form>
+
+        <!-- 2. TWO-FACTOR MFA CHALLENGE FORM -->
+        <form id="form-mfa" class="mfa-screen" novalidate>
+          <div style="text-align:center;">
+            <div class="mfa-header-icon" aria-hidden="true">
+              <i data-lucide="key-round" style="width:22px;height:22px;"></i>
+            </div>
+            <p class="auth-subtitle">
+              Enter the 6-digit code from your authenticator app or an emergency recovery code.
+            </p>
+          </div>
+
+          <div class="form-group">
+            <label for="mfa-code">Verification Code <span class="req-star" aria-hidden="true">*</span></label>
+            <input
+              type="text"
+              id="mfa-code"
+              class="otp-input"
+              placeholder="000000"
+              maxlength="15"
+              autocomplete="one-time-code"
+              aria-label="Two-factor verification code"
+              required
+            />
+          </div>
+
+          <button type="submit" id="btn-mfa-submit" class="btn-primary-auth">
+            <span>Verify &amp; Continue</span>
+            <span aria-hidden="true">→</span>
+          </button>
+          <button type="button" id="btn-mfa-cancel" class="btn-secondary-auth">
+            Cancel
+          </button>
+        </form>
+
+        <!-- 3. SIGNUP FORM (Reference 1 Field Structure: inputs + role select + consent checkbox) -->
+        <form id="form-signup" class="auth-form" role="tabpanel" novalidate>
+          <div class="form-group">
+            <div class="form-label-row">
+              <label for="signup-username">Username or Work Email <span class="req-star" aria-hidden="true">*</span></label>
+              <span id="username-avail-badge" style="display:none;font-size:11px;font-weight:600;"></span>
+            </div>
+            <input
+              type="text"
+              id="signup-username"
+              placeholder="alex.chen or alex@institution.com"
+              autocomplete="username"
+              required
+            />
+          </div>
+
+          <div class="form-group">
+            <label for="signup-department">Compliance Team</label>
+            <select id="signup-department" name="department">
+              <option value="l1_triage">L1 Transaction Monitoring</option>
+              <option value="l2_investigations">L2 Financial Crime Investigations</option>
+              <option value="mlro">MLRO / Risk Governance</option>
+              <option value="audit">Internal Audit &amp; QA</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="signup-password">Create Passphrase <span class="req-star" aria-hidden="true">*</span></label>
+            <div class="password-wrapper">
+              <input
+                type="password"
+                id="signup-password"
+                placeholder="Minimum 10–12 characters"
+                autocomplete="new-password"
+                required
+              />
+              <button
+                type="button"
+                id="toggle-signup-pass"
+                class="password-toggle-btn"
+                aria-label="Show password"
+              >
+                Show
+              </button>
+            </div>
+            <div class="strength-meter" aria-live="polite">
+              <div class="strength-bar-bg">
+                <div id="strength-bar" class="strength-bar-fill"></div>
+              </div>
+              <span id="strength-text" class="strength-label">Minimum 10–12 characters recommended</span>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="signup-confirm">Confirm Passphrase <span class="req-star" aria-hidden="true">*</span></label>
+            <input
+              type="password"
+              id="signup-confirm"
+              placeholder="Re-enter passphrase"
+              autocomplete="new-password"
+              required
+            />
+          </div>
+
+          <label class="auth-checkbox-label">
+            <input type="checkbox" id="signup-consent" required />
+            <span>
+              I acknowledge all investigation actions are recorded in the immutable <strong>SHA-256 audit trail</strong>.
+            </span>
+          </label>
+
+          <button type="submit" id="btn-signup-submit" class="btn-primary-auth">
+            <span>Create account</span>
+            <span aria-hidden="true">→</span>
+          </button>
+
+          <div class="auth-switch-footer">
+            Already have an account?
+            <button type="button" class="auth-muted-link" data-switch-tab="login">Sign in</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Subtle Footer Metadata -->
+      <div class="auth-pane-meta">
+        <span>NIST SP 800-63B · HttpOnly Session</span>
+        <span>v4.2.0</span>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- RIGHT PANEL: ARCHITECTURAL PHOTO + 3 FLOATING GLASS CARDS (Ref 1)   -->
+    <!-- =================================================================== -->
+    <aside class="auth-visual-pane" aria-label="Sentinel AML Highlights">
+      <picture>
+        <source srcset="/static/images/aml_arch_headquarters-640w.avif 640w, /static/images/aml_arch_headquarters.avif 1200w" sizes="(max-width: 960px) 100vw, 50vw" type="image/avif" />
+        <source srcset="/static/images/aml_arch_headquarters-640w.webp 640w, /static/images/aml_arch_headquarters.webp 1200w" sizes="(max-width: 960px) 100vw, 50vw" type="image/webp" />
+        <img
+          src="/static/images/aml_arch_headquarters.jpg"
+          alt="Minimalist European private bank architectural glass atrium at dusk"
+          width="1200"
+          height="896"
+          fetchpriority="high"
+          decoding="async"
+        />
+      </picture>
+      <div class="auth-visual-scrim" aria-hidden="true"></div>
+
+      <!-- 3 Staggered Frosted Glass Micro-Cards (Reference 1 Layout Motif) -->
+      <div class="auth-glass-stage">
+        <div class="auth-glass-card auth-glass-card--left">
+          <div class="auth-glass-kicker">
+            <span class="auth-glass-dot" aria-hidden="true"></span>
+            <span>Coverage</span>
+          </div>
+          <div class="auth-glass-value">140+ FATF &amp; FinCEN typologies</div>
+        </div>
+
+        <div class="auth-glass-card auth-glass-card--right">
+          <div class="auth-glass-kicker">
+            <span class="auth-glass-dot" aria-hidden="true"></span>
+            <span>Audit Trail</span>
+          </div>
+          <div class="auth-glass-value">SHA-256 tamper-evident ledger</div>
+        </div>
+
+        <div class="auth-glass-card auth-glass-card--left">
+          <div class="auth-glass-kicker">
+            <span class="auth-glass-dot" aria-hidden="true"></span>
+            <span>Screening</span>
+          </div>
+          <div class="auth-glass-value">&lt;42ms pre-settlement scoring</div>
+        </div>
+      </div>
+
+      <!-- Bottom Editorial Caption -->
+      <div class="auth-visual-footer">
+        <div class="auth-visual-quote">
+          Empowering financial transparency across every payment corridor.
+        </div>
+        <div class="auth-visual-tag">ISO/IEC 27001</div>
+      </div>
+    </aside>
+
+  </main>
+
+</body>
+</html>

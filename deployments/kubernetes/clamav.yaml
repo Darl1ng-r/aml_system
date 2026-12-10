@@ -1,0 +1,180 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Hardened ClamAV Antivirus Daemon Stack for Upload Virus Scanning (Section 9)
+# ============================================================================
+# Dedicated multi-replica ClamAV TCP INSTREAM scanner (`aml-clamav-service:3310`)
+# with isolated NetworkPolicy (ingress allowed ONLY from `aml-fastapi-app`),
+# multi-AZ topology spread, PodDisruptionBudget, and automated freshclam updates.
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aml-clamav
+  namespace: aml-system
+  labels:
+    app: aml-clamav
+    app.kubernetes.io/part-of: aml-platform
+    app.kubernetes.io/component: malware-scanner
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: aml-clamav
+  template:
+    metadata:
+      labels:
+        app: aml-clamav
+        app.kubernetes.io/part-of: aml-platform
+    spec:
+      serviceAccountName: aml-datastore-sa
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app: aml-clamav
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: aml-clamav
+              topologyKey: kubernetes.io/hostname
+      containers:
+      - name: clamd
+        image: clamav/clamav:1.4_base
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: instream
+          containerPort: 3310
+          protocol: TCP
+        env:
+        - name: CLAMD_CONF_MaxFileSize
+          value: "30M"
+        - name: CLAMD_CONF_MaxScanSize
+          value: "120M"
+        - name: CLAMD_CONF_StreamMaxLength
+          value: "30M"
+        - name: FRESHCLAM_CHECKS
+          value: "24"
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: "250m"
+            memory: "1536Mi"
+            ephemeral-storage: "1Gi"
+          limits:
+            cpu: "1000m"
+            memory: "2560Mi"
+            ephemeral-storage: "2Gi"
+        startupProbe:
+          tcpSocket:
+            port: 3310
+          failureThreshold: 30
+          periodSeconds: 10
+        readinessProbe:
+          exec:
+            command: ["clamdcheck.sh"]
+          periodSeconds: 15
+          timeoutSeconds: 5
+          failureThreshold: 3
+        livenessProbe:
+          exec:
+            command: ["clamdcheck.sh"]
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        volumeMounts:
+        - name: clamav-db
+          mountPath: /var/lib/clamav
+        - name: clamav-run
+          mountPath: /run/clamav
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: clamav-db
+        emptyDir:
+          sizeLimit: 1Gi
+      - name: clamav-run
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Mi
+      - name: tmp
+        emptyDir:
+          medium: Memory
+          sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aml-clamav-service
+  namespace: aml-system
+  labels:
+    app: aml-clamav
+spec:
+  type: ClusterIP
+  selector:
+    app: aml-clamav
+  ports:
+  - name: instream
+    port: 3310
+    targetPort: 3310
+    protocol: TCP
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: aml-clamav-pdb
+  namespace: aml-system
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: aml-clamav
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-fastapi-to-clamav
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-clamav
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: aml-fastapi-app
+    ports:
+    - protocol: TCP
+      port: 3310
+  egress:
+  # DNS + HTTPS for freshclam official signature mirror updates only
+  - ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 443

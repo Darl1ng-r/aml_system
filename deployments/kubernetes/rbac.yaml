@@ -1,0 +1,104 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Least-Privilege RBAC & Per-Workload ServiceAccount Isolation (Section 11)
+# ════════════════════════════════════════════════════════════════════════════
+# Eliminates shared ServiceAccount blast radius across web API, background
+# workers, PITR backups, schema maintenance, and datastores:
+#   - Disables `automountServiceAccountToken` on `default` ServiceAccount.
+#   - Provides dedicated tier-scoped ServiceAccounts with zero cluster-admin,
+#     zero wildcards, and zero `secrets` or `pods/exec` grants.
+#   - Defines a read-only `aml-ops-viewer-role` for SRE diagnostics without
+#     exposing Secrets or shell exec privileges.
+# ════════════════════════════════════════════════════════════════════════════
+
+# 1. Neutralize default ServiceAccount auto-mounting inside aml-system
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: aml-system
+automountServiceAccountToken: false
+---
+# 2. Dedicated ServiceAccount for stateless background workers (outbox, scoring, job, sync)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aml-worker-sa
+  namespace: aml-system
+  labels:
+    app.kubernetes.io/part-of: aml-platform
+    app.kubernetes.io/component: worker
+automountServiceAccountToken: false
+---
+# 3. Dedicated ServiceAccount for PITR backup & DR restore drills (isolated from web API)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aml-backup-sa
+  namespace: aml-system
+  labels:
+    app.kubernetes.io/part-of: aml-platform
+    app.kubernetes.io/component: backup-dr
+automountServiceAccountToken: false
+---
+# 4. Dedicated ServiceAccount for DB schema migrations & partition maintenance
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aml-maintenance-sa
+  namespace: aml-system
+  labels:
+    app.kubernetes.io/part-of: aml-platform
+    app.kubernetes.io/component: maintenance
+automountServiceAccountToken: false
+---
+# 5. Dedicated ServiceAccount for stateful datastores & AV scanner (zero K8s API access)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aml-datastore-sa
+  namespace: aml-system
+  labels:
+    app.kubernetes.io/part-of: aml-platform
+    app.kubernetes.io/component: datastore
+automountServiceAccountToken: false
+---
+# 6. Read-only SRE diagnostics Role (explicitly EXCLUDES `secrets`, `pods/exec`, `pods/attach`)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aml-ops-viewer-role
+  namespace: aml-system
+  labels:
+    app.kubernetes.io/part-of: aml-platform
+rules:
+- apiGroups: [""]
+  resources: ["pods", "pods/log", "services", "endpoints", "events", "configmaps", "persistentvolumeclaims"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "replicasets", "statefulsets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["batch"]
+  resources: ["jobs", "cronjobs"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["autoscaling"]
+  resources: ["horizontalpodautoscalers"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["policy"]
+  resources: ["poddisruptionbudgets"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: aml-ops-viewer-binding
+  namespace: aml-system
+  labels:
+    app.kubernetes.io/part-of: aml-platform
+subjects:
+- kind: Group
+  name: aml-sre-readonly
+  apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: aml-ops-viewer-role
+  apiGroup: rbac.authorization.k8s.io

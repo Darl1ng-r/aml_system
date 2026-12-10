@@ -1,0 +1,162 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 0 },
+      "id": 1,
+      "title": "Audit Hash Chain Integrity (1=Valid, 0=Tampered)",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "min by (tenant_scope) (aml_audit_chain_valid)",
+          "legendFormat": "{{tenant_scope}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 0 },
+      "id": 2,
+      "title": "Vault Lease Renewal Failures (1h)",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum(increase(aml_vault_renewal_failures_total[1h]))",
+          "legendFormat": "Renewal Failures",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 0 },
+      "id": 3,
+      "title": "Sanctions Watchlist Sync Failures (1h)",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum by (feed) (increase(aml_watchlist_sync_failures_total[1h]))",
+          "legendFormat": "{{feed}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 7 },
+      "id": 4,
+      "title": "Authentication Failures & Lockouts / Password-Spray",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (reason) (rate(auth_login_failures_total[5m])) * 60",
+          "legendFormat": "Login Fail/m: {{reason}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (trigger) (rate(auth_account_lockouts_total[5m])) * 60",
+          "legendFormat": "Lockout/m: {{trigger}}",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 7 },
+      "id": 5,
+      "title": "Immutable Audit Events Throughput",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (event_type) (rate(audit_events_total[5m])) * 60",
+          "legendFormat": "{{event_type}} / min",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 15 },
+      "id": 6,
+      "title": "Unhandled Exceptions by Service & Type",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (service, exception_type) (rate(aml_unhandled_exceptions_total[5m])) * 60",
+          "legendFormat": "{{service}}: {{exception_type}} / min",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 15 },
+      "id": 7,
+      "title": "Idempotency Conflicts & Stale Reclaims",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (layer, outcome) (rate(logic_idempotency_conflicts_total[5m])) * 60",
+          "legendFormat": "{{layer}} / {{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    }
+  ],
+  "refresh": "15s",
+  "schemaVersion": 38,
+  "style": "dark",
+  "tags": ["aml", "security", "audit", "compliance"],
+  "time": { "from": "now-6h", "to": "now" },
+  "timezone": "browser",
+  "title": "AML Security, Auth & WORM Audit Dashboard",
+  "uid": "aml-security-audit",
+  "version": 1
+}

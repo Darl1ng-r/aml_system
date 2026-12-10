@@ -1,0 +1,209 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Redpanda 3-Node Cluster — Production Mode
+# ════════════════════════════════════════════════════════════════════════════
+# Switches from --mode dev-container to production settings with proper
+# seed server configuration for Raft cluster formation.
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: aml-redpanda
+  namespace: aml-system
+  labels:
+    app: aml-redpanda
+spec:
+  serviceName: aml-redpanda-headless
+  replicas: 3
+  selector:
+    matchLabels:
+      app: aml-redpanda
+  template:
+    metadata:
+      labels:
+        app: aml-redpanda
+    spec:
+      serviceAccountName: aml-datastore-sa
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app: aml-redpanda
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchExpressions:
+              - key: app
+                operator: In
+                values:
+                - aml-redpanda
+            topologyKey: "kubernetes.io/hostname"
+      containers:
+      - name: redpanda
+        image: docker.redpanda.com/redpandadata/redpanda:v23.3.3
+        command:
+        - /bin/sh
+        - -c
+        - |
+          NODE_ID=$(echo $POD_NAME | awk -F'-' '{print $NF}')
+          exec redpanda start \
+            --node-id ${NODE_ID} \
+            --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:9093 \
+            --advertise-kafka-addr internal://$(POD_IP):9092,external://$(POD_NAME).aml-redpanda-headless.aml-system.svc.cluster.local:9093 \
+            --pandaproxy-addr 0.0.0.0:8082 \
+            --advertise-pandaproxy-addr $(POD_IP):8082 \
+            --rpc-addr 0.0.0.0:33145 \
+            --advertise-rpc-addr $(POD_NAME).aml-redpanda-headless.aml-system.svc.cluster.local:33145 \
+            --smp 1 \
+            --memory 1G \
+            --default-log-level=info \
+            --set redpanda.developer_mode=false \
+            --set redpanda.auto_create_topics_enabled=false \
+            --set redpanda.default_topic_partitions=12 \
+            --set redpanda.default_topic_replications=3 \
+            --set redpanda.transaction_coordinator_replication=3 \
+            --set redpanda.id_allocator_replication=3 \
+            --set redpanda.enable_idempotence=true \
+            --set redpanda.empty_seed_starts_cluster=false \
+            --set redpanda.seed_servers='[{"host":{"address":"aml-redpanda-0.aml-redpanda-headless.aml-system.svc.cluster.local","port":33145}},{"host":{"address":"aml-redpanda-1.aml-redpanda-headless.aml-system.svc.cluster.local","port":33145}},{"host":{"address":"aml-redpanda-2.aml-redpanda-headless.aml-system.svc.cluster.local","port":33145}}]' \
+            --set redpanda.kafka_enable_authorization=true \
+            --set redpanda.authentication_method=sasl \
+            --set redpanda.sasl_mechanisms='["SCRAM-SHA-512"]' \
+            --set redpanda.kafka_api_tls='[{"name":"internal","enabled":true,"require_client_auth":true,"cert_file":"/etc/redpanda/certs/tls.crt","key_file":"/etc/redpanda/certs/tls.key","truststore_file":"/etc/redpanda/certs/ca.crt"},{"name":"external","enabled":true,"require_client_auth":true,"cert_file":"/etc/redpanda/certs/tls.crt","key_file":"/etc/redpanda/certs/tls.key","truststore_file":"/etc/redpanda/certs/ca.crt"}]' \
+            --set redpanda.rpc_server_tls='{"enabled":true,"require_client_auth":true,"cert_file":"/etc/redpanda/certs/tls.crt","key_file":"/etc/redpanda/certs/tls.key","truststore_file":"/etc/redpanda/certs/ca.crt"}' \
+            --set redpanda.admin_api_tls='[{"enabled":true,"require_client_auth":true,"cert_file":"/etc/redpanda/certs/tls.crt","key_file":"/etc/redpanda/certs/tls.key","truststore_file":"/etc/redpanda/certs/ca.crt"}]' \
+            --set pandaproxy.pandaproxy_api_tls='[{"enabled":true,"require_client_auth":true,"cert_file":"/etc/redpanda/certs/tls.crt","key_file":"/etc/redpanda/certs/tls.key","truststore_file":"/etc/redpanda/certs/ca.crt"}]'
+        env:
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: POD_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
+        ports:
+        - containerPort: 9092
+          name: kafka-internal
+        - containerPort: 9093
+          name: kafka-external
+        - containerPort: 8082
+          name: proxy
+        - containerPort: 9644
+          name: admin-metrics
+        - containerPort: 33145
+          name: rpc
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: "500m"
+            memory: "1Gi"
+            ephemeral-storage: "256Mi"
+          limits:
+            cpu: "1000m"
+            memory: "2Gi"
+            ephemeral-storage: "512Mi"
+        startupProbe:
+          exec:
+            command: ["rpk", "cluster", "info"]
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          failureThreshold: 18
+        readinessProbe:
+          exec:
+            command: ["rpk", "cluster", "health"]
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          failureThreshold: 3
+        livenessProbe:
+          exec:
+            command: ["rpk", "cluster", "info"]
+          initialDelaySeconds: 20
+          periodSeconds: 15
+          failureThreshold: 5
+        volumeMounts:
+        - name: redpanda-data
+          mountPath: /var/lib/redpanda/data
+        - name: redpanda-etc
+          mountPath: /etc/redpanda
+        - name: tmp
+          mountPath: /tmp
+        - name: tls-certs
+          mountPath: /etc/redpanda/certs
+          readOnly: true
+      volumes:
+      - name: redpanda-etc
+        emptyDir:
+          sizeLimit: 16Mi
+      - name: tmp
+        emptyDir:
+          sizeLimit: 128Mi
+      - name: tls-certs
+        secret:
+          secretName: aml-internal-services-tls-secret
+          optional: false
+  volumeClaimTemplates:
+  - metadata:
+      name: redpanda-data
+    spec:
+      accessModes: [ "ReadWriteOnce" ]
+      storageClassName: aml-kms-encrypted-gp3
+      resources:
+        requests:
+          storage: 10Gi
+---
+# Headless service for StatefulSet DNS (pod-to-pod cluster communication)
+apiVersion: v1
+kind: Service
+metadata:
+  name: aml-redpanda-headless
+  namespace: aml-system
+  labels:
+    app: aml-redpanda
+spec:
+  clusterIP: None
+  ports:
+  - port: 9092
+    name: kafka-internal
+  - port: 9093
+    name: kafka-external
+  - port: 9644
+    name: admin-metrics
+  - port: 33145
+    name: rpc
+  selector:
+    app: aml-redpanda
+---
+# ClusterIP service for client Kafka connections (exposes TLS+SASL port 9093)
+apiVersion: v1
+kind: Service
+metadata:
+  name: aml-redpanda-service
+  namespace: aml-system
+spec:
+  type: ClusterIP
+  ports:
+  - port: 9093
+    targetPort: 9093
+    name: kafka-tls
+  selector:
+    app: aml-redpanda

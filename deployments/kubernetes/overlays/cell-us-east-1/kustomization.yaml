@@ -1,0 +1,37 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Regional Autonomous Cell Overlay: US-East-1 Primary Cell (Section 6)
+# ════════════════════════════════════════════════════════════════════════════
+# Apply: kubectl apply -k deployments/kubernetes/overlays/cell-us-east-1
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: aml-system
+resources:
+  - ../prod
+patches:
+  - target:
+      version: v1
+      kind: ConfigMap
+      name: aml-config
+    patch: |-
+      - op: add
+        path: /data/DEPLOYMENT_CELL_ID
+        value: "cell-us-east-1"
+      - op: add
+        path: /data/DEPLOYMENT_REGION
+        value: "us-east-1"
+      - op: add
+        path: /data/REDIS_CACHE_PEER_HEADLESS_HOST
+        value: "aml-redis-cache-headless"
+      - op: replace
+        path: /data/EVIDENCE_S3_REGION
+        value: "us-east-1"
+      - op: replace
+        path: /data/EVIDENCE_S3_BUCKET
+        value: "aml-compliance-evidence-us-east-1"
+      - op: replace
+        path: /data/PUBLIC_BASE_URL
+        value: "https://us.aml.example.com"
+      - op: replace
+        path: /data/ALLOWED_ORIGINS
+        value: "https://aml.example.com,https://us.aml.example.com"

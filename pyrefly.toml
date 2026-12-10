@@ -1,0 +1,32 @@
+project-includes = [
+    "main.py",
+    "config.py",
+    "database",
+    "domain",
+    "observability",
+    "repositories",
+    "routers",
+    "scripts",
+    "services",
+    "workers",
+    "tests",
+]
+
+project-excludes = [
+    ".venv",
+    "node_modules",
+    "**/__pycache__",
+    "static/dist",
+    "graphify-out",
+]
+
+python-version = "3.11"
+python-interpreter-path = ".venv/bin/python"
+search-path = ["."]
+
+[errors]
+# Defensive runtime coercions (e.g. str(tenant_id), int(getattr(settings, ...)))
+# are intentional at API/DB/config boundaries where untyped mocks or UUIDs may arrive.
+unnecessary-type-conversion = false
+# Match Pyright standard mode for third-party packages without bundled stubs (PyYAML, grpcio).
+untyped-import = false

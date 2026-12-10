@@ -1,0 +1,85 @@
+    <!-- WCAG 2.4.1 Bypass Blocks Skip Link (Shared across all 14 workspace pages) -->
+    <a href="#sentinel-main-content" class="sentinel-skip-link" data-i18n="a11y.skip_to_main">Skip to main content</a>
+    <!-- Single Shared 56px Enterprise Topbar Component (static/partials/topbar.html) -->
+    <header class="{{HEADER_CLASS}}">
+      <div class="sentinel-topbar-left">
+        <a href="/dashboard/executive" class="sentinel-brand" aria-label="Sentinel Home" data-i18n-aria-label="nav.home_aria">
+          <span class="sentinel-brand-icon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+          </span>
+          <span>Sentinel</span>
+        </a>
+      </div>
+
+      <div class="sentinel-topbar-center">
+        <nav class="nav-pills" role="navigation" aria-label="Core Platform Views">
+          <a href="/dashboard/executive" class="nav-pill{{ACTIVE_OVERVIEW}}"{{ARIA_OVERVIEW}} title="Executive &amp; Compliance Overview" data-i18n="nav.overview">Overview</a>
+          <a href="/alerts/triage" class="nav-pill{{ACTIVE_TRIAGE}}"{{ARIA_TRIAGE}} title="Alert Triage Queue" data-i18n="nav.triage">Triage</a>
+          <a href="/dashboard" class="nav-pill{{ACTIVE_INVESTIGATIONS}}"{{ARIA_INVESTIGATIONS}} title="Case Investigation Workspace" data-i18n="nav.investigations">Investigations</a>
+          <a href="/network" class="nav-pill{{ACTIVE_NETWORK}}"{{ARIA_NETWORK}} title="Entity Link Analysis &amp; Network Graph" data-i18n="nav.network">Network</a>
+        </nav>
+      </div>
+
+      <div class="sentinel-topbar-right">
+        <button type="button" id="sentinel-cmdk-trigger" class="sentinel-shell-btn" title="Global Search &amp; Command Palette (Cmd+K / Ctrl+K)">
+          <span data-i18n="nav.search">Search</span><span class="sentinel-shell-kbd">⌘K</span>
+        </button>
+
+        <select id="sentinel-locale-select" class="sentinel-locale-select" aria-label="Select display language" data-i18n-aria-label="a11y.locale_select" title="Display Language">
+          <option value="en-US">EN</option>
+          <option value="es-ES">ES</option>
+          <option value="fr-FR">FR</option>
+          <option value="ar-SA">AR</option>
+        </select>
+
+        <button type="button" id="sentinel-theme-toggle" class="sentinel-icon-btn" aria-label="Switch color theme" aria-pressed="false" title="Switch Color Theme (Alt+T)">
+          <svg class="sentinel-theme-icon-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg class="sentinel-theme-icon-sun" style="display:none;" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+        </button>
+
+        <button type="button" id="sentinel-shortcuts-trigger" class="sentinel-icon-btn" aria-label="Keyboard shortcuts" data-i18n-aria-label="a11y.shortcuts_btn" title="Keyboard Shortcuts (?)">
+          <span aria-hidden="true" style="font-family:var(--font-data);font-size:12px;font-weight:700;">?</span>
+        </button>
+
+        <div class="sentinel-notif-wrap">
+          <button type="button" id="sentinel-notif-bell" class="sentinel-shell-btn" aria-label="Notifications" data-i18n-aria-label="nav.notifications" title="SLA &amp; Compliance Notifications">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          </button>
+          <span id="sentinel-notif-badge" class="sentinel-notif-badge">0</span>
+        </div>
+
+        <div class="app-launcher-dropdown">
+          <button type="button" class="topbar-btn" id="btn-sentinel-modules" onclick="toggleSentinelModules(event)" aria-haspopup="true" aria-expanded="false" aria-controls="sentinel-modules-menu" title="All Platform Modules">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+            <span data-i18n="nav.modules">Modules</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+
+          <div class="dropdown-menu" id="sentinel-modules-menu" role="menu" style="display:none;">
+            <div class="dropdown-group-label" data-i18n="nav.group_investigations">Investigations &amp; Reporting</div>
+            <a href="/customers" class="dropdown-item" role="menuitem" data-i18n="nav.customers">Customer 360 Dossier</a>
+            <a href="/sar/editor" class="dropdown-item" role="menuitem" data-i18n="nav.sar_editor">SAR / STR Draft Editor</a>
+            <a href="/sar/queue" class="dropdown-item" role="menuitem" data-role="MLRO,ADMIN" data-i18n="nav.sar_queue">SAR Filing Queue</a>
+            <a href="/compliance/ops" class="dropdown-item" role="menuitem" data-i18n="nav.compliance_ops">Compliance Ops Hub</a>
+
+            <div class="dropdown-divider"></div>
+
+            <div class="dropdown-group-label" data-i18n="nav.group_governance">Governance &amp; Admin</div>
+            <a href="/admin/rules" class="dropdown-item" role="menuitem" data-role="ADMIN" data-i18n="nav.rules">Rule &amp; Threshold Builder</a>
+            <a href="/ml/governance" class="dropdown-item" role="menuitem" data-role="ADMIN,MLRO" data-i18n="nav.ml_gov">AI &amp; Model Governance</a>
+            <a href="/settings/risk-appetite" class="dropdown-item" role="menuitem" data-role="MLRO,ADMIN" data-i18n="nav.risk_appetite">Risk Appetite Settings</a>
+            <a href="/audit/logs" class="dropdown-item" role="menuitem" data-role="AUDITOR,GLOBAL_AUDITOR,ADMIN" data-i18n="nav.audit_vault">Immutable Audit Vault</a>
+            <a href="/admin/users" class="dropdown-item" role="menuitem" data-role="ADMIN" data-i18n="nav.users_rbac">Team &amp; RBAC</a>
+            <a href="/admin/health" class="dropdown-item" role="menuitem" data-role="ADMIN" data-i18n="nav.system_health">System Health</a>
+          </div>
+        </div>
+
+        <button type="button" class="sentinel-icon-btn" id="sentinel-user-avatar" onclick="window.location.href='/admin/users'" title="Account Profile" aria-label="Account Profile" data-i18n-aria-label="nav.profile">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        </button>
+
+        <button type="button" class="sentinel-icon-btn sentinel-icon-btn--danger" onclick="logout()" title="Sign Out" aria-label="Sign Out" data-i18n-aria-label="nav.sign_out">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        </button>
+      </div>
+    </header>

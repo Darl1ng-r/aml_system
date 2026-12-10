@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Audit Log Vault | AML Sentinel</title>
+  <!-- @SENTINEL_HEAD_ASSETS -->
+  <link rel="stylesheet" href="/static/fonts/fonts.css?v=20261129">
+  <style>
+    :root {
+      --bg-dark: #ECEBE7;
+      --bg-base: #ECEBE7;
+      --bg-panel: #FFFFFF;
+      --bg-surface: #FFFFFF;
+      --bg-card: #FFFFFF;
+      --bg-elevated: #F5F4F0;
+      --border-subtle: rgba(20, 21, 23, 0.09);
+      --border-bright: rgba(20, 21, 23, 0.18);
+      --border-focus: #141517;
+      --text-main: #141517;
+      --text-muted: #5C6068;
+      --text-dim: #8C919B;
+      --accent-cyan: #141517;
+      --accent-blue: #141517;
+      --accent-emerald: #1F7A4D;
+      --accent-amber: #B87514;
+      --accent-crimson: #C13B33;
+      --accent-purple: #141517;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      font-family: 'Inter', -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .header-nav {
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 0 1.5rem;
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      font-size: 0.95rem;
+      text-decoration: none;
+      color: #fff;
+    }
+    .brand-badge {
+      background: rgba(245, 166, 35, 0.14);
+      border: 1px solid rgba(245, 166, 35, 0.35);
+      padding: 3px 9px;
+      border-radius: 9999px;
+      font-size: 0.68rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 600;
+      color: #F5A623;
+    }
+    .nav-links { display: flex; gap: 0.5rem; }
+    .nav-link {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.825rem;
+      padding: 6px 12px;
+      border-radius: 9px;
+      transition: all 0.15s ease;
+      font-weight: 500;
+    }
+    .nav-link:hover {
+      color: #FFFFFF;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .nav-link.active {
+      color: #141517;
+      background: #FFFFFF;
+      font-weight: 600;
+    }
+    .user-pill {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.8rem;
+      background: var(--bg-card);
+      padding: 4px 10px;
+      border-radius: 20px;
+      border: 1px solid var(--border-subtle);
+    }
+    .role-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.65rem;
+      background: rgba(16, 185, 129, 0.2);
+      color: #34d399;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+    .btn-logout {
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      cursor: pointer;
+      font-size: 0.75rem;
+      margin-left: 0.25rem;
+    }
+    .btn-logout:hover { color: var(--accent-crimson); }
+
+    .main-content {
+      flex: 1;
+      padding: 1.75rem 2rem;
+      max-width: 1440px;
+      margin: 0 auto;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+    }
+
+    .filter-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 1rem 1.25rem;
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+    .input-field {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 9px;
+      padding: 6px 10px;
+      color: var(--text-main);
+      font-size: 0.8rem;
+      outline: none;
+    }
+    .btn {
+      padding: 6px 14px;
+      border-radius: 9px;
+      font-size: 0.8rem;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-card);
+      color: var(--text-main);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      transition: all 0.15s;
+    }
+    .btn:hover { background: var(--bg-elevated); border-color: var(--text-dim); }
+    .btn-primary { background: #141517; border-color: #141517; color: #FFFFFF; }
+    .btn-primary:hover { background: #2563eb; }
+
+    .table-container {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.8rem; }
+    th {
+      padding: 10px 12px;
+      background: var(--bg-card);
+      color: var(--text-dim);
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 0.68rem;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    td { padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); color: var(--text-main); }
+    tr:hover { background: rgba(20, 21, 23, 0.035); }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    .action-tag {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.68rem;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(59, 130, 246, 0.15);
+      color: #60a5fa;
+    }
+
+    /* Diff Drawer */
+    dialog.drawer-overlay, .drawer-overlay {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      max-width: 100vw;
+      max-height: 100vh;
+      margin: 0;
+      padding: 0;
+      border: none;
+      background: rgba(0,0,0,0.6);
+      backdrop-filter: blur(4px);
+      display: none;
+      justify-content: flex-end;
+      z-index: 100;
+    }
+    .diff-drawer {
+      width: 520px;
+      max-width: 90vw;
+      background: var(--bg-surface);
+      border-left: 1px solid var(--border-subtle);
+      height: 100vh;
+      padding: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      overflow-y: auto;
+    }
+    .diff-box {
+      background: #060910;
+      border: 1px solid var(--border-subtle);
+      border-radius: 9px;
+      padding: 1rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      color: #7dd3fc;
+      white-space: pre-wrap;
+      overflow: auto;
+      max-height: 280px;
+    }
+    .diff-del { color: #f87171; }
+    .diff-ins { color: #4ade80; }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #141517;
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 9px;
+      border: 1px solid var(--border-subtle);
+      font-size: 0.825rem;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+      z-index: 100;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation Header -->
+    <!-- @SENTINEL_TOPBAR -->
+  <div class="sentinel-page-scroll">
+
+  <div class="main-content">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <div>
+        <h1 style="font-size:1.4rem; font-weight:700;">Immutable Audit Log Vault</h1>
+        <p style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">Append-only regulatory audit registry under FFIEC, BSA 31 CFR 1010, and EU AMLD6 mandate.</p>
+      </div>
+      <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+        <button class="btn" id="btnVerifyChain" onclick="verifyChainIntegrity()" style="border-color:rgba(31,122,77,0.35); background:#EEF8F3; color:#16653E; font-weight:600;">
+          <span id="verifySpinner" style="display:none;" class="spinner"></span> Verify Hash Chain
+        </button>
+        <button class="btn" onclick="exportSignedExaminerPacket()" data-role="MLRO,ADMIN,AUDITOR,GLOBAL_AUDITOR">Download Signed Exam Packet (ZIP)</button>
+        <button class="btn" onclick="createTimeBoxedAuditorRoom()" data-role="MLRO,ADMIN">Share Time-Boxed Examiner Room</button>
+        <button class="btn" onclick="exportLogs('csv')">Export CSV (SHA-256)</button>
+        <button class="btn" onclick="exportLogs('json')">Export JSON</button>
+      </div>
+    </div>
+
+    <!-- Cryptographic Verification Seal Banner -->
+    <div id="chainVerificationCard" style="display:none; background:#EEF8F3; border:1px solid rgba(31,122,77,0.3); border-radius:8px; padding:1rem 1.25rem; font-size:0.8rem;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start;">
+        <div>
+          <div style="display:flex; align-items:center; gap:0.5rem; font-weight:600; color:#16653E; font-size:0.9rem;">
+            <span>WORM Storage Integrity: Cryptographically Verified</span>
+            <span class="role-badge" id="chainStatusBadge">VALID</span>
+          </div>
+          <p style="color:var(--text-muted); margin-top:4px;" id="chainVerificationDetail">
+            Sequential SHA-256 hash chaining validated across all indexed audit records. Zero tampering or unauthorized mutations detected.
+          </p>
+          <div style="display:flex; gap:1.5rem; flex-wrap:wrap; margin-top:0.5rem; font-family:'JetBrains Mono', monospace; font-size:0.7rem; color:var(--text-dim);">
+            <div>Records Verified: <span id="chainRecordsCount" style="color:var(--text-main); font-weight:600;">0</span></div>
+            <div>Chain Root: <span id="chainGenesis" style="color:#0369A1; font-weight:600;">...</span></div>
+            <div>Chain Head: <span id="chainHead" style="color:#0369A1; font-weight:600;">...</span></div>
+          </div>
+        </div>
+        <button onclick="document.getElementById('chainVerificationCard').style.display='none'" style="background:none; border:none; color:var(--text-dim); cursor:pointer; font-size:1rem;">&times;</button>
+      </div>
+    </div>
+
+    <!-- Filter Bar -->
+    <div class="filter-card" style="flex-wrap:wrap;">
+      <input type="text" id="actorFilter" aria-label="Filter by Actor" class="input-field" placeholder="Filter by Actor..." style="flex:1 1 160px; min-width:130px; max-width:220px;">
+      
+      <select id="actionFilter" aria-label="Filter by Action" class="input-field" style="flex:1 1 180px; min-width:140px; max-width:240px;">
+        <option value="">All Actions</option>
+        <option value="UPDATE_RULE">UPDATE_RULE</option>
+        <option value="ACCOUNT_FROZEN">ACCOUNT_FROZEN</option>
+        <option value="ACCOUNT_UNFROZEN">ACCOUNT_UNFROZEN</option>
+        <option value="ESCALATE_ALERT">ESCALATE_ALERT</option>
+        <option value="CLAIM_ALERT">CLAIM_ALERT</option>
+        <option value="FINCEN_SAR_FILED">FINCEN_SAR_FILED</option>
+        <option value="CDD_RESCREENING_WATCHLIST_HIT">CDD_RESCREENING_HIT</option>
+      </select>
+
+      <select id="resourceFilter" aria-label="Filter by Resource" class="input-field" style="flex:1 1 140px; min-width:120px; max-width:200px;">
+        <option value="">All Resources</option>
+        <option value="ALERT">ALERT</option>
+        <option value="CASE">CASE</option>
+        <option value="RULE">RULE</option>
+        <option value="ACCOUNT">ACCOUNT</option>
+      </select>
+
+      <button class="btn btn-primary" onclick="loadAuditLogs()">Apply Filters</button>
+      <button class="btn" onclick="resetFilters()">Reset</button>
+
+      <span style="margin-left:auto; font-size:0.75rem; color:var(--text-dim);" id="logCount">0 records indexed</span>
+    </div>
+
+    <!-- Table Container -->
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Timestamp (UTC)</th>
+            <th>Actor</th>
+            <th>Role</th>
+            <th>Action</th>
+            <th>Resource Type</th>
+            <th>Resource ID</th>
+            <th>IP Address</th>
+            <th style="text-align:right">State Diff</th>
+          </tr>
+        </thead>
+        <tbody id="auditTableBody">
+          <tr><td colspan="8" style="text-align:center; padding:2rem; color:var(--text-dim);">Loading audit trail...</td></tr>
+        </tbody>
+      </table>
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:0.75rem 1rem; border-top:1px solid var(--border-subtle); font-size:0.75rem; color:var(--text-muted);">
+        <span id="auditPageInfo" class="mono">Page 1</span>
+        <div style="display:flex; gap:0.5rem;">
+          <button id="auditPrevBtn" class="btn" style="padding:4px 10px; font-size:0.75rem;" onclick="changeAuditPage(-1)" disabled>← Previous</button>
+          <button id="auditNextBtn" class="btn" style="padding:4px 10px; font-size:0.75rem;" onclick="changeAuditPage(1)" disabled>Next →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- State Diff Slide-over Drawer -->
+  <dialog class="drawer-overlay" id="drawerOverlay" aria-label="State Diff Drawer" onkeydown="if(event.key==='Escape') closeDrawer(event)" onclick="closeDrawer(event)">
+    <div class="diff-drawer" id="diffDrawer">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="font-size:1.1rem; font-weight:600;">Audit Event Detail</h3>
+        <button class="btn" onclick="document.getElementById('drawerOverlay').style.display='none'">✕ Close</button>
+      </div>
+
+      <div style="font-size:0.8rem; color:var(--text-muted); line-height:1.5;">
+        Event ID: <span class="mono" id="dEventId" style="color:var(--text-main);">-</span><br>
+        Actor: <span id="dActor" style="color:var(--text-main);">-</span> (<span id="dRole">-</span>)<br>
+        Recorded IP: <span class="mono" id="dIp">-</span>
+      </div>
+
+      <div>
+        <div style="font-size:0.75rem; text-transform:uppercase; color:var(--text-dim); margin-bottom:4px;">Before State</div>
+        <pre class="diff-box diff-del" id="dBefore">None</pre>
+      </div>
+
+      <div>
+        <div style="font-size:0.75rem; text-transform:uppercase; color:var(--text-dim); margin-bottom:4px;">After State</div>
+        <pre class="diff-box diff-ins" id="dAfter">None</pre>
+      </div>
+
+      <div>
+        <div style="font-size:0.75rem; text-transform:uppercase; color:var(--text-dim); margin-bottom:4px;">Additional Details</div>
+        <pre class="diff-box" id="dDetails">{}</pre>
+      </div>
+    </div>
+  </dialog>
+
+  </div>
+  <div id="toast" class="toast"></div>
+
+<script>
+    let auditRecords = [];
+    let currentAuditPage = 1;
+    let totalAuditPages = 1;
+    let auditAbort = null;
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.innerText = msg;
+      t.style.display = 'block';
+      setTimeout(() => { t.style.display = 'none'; }, 3000);
+    }
+
+    function changeAuditPage(delta) {
+      const next = currentAuditPage + delta;
+      if (next < 1 || next > totalAuditPages) return;
+      currentAuditPage = next;
+      loadAuditLogs(false);
+    }
+
+    async function loadAuditLogs(resetPage = true) {
+      applyRoleBasedVisibility();
+      if (resetPage) currentAuditPage = 1;
+      if (auditAbort) auditAbort.abort();
+      auditAbort = new AbortController();
+
+      const actor = document.getElementById('actorFilter').value.trim();
+      const action = document.getElementById('actionFilter').value;
+      const resource = document.getElementById('resourceFilter').value;
+
+      let url = `/api/v1/audit/logs?limit=50&page=${currentAuditPage}`;
+      if (actor) url += `&actor=${encodeURIComponent(actor)}`;
+      if (action) url += `&action=${encodeURIComponent(action)}`;
+      if (resource) url += `&resource_type=${encodeURIComponent(resource)}`;
+
+      try {
+        const res = await fetch(url, { credentials: 'include', signal: auditAbort.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        auditRecords = data.items || [];
+        const total = Number(data.total || 0);
+        const limit = Number(data.limit || 50);
+        totalAuditPages = Math.max(1, Math.ceil(total / limit));
+        document.getElementById('logCount').innerText = `${total} records indexed`;
+        const pageInfo = document.getElementById('auditPageInfo');
+        if (pageInfo) pageInfo.innerText = `Page ${currentAuditPage} of ${totalAuditPages} (${total} total)`;
+        const prevBtn = document.getElementById('auditPrevBtn');
+        const nextBtn = document.getElementById('auditNextBtn');
+        if (prevBtn) prevBtn.disabled = currentAuditPage <= 1;
+        if (nextBtn) nextBtn.disabled = currentAuditPage >= totalAuditPages;
+        renderAuditTable();
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+        showToast('Error querying audit logs: ' + err.message);
+        const tbody = document.getElementById('auditTableBody');
+        if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:2rem; color:var(--accent-crimson);">Failed to load audit logs.</td></tr>';
+      }
+    }
+
+    function renderAuditTable() {
+      const tbody = document.getElementById('auditTableBody');
+      if (!auditRecords.length) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:2rem; color:var(--text-dim);">No audit records match the query.</td></tr>';
+        return;
+      }
+
+      const _escAudit = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      tbody.innerHTML = auditRecords.map(r => {
+        const safeId = encodeURIComponent(String(r.id ?? ''));
+        return `
+        <tr>
+          <td class="mono" style="font-size:0.725rem; color:var(--text-dim);">${_escAudit(String(r.created_at || '').slice(0,19).replace('T', ' '))}</td>
+          <td style="font-weight:600; color:var(--text-main);">${_escAudit(r.actor_username || r.actor_id)}</td>
+          <td class="mono" style="font-size:0.7rem; color:var(--text-muted);">${_escAudit(r.actor_role)}</td>
+          <td><span class="action-tag">${_escAudit(r.action)}</span></td>
+          <td class="mono" style="font-size:0.7rem;">${_escAudit(r.resource_type)}</td>
+          <td class="mono" style="font-size:0.7rem; color:var(--accent-blue);">${r.resource_id ? _escAudit(String(r.resource_id).slice(0,12)) : '—'}</td>
+          <td class="mono" style="font-size:0.725rem; color:var(--text-dim);">${_escAudit(r.actor_ip || 'Internal')}</td>
+          <td style="text-align:right;">
+            <button class="btn audit-diff-btn" style="padding:2px 8px; font-size:0.7rem;" data-log-id="${_escAudit(safeId)}">Inspect Diff ➔</button>
+          </td>
+        </tr>`;
+      }).join('');
+      tbody.querySelectorAll('.audit-diff-btn').forEach(btn => {
+        btn.addEventListener('click', () => viewDiff(decodeURIComponent(btn.dataset.logId || '')));
+      });
+    }
+
+    async function viewDiff(logId) {
+      try {
+        const res = await fetch(`/api/v1/audit/logs/${logId}`, { credentials: 'include' });
+        if (!res.ok) throw new Error('Failed to load log detail');
+        const d = await res.json();
+
+        document.getElementById('dEventId').innerText = d.id;
+        document.getElementById('dActor').innerText = d.actor_username || d.actor_id;
+        document.getElementById('dRole').innerText = d.actor_role;
+        document.getElementById('dIp').innerText = d.actor_ip || 'Internal';
+
+        document.getElementById('dBefore').innerText = d.before_state ? JSON.stringify(d.before_state, null, 2) : 'No previous state recorded.';
+        document.getElementById('dAfter').innerText = d.after_state ? JSON.stringify(d.after_state, null, 2) : 'No subsequent state recorded.';
+        document.getElementById('dDetails').innerText = JSON.stringify(d.details || {}, null, 2);
+
+        document.getElementById('drawerOverlay').style.display = 'flex';
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    function closeDrawer(e) {
+      if (!e || e.target === document.getElementById('drawerOverlay') || (e && e.key === 'Escape')) {
+        document.getElementById('drawerOverlay').style.display = 'none';
+      }
+    }
+
+    function resetFilters() {
+      document.getElementById('actorFilter').value = '';
+      document.getElementById('actionFilter').value = '';
+      document.getElementById('resourceFilter').value = '';
+      loadAuditLogs();
+    }
+
+    function exportLogs(format) {
+      const actor = document.getElementById('actorFilter').value.trim();
+      const action = document.getElementById('actionFilter').value;
+      const resource = document.getElementById('resourceFilter').value;
+
+      let url = `/api/v1/audit/logs/export?format=${format}`;
+      if (actor) url += `&actor=${encodeURIComponent(actor)}`;
+      if (action) url += `&action=${encodeURIComponent(action)}`;
+      if (resource) url += `&resource_type=${encodeURIComponent(resource)}`;
+
+      window.open(url, '_blank');
+      showToast(`Exporting ${format.toUpperCase()} archive with digital checksum...`);
+    }
+
+    async function verifyChainIntegrity() {
+      const btn = document.getElementById('btnVerifyChain');
+      const spinner = document.getElementById('verifySpinner');
+      const card = document.getElementById('chainVerificationCard');
+
+      try {
+        btn.disabled = true;
+        spinner.style.display = 'inline-block';
+        showToast('Traversing cryptographic WORM hash chain...');
+
+        const res = await fetch('/api/v1/audit/verify-chain', { credentials: 'include' });
+        if (!res.ok) throw new Error('Verification request failed');
+        const data = await res.json();
+
+        document.getElementById('chainStatusBadge').innerText = data.status;
+        document.getElementById('chainRecordsCount').innerText = data.verified_records;
+        document.getElementById('chainGenesis').innerText = (data.genesis_hash || '').slice(0, 16) + '...';
+        document.getElementById('chainHead').innerText = (data.chain_head || '').slice(0, 16) + '...';
+
+        if (data.tampered) {
+          card.style.background = 'rgba(239, 68, 68, 0.1)';
+          card.style.borderColor = 'rgba(239, 68, 68, 0.4)';
+          document.getElementById('chainStatusBadge').style.background = 'rgba(239,68,68,0.2)';
+          document.getElementById('chainStatusBadge').style.color = '#f87171';
+          document.getElementById('chainVerificationDetail').innerText = `CRITICAL ALERT: Tampering detected at record ID ${data.tampered_record_id || 'unknown'}!`;
+        } else {
+          card.style.background = 'rgba(16, 185, 129, 0.08)';
+          card.style.borderColor = 'rgba(16, 185, 129, 0.3)';
+          document.getElementById('chainStatusBadge').style.background = 'rgba(16,185,129,0.2)';
+          document.getElementById('chainStatusBadge').style.color = '#16653E';
+          document.getElementById('chainVerificationDetail').innerText = `Sequential SHA-256 hash chaining validated across ${data.verified_records} indexed audit records. Zero tampering or unauthorized mutations detected.`;
+        }
+
+        card.style.display = 'block';
+        showToast('Chain integrity verification complete.');
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        btn.disabled = false;
+        spinner.style.display = 'none';
+      }
+    }
+
+    async function exportSignedExaminerPacket() {
+      const caseId = await window.SentinelDialog.prompt('Enter Case UUID to compile an RS256-Signed Examiner Packet (ZIP):', '', { title: 'Signed Examiner Packet (P2-3)' });
+      if (!caseId || !caseId.trim()) return;
+      try {
+        const res = await fetch(`/api/v1/audit/examiner-packet/${encodeURIComponent(caseId.trim())}`, {
+          method: 'POST',
+          headers: { 'X-CSRF-Protection': '1' },
+          credentials: 'include'
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || `Packet export failed (HTTP ${res.status})`);
+        }
+        const sha = res.headers.get('X-Packet-SHA256') || '';
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `examiner_packet_${caseId.trim().slice(0, 8)}.zip`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast(`RS256 Examiner Packet downloaded (SHA-256: ${sha.slice(0, 12)}...).`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function createTimeBoxedAuditorRoom() {
+      const roomName = await window.SentinelDialog.prompt('Auditor Room Name (e.g., OCC 2026 Exam):', 'OCC Q4 Examination', { title: 'Create Time-Boxed Auditor Room' });
+      if (!roomName) return;
+      const caseCsv = await window.SentinelDialog.prompt('Comma-separated allowlisted Case UUIDs:', '', { title: 'Authorized Case Scope' });
+      if (!caseCsv) return;
+      const allowed_case_ids = caseCsv.split(',').map(s => s.trim()).filter(Boolean);
+      try {
+        const res = await fetch('/api/v1/audit/rooms', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' },
+          credentials: 'include',
+          body: JSON.stringify({ room_name: roomName.trim(), allowed_case_ids, expires_in_hours: 72 })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `Failed to create room (HTTP ${res.status})`);
+        await window.SentinelDialog.alert(`Auditor Room Created (72h Read-Only)\nView URL: ${data.view_url}\nToken (shown once): ${data.access_token}`, { title: 'Time-Boxed Auditor Room Ready' });
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', loadAuditLogs);
+  </script>
+</body>
+</html>

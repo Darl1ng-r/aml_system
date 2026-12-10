@@ -1,0 +1,237 @@
+# ════════════════════════════════════════════════════════════════════════════
+# PostgreSQL PITR Backup & Quarterly Restore Verification CronJobs (Stage 3)
+# ════════════════════════════════════════════════════════════════════════════
+# 1. `aml-pitr-backup`: Daily encrypted pg_basebackup + SHA-256 manifest
+#    uploaded to S3 Object Lock WORM storage (RPO <= 5m paired with WAL archive).
+# 2. `aml-pitr-restore-drill`: Quarterly automated DR verification drill
+#    validating replication health, WAL level, partition continuity, and
+#    non-destructive backup/restore checksum parity (RTO <= 15m target).
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: aml-pitr-backup
+  namespace: aml-system
+  labels:
+    app: aml-pitr-backup
+spec:
+  schedule: "0 1 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app: aml-pitr-backup
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app: aml-pitr-backup
+        spec:
+          serviceAccountName: aml-backup-sa
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            fsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+            appArmorProfile:
+              type: RuntimeDefault
+          containers:
+          - name: pg-pitr-backup
+            image: postgres:15-alpine
+            securityContext:
+              allowPrivilegeEscalation: false
+              privileged: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+            env:
+            - name: PGHOST
+              value: "aml-postgres-replica"
+            - name: PGPORT
+              value: "5432"
+            - name: PGUSER
+              value: "postgres"
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: POSTGRES_PASSWORD } }
+            - name: PGSSLMODE
+              value: "verify-full"
+            - name: PGSSLROOTCERT
+              value: "/etc/postgresql/certs/ca.crt"
+            - name: BACKUP_BUCKET
+              valueFrom: { configMapKeyRef: { name: aml-config, key: BACKUP_S3_BUCKET } }
+            - name: BACKUP_RETENTION_DAYS
+              value: "35"
+            - name: BACKUP_ENCRYPTION_KEY
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: BACKUP_ENCRYPTION_KEY } }
+            # Section 9 Ransomware Isolation: dedicated write-only backup vault credentials (separate from live app evidence bucket)
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: BACKUP_S3_ACCESS_KEY } }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: BACKUP_S3_SECRET_KEY } }
+            command:
+            - /bin/sh
+            - -eu
+            - -c
+            - |
+              set -o pipefail
+              STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+              TARGET_DIR="/tmp/pitr_backup_${STAMP}"
+              RAW_DIR="${TARGET_DIR}/raw"
+              OUT_DIR="${TARGET_DIR}/out"
+              trap 'rm -rf "$TARGET_DIR"' EXIT
+              mkdir -p "$RAW_DIR" "$OUT_DIR"
+
+              # 1. Stream consistent basebackup + WAL with SHA-256 backup_manifest
+              pg_basebackup \
+                -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" \
+                -D "$RAW_DIR" -Fp -X stream --checkpoint=fast --manifest-checksums=SHA256
+
+              # 2. Cryptographically verify every file against PostgreSQL backup_manifest
+              pg_verifybackup "$RAW_DIR"
+
+              # 3. Package & client-side authenticated Encrypt-then-MAC before remote upload (Audit M-13):
+              #    - Confidentiality: AES-256-CBC + PBKDF2-600k with random salt
+              #    - Integrity/Authenticity: domain-separated HMAC-SHA256 tag over ciphertext + timestamp
+              tar -C "$RAW_DIR" -czf "${OUT_DIR}/basebackup.tar.gz" .
+              cp "${RAW_DIR}/backup_manifest" "${OUT_DIR}/backup_manifest"
+              openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt \
+                -in "${OUT_DIR}/basebackup.tar.gz" \
+                -out "${OUT_DIR}/basebackup.tar.gz.enc" \
+                -pass env:BACKUP_ENCRYPTION_KEY
+              rm -f "${OUT_DIR}/basebackup.tar.gz"
+
+              # Derive separate 256-bit HMAC key via SHA-256 domain separation (never reuse raw enc key directly)
+              HMAC_HEX_KEY=$(printf 'aml-pitr-hmac-v1:%s' "$BACKUP_ENCRYPTION_KEY" | openssl dgst -sha256 -r | awk '{print $1}')
+              openssl dgst -sha256 -mac HMAC -macopt "hexkey:${HMAC_HEX_KEY}" -r \
+                "${OUT_DIR}/basebackup.tar.gz.enc" > "${OUT_DIR}/basebackup.tar.gz.enc.hmac"
+              unset HMAC_HEX_KEY
+
+              sha256sum "${OUT_DIR}/basebackup.tar.gz.enc" "${OUT_DIR}/basebackup.tar.gz.enc.hmac" "${OUT_DIR}/backup_manifest" > "${OUT_DIR}/SHA256SUMS"
+
+              # 4. Upload verified authenticated-encrypted archive + HMAC + manifest to isolated S3 Object Lock COMPLIANCE vault (SSE-KMS)
+              RETAIN_UNTIL=$(date -u -d "@$(( $(date -u +%s) + ${BACKUP_RETENTION_DAYS:-35} * 86400 ))" +%Y-%m-%dT%H:%M:%SZ)
+              S3_PREFIX="pitr/basebackups/${STAMP}"
+              for ARTIFACT in basebackup.tar.gz.enc basebackup.tar.gz.enc.hmac backup_manifest SHA256SUMS; do
+                aws s3api put-object \
+                  --bucket "${BACKUP_BUCKET}" \
+                  --key "${S3_PREFIX}/${ARTIFACT}" \
+                  --body "${OUT_DIR}/${ARTIFACT}" \
+                  --server-side-encryption aws:kms \
+                  --object-lock-mode COMPLIANCE \
+                  --object-lock-retain-until-date "${RETAIN_UNTIL}"
+              done
+
+              echo "PITR basebackup verified (pg_verifybackup), Encrypt-then-MAC (HMAC-SHA256), and uploaded with Object Lock COMPLIANCE until ${RETAIN_UNTIL} to s3://${BACKUP_BUCKET}/${S3_PREFIX}."
+            resources:
+              requests:
+                cpu: "200m"
+                memory: "256Mi"
+                ephemeral-storage: "1Gi"
+              limits:
+                cpu: "1000m"
+                memory: "512Mi"
+                ephemeral-storage: "4Gi"
+            volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: tls-certs
+              mountPath: /etc/postgresql/certs
+              readOnly: true
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 4Gi
+          - name: tls-certs
+            secret:
+              secretName: aml-internal-services-tls-secret
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: aml-pitr-restore-drill
+  namespace: aml-system
+  labels:
+    app: aml-pitr-restore-drill
+spec:
+  # Quarterly DR & replica-promotion readiness drill (1st day of Jan/Apr/Jul/Oct at 04:00 UTC)
+  schedule: "0 4 1 1,4,7,10 *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 4
+  failedJobsHistoryLimit: 4
+  jobTemplate:
+    metadata:
+      labels:
+        app: aml-pitr-restore-drill
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app: aml-pitr-restore-drill
+        spec:
+          serviceAccountName: aml-backup-sa
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+            appArmorProfile:
+              type: RuntimeDefault
+          containers:
+          - name: dr-failover-drill
+            image: ghcr.io/aml-sentinel/aml-fastapi-app:${IMAGE_TAG}
+            imagePullPolicy: Always
+            command: ["python", "scripts/dr_failover_drill.py"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              privileged: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+            envFrom:
+            - configMapRef:
+                name: aml-config
+            env:
+            - name: AML_APP_PASSWORD
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: AML_APP_PASSWORD } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: POSTGRES_PASSWORD } }
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: REDIS_PASSWORD } }
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "256Mi"
+                ephemeral-storage: "128Mi"
+              limits:
+                cpu: "500m"
+                memory: "512Mi"
+                ephemeral-storage: "256Mi"
+            volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: tls-certs
+              mountPath: /var/run/secrets/tls
+              readOnly: true
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 256Mi
+          - name: tls-certs
+            secret:
+              secretName: aml-internal-services-tls-secret

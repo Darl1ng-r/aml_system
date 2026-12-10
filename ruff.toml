@@ -1,0 +1,30 @@
+# Ruff Configuration — AML Sentinel Platform
+# Uses Ruff's full default rule set (no blanket-disabled lint rules).
+# Configures Python 3.11 target runtime and FastAPI declarative dependency markers
+# as immutable calls for flake8-bugbear (B008).
+
+target-version = "py311"
+line-length = 120
+
+[lint.flake8-bugbear]
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Query",
+    "fastapi.Path",
+    "fastapi.Body",
+    "fastapi.Header",
+    "fastapi.Cookie",
+    "fastapi.Form",
+    "fastapi.File",
+    "fastapi.Security",
+    "services.auth.RoleChecker",
+    "services.auth.PermissionChecker",
+    "services.auth.ScopeChecker",
+    "services.abac.RequireStepUpAuth",
+    "services.rate_limiter.RateLimiter",
+    "services.iam.dependencies.RoleChecker",
+    "services.iam.dependencies.PermissionChecker",
+]
+
+[lint.per-file-ignores]
+"__init__.py" = ["F401"]

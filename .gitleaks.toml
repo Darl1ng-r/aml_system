@@ -1,0 +1,63 @@
+# ════════════════════════════════════════════════════════════════════════════
+# AML Sentinel — Gitleaks Custom Secret Scanning Policy (Section 12)
+# ════════════════════════════════════════════════════════════════════════════
+# Extends upstream Gitleaks defaults with institutional AML Sentinel secret
+# detectors (API keys, canary tokens, Vault service tokens, PEM private keys,
+# PostgreSQL DSNs with embedded credentials, and hardcoded Fernet/HMAC keys).
+# ════════════════════════════════════════════════════════════════════════════
+
+title = "AML Sentinel Enterprise Secret Scanning Rules"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "aml-live-api-key"
+description = "AML Sentinel Live API Key (aml_live_*)"
+regex = '''\baml_live_[A-Za-z0-9_\-]{24,}\b'''
+tags = ["key", "aml", "critical"]
+
+[[rules]]
+id = "aml-canary-api-key"
+description = "AML Sentinel Canary Honeypot Key (aml_canary_*)"
+regex = '''\baml_canary_[A-Za-z0-9_\-]{16,}\b'''
+tags = ["key", "aml", "canary"]
+
+[[rules]]
+id = "aml-vault-service-token"
+description = "HashiCorp Vault Service or Batch Token (hvs./hvb.)"
+regex = '''\bhv[sb]\.[A-Za-z0-9_\-]{20,}\b'''
+tags = ["vault", "secret", "critical"]
+
+[[rules]]
+id = "aml-private-key-pem"
+description = "Unencrypted PEM Private Key Material"
+regex = '''-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----'''
+tags = ["key", "pem", "critical"]
+
+[[rules]]
+id = "aml-postgres-dsn-password"
+description = "PostgreSQL Connection URI with Embedded Non-Local Password"
+regex = '''postgres(?:ql)?://[^:\s]+:[^@\s$%]{8,}@(?!localhost\b|127\.0\.0\.1\b|aml-postgres\b|postgres\b)[A-Za-z0-9.\-]+'''
+tags = ["database", "credentials", "critical"]
+
+[[rules]]
+id = "aml-fernet-encryption-key"
+description = "Hardcoded Base64 Fernet / PII Master Key Assignment"
+regex = '''(?i)(?:PII_ENCRYPTION_KEY|FERNET_KEY|JWT_SECRET_KEY|METRICS_SECRET)\s*[:=]\s*["'][A-Za-z0-9+/=_\-]{32,}["']'''
+tags = ["crypto", "pii", "critical"]
+
+[allowlist]
+description = "Narrowly scoped synthetic test fixtures and example templates"
+paths = [
+  '''^\.env\.example$''',
+  '''^\.env\.production\.example$''',
+  '''^tests/''',
+  '''^docs/''',
+]
+stopwords = [
+  "CHANGE_ME",
+  "REPLACE_ME",
+  "SYNTHETIC_TEST_ONLY",
+  "dev_local_only",
+]

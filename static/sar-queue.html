@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SAR Filing Queue | AML Sentinel</title>
+  <!-- @SENTINEL_HEAD_ASSETS -->
+  <link rel="stylesheet" href="/static/fonts/fonts.css?v=20261129">
+  <style>
+    :root {
+      --bg-dark: #ECEBE7;
+      --bg-base: #ECEBE7;
+      --bg-panel: #FFFFFF;
+      --bg-surface: #FFFFFF;
+      --bg-card: #FFFFFF;
+      --bg-elevated: #F5F4F0;
+      --border-subtle: rgba(20, 21, 23, 0.09);
+      --border-bright: rgba(20, 21, 23, 0.18);
+      --border-focus: #141517;
+      --text-main: #141517;
+      --text-muted: #5C6068;
+      --text-dim: #8C919B;
+      --accent-cyan: #141517;
+      --accent-blue: #141517;
+      --accent-emerald: #1F7A4D;
+      --accent-amber: #B87514;
+      --accent-crimson: #C13B33;
+      --accent-purple: #141517;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      font-family: 'Inter', -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .header-nav {
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 0 1.5rem;
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      font-size: 0.95rem;
+      text-decoration: none;
+      color: #fff;
+    }
+    .brand-badge {
+      background: rgba(245, 166, 35, 0.14);
+      border: 1px solid rgba(245, 166, 35, 0.35);
+      padding: 3px 9px;
+      border-radius: 9999px;
+      font-size: 0.68rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 600;
+      color: #F5A623;
+    }
+    .nav-links { display: flex; gap: 0.5rem; }
+    .nav-link {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.825rem;
+      padding: 6px 12px;
+      border-radius: 9px;
+      transition: all 0.15s ease;
+      font-weight: 500;
+    }
+    .nav-link:hover {
+      color: #FFFFFF;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .nav-link.active {
+      color: #141517;
+      background: #FFFFFF;
+      font-weight: 600;
+    }
+    .user-pill {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.8rem;
+      background: var(--bg-card);
+      padding: 4px 10px;
+      border-radius: 20px;
+      border: 1px solid var(--border-subtle);
+    }
+    .role-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.65rem;
+      background: #064E3B;
+      color: #6EE7B7;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+    .btn-logout {
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      cursor: pointer;
+      font-size: 0.75rem;
+      margin-left: 0.25rem;
+    }
+    .btn-logout:hover { color: var(--accent-crimson); }
+
+    .main-content {
+      flex: 1;
+      padding: 1.75rem 2rem;
+      max-width: 1440px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    .kpi-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    .kpi-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 4px 18px -6px rgba(20, 21, 23, 0.06);
+      border-radius: 14px;
+      padding: 1.25rem;
+    }
+    .kpi-title {
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-weight: 600;
+    }
+    .kpi-value {
+      font-size: 1.75rem;
+      font-weight: 700;
+      margin-top: 0.35rem;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .table-container {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .table-header {
+      padding: 1rem 1.25rem;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: var(--bg-card);
+    }
+    .tab-pills { display: flex; gap: 0.5rem; }
+    .tab-pill {
+      background: transparent;
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+      padding: 5px 12px;
+      border-radius: 9px;
+      font-size: 0.8rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .tab-pill.active { background: #141517; color: #FFFFFF; border-color: #141517; }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.825rem; }
+    th {
+      padding: 10px 14px;
+      background: var(--bg-card);
+      color: var(--text-dim);
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 0.7rem;
+      letter-spacing: 0.05em;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      color: var(--text-main);
+    }
+    tr:hover { background: rgba(20, 21, 23, 0.035); }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 600;
+    }
+    .status-pending { background: #FEF8EC; color: #9A5B0A; border: 1px solid rgba(184, 117, 20, 0.32); }
+    .status-approved { background: #EEF8F3; color: #16653E; border: 1px solid rgba(31, 122, 77, 0.30); }
+    .status-rejected { background: #FDF2F1; color: #A82E27; border: 1px solid rgba(193, 59, 51, 0.32); }
+    .status-draft { background: #F0EFEA; color: #3F434C; border: 1px solid rgba(20, 21, 23, 0.16); }
+
+    .btn-action {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-main);
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+    .btn-action:hover { background: var(--bg-elevated); border-color: var(--accent-blue); }
+    .btn-approve { background: #EEF8F3; color: #16653E; border-color: rgba(31, 122, 77, 0.35); }
+    .btn-approve:hover { background: #DCF2E6; }
+    .btn-reject { background: #FDF2F1; color: #A82E27; border-color: rgba(193, 59, 51, 0.35); }
+    .btn-reject:hover { background: #FBE4E2; }
+
+    /* Modal */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.7);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+    .modal-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      width: 520px;
+      max-width: 95vw;
+      padding: 1.5rem;
+      box-shadow: 0 16px 36px rgba(0,0,0,0.6);
+    }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #141517;
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 9px;
+      border: 1px solid var(--border-subtle);
+      font-size: 0.825rem;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+      z-index: 100;
+      display: none;
+    }
+    @media (max-width: 1024px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 768px) {
+      .kpi-grid { grid-template-columns: 1fr; }
+      .table-header { flex-direction: column; align-items: flex-start; gap: 0.75rem; }
+      .table-container { overflow-x: auto; }
+      .btn-action { min-height: 36px; padding: 6px 12px; }
+    }
+  </style>
+  <script src="/static/ui-dialogs.js?v=20261121-w4"></script>
+</head>
+<body>
+
+  <!-- Top Navigation Header -->
+    <!-- @SENTINEL_TOPBAR -->
+  <div class="sentinel-page-scroll">
+
+  <div class="main-content">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.25rem;">
+      <div>
+        <h1 style="font-size:1.4rem; font-weight:700;">Regulatory SAR Filing Queue</h1>
+        <p style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">Four-eyes compliance review and electronic FinCEN/goAML submission registry.</p>
+      </div>
+      <a href="/sar/editor" class="btn-action" style="padding:8px 16px; background:var(--accent-blue); color:#fff; border-color:var(--accent-blue); font-weight:600;">+ New SAR Draft</a>
+    </div>
+
+    <!-- KPI Summary Row -->
+    <div class="kpi-row">
+      <div class="kpi-card">
+        <div class="kpi-title">Awaiting MLRO Review</div>
+        <div class="kpi-value" style="color:var(--accent-amber)" id="kpiPending">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Approved & Filed (MTD)</div>
+        <div class="kpi-value" style="color:var(--accent-emerald)" id="kpiApproved">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Rejected Drafts</div>
+        <div class="kpi-value" style="color:var(--accent-crimson)" id="kpiRejected">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Total Registry Filings</div>
+        <div class="kpi-value" id="kpiTotal">0</div>
+      </div>
+    </div>
+
+    <!-- Table Container -->
+    <div class="table-container">
+      <div class="table-header">
+        <div class="tab-pills">
+          <button class="tab-pill active" onclick="filterStatus('')">All Filings</button>
+          <button class="tab-pill" onclick="filterStatus('PENDING_MLRO_REVIEW')">Pending Review</button>
+          <button class="tab-pill" onclick="filterStatus('APPROVED')">Approved</button>
+          <button class="tab-pill" onclick="filterStatus('FILED')">Filed</button>
+          <button class="tab-pill" onclick="filterStatus('REJECTED')">Rejected</button>
+        </div>
+        <span style="font-size:0.75rem; color:var(--text-dim);" id="tableCount">Showing 0 drafts</span>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Draft ID</th>
+            <th>Linked Alert / Case</th>
+            <th>Author</th>
+            <th>Status</th>
+            <th>FinCEN Tracking ID</th>
+            <th>Narrative Excerpt</th>
+            <th>Reviewed By</th>
+            <th>Created At</th>
+            <th style="text-align:right">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="draftsTableBody">
+          <tr><td colspan="9" style="text-align:center; padding:2rem; color:var(--text-dim);">Loading filings queue...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Review Determination Modal -->
+  <div class="modal-overlay" id="reviewModal">
+    <div class="modal-box">
+      <h3 style="font-size:1.1rem; margin-bottom:0.5rem;" id="modalTitle">MLRO SAR Determination</h3>
+      <p style="font-size:0.8rem; color:var(--text-muted); margin-bottom:1rem;" id="modalSubtitle">Segregation of duties enforced: Reviewers cannot sign off on drafts they authored.</p>
+      
+      <div style="margin-bottom:1rem;" id="rejectReasonBlock">
+        <label for="rejectionReason" style="display:block; font-size:0.75rem; color:var(--text-dim); text-transform:uppercase; margin-bottom:4px;">Rejection Justification</label>
+        <textarea id="rejectionReason" aria-label="Rejection Justification" style="width:100%; min-height:80px; background:var(--bg-card); border:1px solid var(--border-subtle); border-radius:9px; color:var(--text-main); padding:8px; font-size:0.85rem;" placeholder="Explain reason for returning draft to investigator..."></textarea>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:0.5rem;">
+        <button class="btn-action" onclick="closeModal()">Cancel</button>
+        <button class="btn-action" id="modalSubmitBtn" onclick="confirmDetermination()">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  </div>
+  <div id="toast" class="toast"></div>
+
+<script>
+    let allDrafts = [];
+    let activeFilter = '';
+    let pendingModalAction = null;
+    let pendingModalDraftId = null;
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.innerText = msg;
+      t.style.display = 'block';
+      setTimeout(() => { t.style.display = 'none'; }, 3000);
+    }
+
+    let queueAbort = null;
+
+    async function fetchQueue() {
+      applyRoleBasedVisibility();
+      if (queueAbort) queueAbort.abort();
+      queueAbort = new AbortController();
+      try {
+        const url = activeFilter ? `/api/v1/fincen/sar/drafts?status_filter=${activeFilter}` : '/api/v1/fincen/sar/drafts';
+        const res = await fetch(url, { credentials: 'include', signal: queueAbort.signal });
+        if (!res.ok) throw new Error('Failed to load queue');
+        allDrafts = await res.json();
+        renderQueue();
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+        showToast('Error loading queue: ' + err.message);
+      }
+    }
+
+    function getStatusClass(status) {
+      if (status === 'PENDING_MLRO_REVIEW') return 'status-pending';
+      if (status === 'APPROVED' || status === 'FILED') return 'status-approved';
+      if (status === 'REJECTED') return 'status-rejected';
+      return 'status-draft';
+    }
+
+    function formatNarrativeExcerpt(narrative) {
+      if (!narrative) return '-';
+      if (narrative.length > 55) {
+        return narrative.slice(0, 55) + '...';
+      }
+      return narrative;
+    }
+
+    function getQueueReferenceId(d) {
+      const refId = d.alert_id || d.case_id;
+      return refId ? refId.slice(0, 8) : '-';
+    }
+
+    function renderQueue() {
+      // Only overwrite top-level KPI summary cards when viewing the unfiltered queue
+      if (!activeFilter) {
+        let pending = 0, approved = 0, rejected = 0;
+        allDrafts.forEach(d => {
+          if (d.status === 'PENDING_MLRO_REVIEW') pending++;
+          else if (d.status === 'APPROVED' || d.status === 'FILED') approved++;
+          else if (d.status === 'REJECTED') rejected++;
+        });
+
+        document.getElementById('kpiPending').innerText = pending;
+        document.getElementById('kpiApproved').innerText = approved;
+        document.getElementById('kpiRejected').innerText = rejected;
+        document.getElementById('kpiTotal').innerText = allDrafts.length;
+      }
+      document.getElementById('tableCount').innerText = `Showing ${allDrafts.length} drafts`;
+
+      const tbody = document.getElementById('draftsTableBody');
+      if (!allDrafts.length) {
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:2rem; color:var(--text-dim);">No filings found in queue.</td></tr>';
+        return;
+      }
+
+      const esc = window.escapeHtml || ((v) => String(v ?? ''));
+      tbody.innerHTML = allDrafts.map(d => {
+        const statusClass = getStatusClass(d.status);
+        const excerpt = esc(formatNarrativeExcerpt(d.narrative));
+        const dateStr = d.created_at ? d.created_at.slice(0, 16).replace('T', ' ') : '-';
+        const isPending = d.status === 'PENDING_MLRO_REVIEW';
+        const isApproved = d.status === 'APPROVED';
+        const referenceId = esc(getQueueReferenceId(d));
+        let deadlineBadge = '';
+        if (d.status !== 'FILED' && d.days_until_deadline !== null && d.days_until_deadline !== undefined) {
+          const days = Number(d.days_until_deadline);
+          const color = days < 0 ? '#B91C1C' : (days <= 7 ? '#B45309' : '#4B5563');
+          const label = days < 0 ? `OVERDUE (${Math.abs(days)}d)` : `BSA D-${days}`;
+          deadlineBadge = `<div class="mono" style="font-size:0.68rem; margin-top:3px; color:${color}; font-weight:600;">${label}</div>`;
+        }
+        const trackingCell = d.fincen_tracking_id
+          ? `<span class="mono" style="color:var(--accent-emerald); font-size:0.75rem;">${esc(d.fincen_tracking_id)}</span>`
+          : '<span style="color:var(--text-dim);">—</span>';
+
+        return `
+          <tr>
+            <td class="mono"><a href="/sar/draft/${esc(d.draft_id)}" style="color:var(--accent-blue); text-decoration:none;">${esc(d.draft_id.slice(0, 8))}</a></td>
+            <td class="mono">${referenceId}</td>
+            <td>${esc(d.drafted_by_username || 'Analyst')}</td>
+            <td><span class="status-badge ${statusClass}">${esc(d.status)}</span>${deadlineBadge}</td>
+            <td>${trackingCell}</td>
+            <td style="color:var(--text-muted); max-width:240px;">${excerpt}</td>
+            <td>${esc(d.reviewed_by_username || '-')}</td>
+            <td class="mono" style="font-size:0.75rem; color:var(--text-dim);">${esc(dateStr)}</td>
+            <td style="text-align:right;">
+              <div style="display:inline-flex; gap:0.4rem;">
+                <a href="/sar/draft/${esc(d.draft_id)}" class="btn-action" title="Open Editor">View</a>
+                ${isPending ? `
+                  <button class="btn-action btn-approve" onclick="openReviewModal('${esc(d.draft_id)}', 'APPROVE')">Approve</button>
+                  <button class="btn-action btn-reject" onclick="openReviewModal('${esc(d.draft_id)}', 'REJECT')">Reject</button>
+                ` : ''}
+                ${isApproved && d.alert_id ? `
+                  <button class="btn-action btn-approve" onclick="submitApprovedToFinCEN('${esc(d.draft_id)}', '${esc(d.alert_id)}', this)">File FinCEN</button>
+                ` : ''}
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function submitApprovedToFinCEN(draftId, alertId, btnEl) {
+      const ok = await window.SentinelDialog.confirm(
+        'Electronically transmit this approved SAR draft to the FinCEN BSA E-Filing Gateway?',
+        { title: 'Confirm FinCEN Transmission', confirmText: 'Transmit SAR' }
+      );
+      if (!ok) return;
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerText = 'Filing...';
+      }
+      try {
+        const res = await fetch('/api/v1/fincen/sars', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' },
+          credentials: 'include',
+          body: JSON.stringify({ alert_id: alertId, draft_id: draftId })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `FinCEN filing failed (HTTP ${res.status})`);
+        showToast(`FinCEN Filing Confirmed: ${data.fincen_tracking_id || 'ACCEPTED'}`);
+        fetchQueue();
+      } catch (err) {
+        showToast('FinCEN Filing Error: ' + err.message);
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.innerText = 'File FinCEN';
+        }
+      }
+    }
+
+    function filterStatus(status) {
+      activeFilter = status;
+      document.querySelectorAll('.tab-pill').forEach((btn, idx) => {
+        btn.classList.toggle('active', 
+          (status === '' && idx === 0) ||
+          (status === 'PENDING_MLRO_REVIEW' && idx === 1) ||
+          (status === 'APPROVED' && idx === 2) ||
+          (status === 'FILED' && idx === 3) ||
+          (status === 'REJECTED' && idx === 4)
+        );
+      });
+      fetchQueue();
+    }
+
+    function openReviewModal(draftId, action) {
+      pendingModalDraftId = draftId;
+      pendingModalAction = action;
+      const reasonInput = document.getElementById('rejectionReason');
+      if (reasonInput) reasonInput.value = '';
+      document.getElementById('modalTitle').innerText = action === 'APPROVE' ? 'Approve SAR Filing' : 'Reject SAR Draft';
+      document.getElementById('rejectReasonBlock').style.display = action === 'REJECT' ? 'block' : 'none';
+      const submitBtn = document.getElementById('modalSubmitBtn');
+      submitBtn.disabled = false;
+      submitBtn.innerText = action === 'APPROVE' ? 'Confirm Approval' : 'Confirm Rejection';
+      submitBtn.className = action === 'APPROVE' ? 'btn-action btn-approve' : 'btn-action btn-reject';
+      document.getElementById('reviewModal').style.display = 'flex';
+    }
+
+    function closeModal() {
+      document.getElementById('reviewModal').style.display = 'none';
+      const reasonInput = document.getElementById('rejectionReason');
+      if (reasonInput) reasonInput.value = '';
+      pendingModalDraftId = null;
+      pendingModalAction = null;
+    }
+
+    async function confirmDetermination() {
+      const reason = document.getElementById('rejectionReason').value;
+      if (pendingModalAction === 'REJECT' && (!reason || reason.length < 5)) {
+        showToast('Please provide rejection justification (min 5 chars).');
+        return;
+      }
+
+      const submitBtn = document.getElementById('modalSubmitBtn');
+      if (submitBtn) submitBtn.disabled = true;
+
+      try {
+        const res = await fetch(`/api/v1/fincen/sar/drafts/${pendingModalDraftId}/review`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' },
+          credentials: 'include',
+          body: JSON.stringify({
+            action: pendingModalAction,
+            rejection_reason: pendingModalAction === 'REJECT' ? reason : null
+          })
+        });
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || `Review action failed (HTTP ${res.status})`);
+        }
+
+        showToast(`SAR draft ${pendingModalAction.toLowerCase()}d successfully.`);
+        closeModal();
+        fetchQueue();
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', fetchQueue);
+  </script>
+</body>
+</html>

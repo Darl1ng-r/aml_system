@@ -1,0 +1,42 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Sigstore Policy Controller — Cryptographic Image Signature & SBOM Policy
+# (Section 12: Signed Artifacts & Supply-Chain Admission Enforcement)
+# ════════════════════════════════════════════════════════════════════════════
+# Enforces fail-closed cryptographic verification on all AML Sentinel first-party
+# container images admitted into `aml-system`:
+#   1. Keyless Sigstore Cosign OIDC signature issued by GitHub Actions
+#      (`https://token.actions.githubusercontent.com`) strictly from this
+#      repository's `ci.yml` workflow on `refs/heads/main` or `refs/heads/master`.
+#   2. Mandatory signed CycloneDX SBOM attestation (`application/vnd.cyclonedx+json`).
+# ════════════════════════════════════════════════════════════════════════════
+
+apiVersion: policy.sigstore.dev/v1beta1
+kind: ClusterImagePolicy
+metadata:
+  name: aml-verify-cosign-and-sbom
+  labels:
+    app.kubernetes.io/part-of: aml-platform
+    security.aml-sentinel.io/control: signed-artifacts
+spec:
+  mode: enforce
+  images:
+    - glob: "ghcr.io/aml-sentinel/*"
+  authorities:
+    - name: github-actions-keyless-oidc
+      keyless:
+        url: https://fulcio.sigstore.dev
+        identities:
+          - issuer: https://token.actions.githubusercontent.com
+            subjectRegExp: "^https://github\\.com/aml-sentinel/.*/\\.github/workflows/ci\\.yml@refs/heads/(main|master)$"
+      ctlog:
+        url: https://rekor.sigstore.dev
+      attestations:
+        - name: require-cyclonedx-sbom
+          predicateType: cyclonedx
+          policy:
+            type: cue
+            data: |
+              predicateType: "https://cyclonedx.org/bom"
+              predicate: {
+                bomFormat: "CycloneDX"
+              }

@@ -1,0 +1,790 @@
+---
+# =====================================================================
+# AML System — Hardened Kubernetes Network Policies (Default-Deny)
+# Fixes P0-04: covers aml-scoring-worker, aml-secret-rotator,
+# aml-db-migrations label parity, outbox-relay webhooks/Redis,
+# Redpanda TLS/9093 + Prometheus/9644, and RFC1918/metadata egress blocks.
+# =====================================================================
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: aml-system
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-fastapi
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-fastapi-app
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/component: controller
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
+    ports:
+    - protocol: TCP
+      port: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-apps-to-pgbouncer
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-pgbouncer
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector: { matchLabels: { app: aml-fastapi-app } }
+    - podSelector: { matchLabels: { app: aml-outbox-relay } }
+    - podSelector: { matchLabels: { app: aml-scoring-worker } }
+    - podSelector: { matchLabels: { app: aml-sync-worker } }
+    - podSelector: { matchLabels: { app: aml-job-worker } }
+    ports:
+    - protocol: TCP
+      port: 6432
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to:
+    - podSelector: { matchLabels: { app: aml-postgres } }
+    ports:
+    - { protocol: TCP, port: 5432 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-apps-to-postgres
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-postgres
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector: { matchLabels: { app: aml-pgbouncer } }
+    - podSelector: { matchLabels: { app: aml-fastapi-app } }
+    - podSelector: { matchLabels: { app: aml-scoring-worker } }
+    - podSelector: { matchLabels: { app: aml-sync-worker } }
+    - podSelector: { matchLabels: { app: aml-outbox-relay } }
+    - podSelector: { matchLabels: { app: aml-job-worker } }
+    - podSelector: { matchLabels: { job: aml-db-migrations } }
+    - podSelector: { matchLabels: { app: aml-partition-maintenance } }
+    - podSelector: { matchLabels: { app: aml-pitr-restore-drill } }
+    - podSelector: { matchLabels: { app: aml-postgres } }
+    - podSelector: { matchLabels: { app: aml-postgres-replica } }
+    ports:
+    - { protocol: TCP, port: 5432 }
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to:
+    - podSelector: { matchLabels: { app: aml-postgres } }
+    - podSelector: { matchLabels: { app: aml-postgres-replica } }
+    ports:
+    - { protocol: TCP, port: 5432 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-apps-to-postgres-replica
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-postgres-replica
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector: { matchLabels: { app: aml-fastapi-app } }
+    - podSelector: { matchLabels: { app: aml-scoring-worker } }
+    - podSelector: { matchLabels: { app: aml-sync-worker } }
+    - podSelector: { matchLabels: { app: aml-outbox-relay } }
+    - podSelector: { matchLabels: { app: aml-job-worker } }
+    - podSelector: { matchLabels: { app: aml-pitr-backup } }
+    - podSelector: { matchLabels: { app: aml-pitr-restore-drill } }
+    ports:
+    - { protocol: TCP, port: 5432 }
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to:
+    - podSelector: { matchLabels: { app: aml-postgres } }
+    ports:
+    - { protocol: TCP, port: 5432 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-apps-to-neo4j
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-neo4j
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector: { matchLabels: { app: aml-fastapi-app } }
+    - podSelector: { matchLabels: { app: aml-sync-worker } }
+    ports:
+    - { protocol: TCP, port: 7687 }
+    - { protocol: TCP, port: 7474 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-apps-to-redis
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-redis
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector: { matchLabels: { app: aml-fastapi-app } }
+    - podSelector: { matchLabels: { app: aml-scoring-worker } }
+    - podSelector: { matchLabels: { app: aml-outbox-relay } }
+    - podSelector: { matchLabels: { app: aml-sync-worker } }
+    - podSelector: { matchLabels: { app: aml-job-worker } }
+    ports:
+    - { protocol: TCP, port: 6379 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-apps-to-redis-cache
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-redis-cache
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector: { matchLabels: { app: aml-fastapi-app } }
+    - podSelector: { matchLabels: { app: aml-scoring-worker } }
+    - podSelector: { matchLabels: { app: aml-outbox-relay } }
+    - podSelector: { matchLabels: { app: aml-sync-worker } }
+    - podSelector: { matchLabels: { app: aml-job-worker } }
+    ports:
+    - { protocol: TCP, port: 6379 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-apps-to-elasticsearch
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-elasticsearch
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector: { matchLabels: { app: aml-fastapi-app } }
+    ports:
+    - { protocol: TCP, port: 9200 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-apps-to-redpanda
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-redpanda
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector: { matchLabels: { app: aml-fastapi-app } }
+    - podSelector: { matchLabels: { app: aml-outbox-relay } }
+    - podSelector: { matchLabels: { app: aml-scoring-worker } }
+    - podSelector: { matchLabels: { app: aml-sync-worker } }
+    - podSelector: { matchLabels: { app: aml-job-worker } }
+    - podSelector: { matchLabels: { job: aml-redpanda-topics-init } }
+    ports:
+    - { protocol: TCP, port: 9092 }
+    - { protocol: TCP, port: 9093 }
+  - from:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+      podSelector: { matchLabels: { app.kubernetes.io/name: prometheus } }
+    ports:
+    - { protocol: TCP, port: 9644 }
+  - from:
+    - podSelector: { matchLabels: { app: aml-redpanda } }
+    ports:
+    - { protocol: TCP, port: 33145 }
+    - { protocol: TCP, port: 9092 }
+    - { protocol: TCP, port: 9093 }
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to:
+    - podSelector: { matchLabels: { app: aml-redpanda } }
+    ports:
+    - { protocol: TCP, port: 33145 }
+    - { protocol: TCP, port: 9092 }
+    - { protocol: TCP, port: 9093 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-fastapi-egress
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-fastapi-app
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to: [{ podSelector: { matchLabels: { app: aml-pgbouncer } } }]
+    ports: [{ protocol: TCP, port: 6432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres-replica } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-neo4j } } }]
+    ports: [{ protocol: TCP, port: 7687 }, { protocol: TCP, port: 7474 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis-cache } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis-sentinel } } }]
+    ports: [{ protocol: TCP, port: 26379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-clamav } } }]
+    ports: [{ protocol: TCP, port: 3310 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-elasticsearch } } }]
+    ports: [{ protocol: TCP, port: 9200 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redpanda } } }]
+    ports: [{ protocol: TCP, port: 9092 }, { protocol: TCP, port: 9093 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } }
+    ports: [{ protocol: TCP, port: 8200 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+    ports: [{ protocol: TCP, port: 4317 }]
+  # Public Internet HTTPS & FinCEN SFTP ONLY (strictly blocks RFC1918 & cloud metadata 169.254.169.254)
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
+    ports:
+    - { protocol: TCP, port: 443 }
+    - { protocol: TCP, port: 22 }
+---
+# P0-04: Scoring Worker egress (previously completely blackholed under default-deny-all)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-scoring-worker-egress
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-scoring-worker
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to: [{ podSelector: { matchLabels: { app: aml-pgbouncer } } }]
+    ports: [{ protocol: TCP, port: 6432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres-replica } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis-cache } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redpanda } } }]
+    ports: [{ protocol: TCP, port: 9092 }, { protocol: TCP, port: 9093 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } }
+    ports: [{ protocol: TCP, port: 8200 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+    ports: [{ protocol: TCP, port: 4317 }]
+  # Public HTTPS for Frankfurter FX feed (blocks RFC1918 & metadata)
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
+    ports: [{ protocol: TCP, port: 443 }]
+---
+# Section 11: IAM microservice zero-trust Ingress & Egress
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-iam
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-iam-service
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/component: controller
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
+    ports:
+    - { protocol: TCP, port: 8001 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-iam-egress
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-iam-service
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to: [{ podSelector: { matchLabels: { app: aml-pgbouncer } } }]
+    ports: [{ protocol: TCP, port: 6432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis-sentinel } } }]
+    ports: [{ protocol: TCP, port: 26379 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } }
+    ports: [{ protocol: TCP, port: 8200 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+    ports: [{ protocol: TCP, port: 4317 }]
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
+    ports: [{ protocol: TCP, port: 443 }]
+---
+# Section 11: Redis Sentinel HA quorum Ingress & Egress (mTLS 26379 + Redis health 6379)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis-sentinel
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-redis-sentinel
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector: { matchLabels: { app: aml-fastapi-app } }
+    - podSelector: { matchLabels: { app: aml-iam-service } }
+    - podSelector: { matchLabels: { app: aml-outbox-relay } }
+    - podSelector: { matchLabels: { app: aml-scoring-worker } }
+    - podSelector: { matchLabels: { app: aml-sync-worker } }
+    - podSelector: { matchLabels: { app: aml-job-worker } }
+    - podSelector: { matchLabels: { app: aml-redis-sentinel } }
+    ports: [{ protocol: TCP, port: 26379 }]
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to: [{ podSelector: { matchLabels: { app: aml-redis } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis-sentinel } } }]
+    ports: [{ protocol: TCP, port: 26379 }]
+---
+# Section 11: Prometheus scrape ingress to standalone background worker metrics port 9101
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-to-workers
+  namespace: aml-system
+spec:
+  podSelector:
+    matchExpressions:
+    - key: app
+      operator: In
+      values:
+      - aml-outbox-relay
+      - aml-scoring-worker
+      - aml-job-worker
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+      podSelector: { matchLabels: { app.kubernetes.io/name: prometheus } }
+    ports: [{ protocol: TCP, port: 9101 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-sync-worker-egress
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-sync-worker
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to: [{ podSelector: { matchLabels: { app: aml-pgbouncer } } }]
+    ports: [{ protocol: TCP, port: 6432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres-replica } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-neo4j } } }]
+    ports: [{ protocol: TCP, port: 7687 }, { protocol: TCP, port: 7474 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis-cache } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redpanda } } }]
+    ports: [{ protocol: TCP, port: 9092 }, { protocol: TCP, port: 9093 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } }
+    ports: [{ protocol: TCP, port: 8200 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-outbox-relay-egress
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-outbox-relay
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres-replica } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-pgbouncer } } }]
+    ports: [{ protocol: TCP, port: 6432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redpanda } } }]
+    ports: [{ protocol: TCP, port: 9092 }, { protocol: TCP, port: 9093 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis-cache } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } }
+    ports: [{ protocol: TCP, port: 8200 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+    ports: [{ protocol: TCP, port: 4317 }]
+  # P0-04: Public HTTPS egress for Core-Banking Webhooks & SIEM forwarder (blocks RFC1918 & metadata)
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
+    ports: [{ protocol: TCP, port: 443 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-db-migrations-egress
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      job: aml-db-migrations
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres-replica } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } }
+    ports: [{ protocol: TCP, port: 8200 }]
+---
+# P0-04: Secret rotation CronJob egress (DNS, Vault API 8200, Kubernetes API 443/6443)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-secret-rotator-egress
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-secret-rotator
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } }
+    ports: [{ protocol: TCP, port: 8200 }]
+  # Kubernetes API server & Vault HTTPS egress (explicitly blocks cloud metadata 169.254.0.0/16)
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 169.254.0.0/16
+    ports:
+    - { protocol: TCP, port: 443 }
+    - { protocol: TCP, port: 6443 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-elasticsearch-internode
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-elasticsearch
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from: [{ podSelector: { matchLabels: { app: aml-elasticsearch } } }]
+    ports: [{ protocol: TCP, port: 9300 }]
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to: [{ podSelector: { matchLabels: { app: aml-elasticsearch } } }]
+    ports: [{ protocol: TCP, port: 9300 }]
+---
+# Stage 2: Async Export, Analytics & Notification Job Worker egress
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-job-worker-egress
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      app: aml-job-worker
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to: [{ podSelector: { matchLabels: { app: aml-pgbouncer } } }]
+    ports: [{ protocol: TCP, port: 6432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres-replica } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redis-cache } } }]
+    ports: [{ protocol: TCP, port: 6379 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-redpanda } } }]
+    ports: [{ protocol: TCP, port: 9092 }, { protocol: TCP, port: 9093 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } }
+    ports: [{ protocol: TCP, port: 8200 }]
+  # Public HTTPS for S3 object uploads & email/webhook relays (blocks RFC1918 & cloud metadata)
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
+    ports: [{ protocol: TCP, port: 443 }]
+---
+# Stage 2: Redpanda partitioned topic bootstrap Job egress
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redpanda-topics-init-egress
+  namespace: aml-system
+spec:
+  podSelector:
+    matchLabels:
+      job: aml-redpanda-topics-init
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to: [{ podSelector: { matchLabels: { app: aml-redpanda } } }]
+    ports: [{ protocol: TCP, port: 9092 }, { protocol: TCP, port: 9093 }]
+---
+# Stage 3: Partition Maintenance & PITR DR CronJobs egress
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dr-and-partition-jobs-egress
+  namespace: aml-system
+spec:
+  podSelector:
+    matchExpressions:
+    - key: app
+      operator: In
+      values:
+      - aml-partition-maintenance
+      - aml-pitr-backup
+      - aml-pitr-restore-drill
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports:
+    - { protocol: UDP, port: 53 }
+    - { protocol: TCP, port: 53 }
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to: [{ podSelector: { matchLabels: { app: aml-postgres-replica } } }]
+    ports: [{ protocol: TCP, port: 5432 }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } }
+    ports: [{ protocol: TCP, port: 8200 }]
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
+    ports: [{ protocol: TCP, port: 443 }]

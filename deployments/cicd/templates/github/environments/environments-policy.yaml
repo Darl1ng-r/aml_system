@@ -1,0 +1,104 @@
+# ════════════════════════════════════════════════════════════════════════════
+# AML Sentinel — Protected Environments & Deployment Approvals Policy (Section 12)
+# ════════════════════════════════════════════════════════════════════════════
+# Single source of truth mirrored by `deployments/cicd/terraform/github_governance.tf`
+# and audited by `scripts/audit_github_governance.py` and `scripts/verify_launch_cicd.py`.
+# ════════════════════════════════════════════════════════════════════════════
+
+version: "1.0"
+service: aml-sentinel
+compliance_frameworks:
+  - BSA/FinCEN
+  - SOC2-CC8.1
+  - SLSA-Build-L3
+
+environments:
+  development:
+    url: https://aml-dev.example.com
+    kubernetes_namespace: aml-system-dev
+    protected_branches_only: false
+    allowed_branch_patterns:
+      - "main"
+      - "master"
+      - "feature/*"
+    deployment_approvals:
+      required: false
+      min_reviewers: 0
+      prevent_self_review: true
+      wait_timer_minutes: 0
+    supply_chain:
+      require_cosign_verify: false
+      require_immutable_digest: true
+      require_sbom_attestation: false
+    slo_error_budget_gate:
+      enabled: false
+    secrets_scope:
+      allowed_secrets:
+        - KUBECONFIG_DEV_DATA
+      forbidden_secrets:
+        - KUBECONFIG_DATA
+        - PROD_SLO_READ_TOKEN
+
+  staging:
+    url: https://aml-staging.example.com
+    kubernetes_namespace: aml-system-staging
+    protected_branches_only: true
+    allowed_branch_patterns:
+      - "main"
+      - "master"
+    deployment_approvals:
+      required: true
+      min_reviewers: 1
+      reviewer_roles:
+        - platform-sre
+      prevent_self_review: true
+      wait_timer_minutes: 0
+    supply_chain:
+      require_cosign_verify: true
+      require_immutable_digest: true
+      require_sbom_attestation: true
+    slo_error_budget_gate:
+      enabled: false
+    secrets_scope:
+      allowed_secrets:
+        - KUBECONFIG_STAGING_DATA
+      forbidden_secrets:
+        - KUBECONFIG_DATA
+        - PROD_SLO_READ_TOKEN
+
+  production:
+    url: https://aml.example.com
+    kubernetes_namespace: aml-system
+    protected_branches_only: false
+    custom_branch_policies: true
+    allowed_branch_patterns:
+      - "main"
+      - "master"
+    allowed_tag_patterns:
+      - "v*"
+    deployment_approvals:
+      required: true
+      min_reviewers: 2
+      four_eyes_enforced: true
+      reviewer_roles:
+        - platform-sre
+        - security-compliance-officer
+      prevent_self_review: true
+      wait_timer_minutes: 5
+      change_audit_record_required: true
+    supply_chain:
+      require_cosign_verify: true
+      require_immutable_digest: true
+      require_sbom_attestation: true
+      require_slsa_provenance: true
+    slo_error_budget_gate:
+      enabled: true
+      block_on_policy: DEPLOYMENT_FREEZE
+      break_glass_runbook: docs/runbooks/SRE-RB-048-cicd-supply-chain-and-release-governance.md
+    secrets_scope:
+      allowed_secrets:
+        - KUBECONFIG_DATA
+        - PROD_SLO_READ_TOKEN
+      forbidden_secrets:
+        - KUBECONFIG_DEV_DATA
+        - KUBECONFIG_STAGING_DATA

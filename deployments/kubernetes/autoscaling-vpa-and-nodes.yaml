@@ -1,0 +1,216 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Vertical Scaling (VPA), Data-Tier HPAs & Node Autoscaling (Section 6)
+# ════════════════════════════════════════════════════════════════════════════
+# Opt-in manifest bundle for clusters with VPA & Karpenter CRDs installed:
+#   - All VPAs run in `updateMode: "Off"` (recommendation-only) so they NEVER
+#     fight HPA CPU/memory scaling loops or trigger unexpected stateful restarts.
+#   - Read-Replica & Cache-Redis HPAs scale read throughput horizontally (2→6).
+#   - Karpenter NodePool provisions multi-AZ compute nodes during traffic spikes.
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: aml-fastapi-vpa
+  namespace: aml-system
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: aml-fastapi-app
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+    - containerName: fastapi-app
+      minAllowed:
+        cpu: "250m"
+        memory: "512Mi"
+      maxAllowed:
+        cpu: "4000m"
+        memory: "4Gi"
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: aml-postgres-primary-vpa
+  namespace: aml-system
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: aml-postgres
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+    - containerName: postgres
+      minAllowed:
+        cpu: "500m"
+        memory: "1Gi"
+      maxAllowed:
+        cpu: "16000m"
+        memory: "64Gi"
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: aml-postgres-replica-vpa
+  namespace: aml-system
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: aml-postgres-replica
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+    - containerName: postgres-replica
+      minAllowed:
+        cpu: "250m"
+        memory: "512Mi"
+      maxAllowed:
+        cpu: "8000m"
+        memory: "32Gi"
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: aml-redis-vpa
+  namespace: aml-system
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: aml-redis
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+    - containerName: redis
+      minAllowed:
+        cpu: "100m"
+        memory: "128Mi"
+      maxAllowed:
+        cpu: "4000m"
+        memory: "8Gi"
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: aml-redpanda-vpa
+  namespace: aml-system
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: aml-redpanda
+  updatePolicy:
+    updateMode: "Off"
+  resourcePolicy:
+    containerPolicies:
+    - containerName: redpanda
+      minAllowed:
+        cpu: "500m"
+        memory: "1Gi"
+      maxAllowed:
+        cpu: "8000m"
+        memory: "16Gi"
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: aml-postgres-replica-hpa
+  namespace: aml-system
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: aml-postgres-replica
+  minReplicas: 2
+  maxReplicas: 6
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+      - type: Pods
+        value: 1
+        periodSeconds: 120
+    scaleDown:
+      stabilizationWindowSeconds: 600
+      policies:
+      - type: Pods
+        value: 1
+        periodSeconds: 300
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 65
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: aml-redis-cache-hpa
+  namespace: aml-system
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: aml-redis-cache
+  minReplicas: 2
+  maxReplicas: 6
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 75
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: aml-general-compute
+spec:
+  template:
+    metadata:
+      labels:
+        workload-tier: aml-platform
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: aml-default
+      requirements:
+      - key: kubernetes.io/arch
+        operator: In
+        values: ["amd64"]
+      - key: karpenter.sh/capacity-type
+        operator: In
+        values: ["on-demand"]
+      - key: karpenter.k8s.aws/instance-category
+        operator: In
+        values: ["c", "m"]
+      - key: karpenter.k8s.aws/instance-generation
+        operator: Gt
+        values: ["5"]
+  limits:
+    cpu: "128"
+    memory: "256Gi"
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 120s
+    budgets:
+    - nodes: "10%"

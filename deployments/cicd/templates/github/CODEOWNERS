@@ -1,0 +1,63 @@
+# ════════════════════════════════════════════════════════════════════════════
+# AML Sentinel — CODEOWNERS Reference Template (Opt-In)
+# Copy to `.github/CODEOWNERS` and replace `@your-org/aml-*` with real teams.
+# ════════════════════════════════════════════════════════════════════════════
+
+# Default repository owner
+*                                           @your-org/aml-platform-sre
+
+# CI/CD workflows, GitHub governance, SAST/DAST & secret scanning policies
+/.github/                                   @your-org/aml-security @your-org/aml-platform-sre
+/.semgrep/                                  @your-org/aml-security
+/.zap/                                      @your-org/aml-security
+/.gitleaks.toml                             @your-org/aml-security
+/.pre-commit-config.yaml                    @your-org/aml-security
+/SECURITY.md                                @your-org/aml-security
+
+# Container images, Kubernetes manifests, NetworkPolicies, RBAC & Terraform IaC
+/Dockerfile                                 @your-org/aml-platform-sre @your-org/aml-security
+/Dockerfile.distroless                      @your-org/aml-platform-sre @your-org/aml-security
+/docker-compose*.yml                        @your-org/aml-platform-sre
+/deployments/                               @your-org/aml-platform-sre @your-org/aml-security
+
+# Supply-chain dependencies & lockfiles
+/requirements.txt                           @your-org/aml-security
+/requirements-dev.txt                       @your-org/aml-security
+/package.json                               @your-org/aml-security
+/package-lock.json                          @your-org/aml-security
+
+# Database migrations, RLS policies & WORM audit triggers
+/migrations/                                @your-org/aml-platform-sre @your-org/aml-security
+/database/                                  @your-org/aml-platform-sre
+
+# Core AML domain mathematics, risk scoring, state machines & regulatory filings
+/domain/                                    @your-org/aml-compliance
+/routers/auth.py                            @your-org/aml-security
+/routers/fincen.py                          @your-org/aml-compliance
+/routers/security.py                        @your-org/aml-security
+/routers/evidence.py                        @your-org/aml-security
+/routers/rfi.py                             @your-org/aml-security
+
+# Cryptographic, authentication, threat defense & file-upload security controls
+/services/auth.py                           @your-org/aml-security
+/services/iam/                              @your-org/aml-security
+/services/kms.py                            @your-org/aml-security
+/services/encryption.py                     @your-org/aml-security
+/services/secrets_manager.py                @your-org/aml-security
+/services/vault_client.py                   @your-org/aml-security
+/services/vault_loader.py                   @your-org/aml-security
+/services/cert_pinning.py                   @your-org/aml-security
+/services/csrf.py                           @your-org/aml-security
+/services/security_headers.py               @your-org/aml-security
+/services/trusted_proxy.py                  @your-org/aml-security
+/services/threat_protection.py              @your-org/aml-security
+/services/ransomware_guard.py               @your-org/aml-security
+/services/upload_security.py                @your-org/aml-security
+/services/malware_scanner.py                @your-org/aml-security
+/services/image_sanitizer.py                @your-org/aml-security
+
+# Key/secret rotation, deployment gates & pre-launch verification scripts
+/scripts/rotate_*.py                        @your-org/aml-security
+/scripts/verify_*.py                        @your-org/aml-security
+/scripts/audit_github_governance.py         @your-org/aml-security
+/scripts/dast_smoke_check.py                @your-org/aml-security

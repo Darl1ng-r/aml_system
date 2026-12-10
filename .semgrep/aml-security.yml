@@ -1,0 +1,144 @@
+# ════════════════════════════════════════════════════════════════════════════
+# AML Sentinel — Custom Semgrep SAST Ruleset (Section 12)
+# ════════════════════════════════════════════════════════════════════════════
+# Enforces institutional OWASP Top 10 & AML architectural invariants in CI:
+#   - Zero raw SQL execution in FastAPI routers (strict Repository Pattern)
+#   - Zero Starlette BaseHTTPMiddleware subclasses (pure-ASGI stack)
+#   - Zero subprocess shell=True command injection sinks
+#   - Zero unsafe yaml.load() deserialization without SafeLoader
+#   - Zero TLS verification bypass (verify=False) in production HTTP clients
+#   - Zero hardcoded literal JWT signing/verification secrets
+#   - Zero unguarded innerHTML XSS sinks in frontend JavaScript
+# ════════════════════════════════════════════════════════════════════════════
+
+rules:
+  - id: aml-no-raw-sql-in-routers
+    languages: [python]
+    severity: ERROR
+    paths:
+      include:
+        - routers/
+    pattern-either:
+      - pattern: $CONN.execute($SQL, ...)
+      - pattern: $CONN.fetch($SQL, ...)
+      - pattern: $CONN.fetchrow($SQL, ...)
+      - pattern: $CONN.fetchval($SQL, ...)
+    message: >-
+      Direct database query execution in routers/ violates AML Sentinel's strict
+      Repository Pattern and risks bypassing tenant RLS guards. Move SQL into repositories/.
+    metadata:
+      category: security
+      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command"
+      owasp: "A03:2021 - Injection"
+
+  - id: aml-no-base-http-middleware
+    languages: [python]
+    severity: ERROR
+    paths:
+      exclude:
+        - tests/
+        - scripts/
+    pattern-either:
+      - pattern: |
+          class $CLS(BaseHTTPMiddleware):
+            ...
+      - pattern: |
+          class $CLS(starlette.middleware.base.BaseHTTPMiddleware):
+            ...
+    message: >-
+      BaseHTTPMiddleware buffers request bodies and clones ASGI streams, breaking
+      backpressure and streaming limits. Implement pure ASGI (__call__(scope, receive, send)).
+    metadata:
+      category: reliability
+      cwe: "CWE-400: Uncontrolled Resource Consumption"
+
+  - id: aml-no-shell-true-subprocess
+    languages: [python]
+    severity: ERROR
+    paths:
+      exclude:
+        - tests/
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.call(..., shell=True, ...)
+      - pattern: subprocess.check_call(..., shell=True, ...)
+      - pattern: subprocess.check_output(..., shell=True, ...)
+      - pattern: os.system(...)
+    message: >-
+      Shell invocation (shell=True / os.system) introduces OS command injection risk.
+      Pass an explicit argument list without a shell.
+    metadata:
+      category: security
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command"
+      owasp: "A03:2021 - Injection"
+
+  - id: aml-no-unsafe-yaml-load
+    languages: [python]
+    severity: ERROR
+    pattern-not: yaml.load($X, Loader=yaml.SafeLoader)
+    pattern-not: yaml.load($X, Loader=yaml.CSafeLoader)
+    pattern: yaml.load(...)
+    message: >-
+      Unsafe yaml.load() allows arbitrary Python object deserialization. Use yaml.safe_load().
+    metadata:
+      category: security
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+
+  - id: aml-no-tls-verify-false
+    languages: [python]
+    severity: ERROR
+    paths:
+      exclude:
+        - tests/
+    pattern-either:
+      - pattern: httpx.AsyncClient(..., verify=False, ...)
+      - pattern: httpx.Client(..., verify=False, ...)
+      - pattern: httpx.get(..., verify=False, ...)
+      - pattern: httpx.post(..., verify=False, ...)
+    message: >-
+      Disabling TLS certificate verification (verify=False) enables MITM attacks.
+      Use services.http_client.request_with_resilience() with verified CA / SPKI pinning.
+    metadata:
+      category: security
+      cwe: "CWE-295: Improper Certificate Validation"
+      owasp: "A07:2021 - Identification and Authentication Failures"
+
+  - id: aml-no-hardcoded-jwt-secret
+    languages: [python]
+    severity: ERROR
+    paths:
+      exclude:
+        - tests/
+    pattern-either:
+      - pattern: jwt.encode($PAYLOAD, "...", ...)
+      - pattern: jwt.decode($TOKEN, "...", ...)
+    message: >-
+      Hardcoded literal JWT signing/verification secret detected. Load keys dynamically
+      via services.secrets_manager / Vault JWKS.
+    metadata:
+      category: security
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+      owasp: "A02:2021 - Cryptographic Failures"
+
+  - id: aml-no-unsafe-innerhtml-js
+    languages: [javascript, typescript]
+    severity: WARNING
+    paths:
+      include:
+        - static/
+        - src/
+      exclude:
+        - static/dist/
+    pattern-either:
+      - pattern: $EL.innerHTML = $VAL
+      - pattern: $EL.outerHTML = $VAL
+      - pattern: document.write(...)
+    message: >-
+      Direct innerHTML/outerHTML/document.write assignment risks DOM-based XSS.
+      Use textContent, DOM APIs (createElement), or explicit HTML entity escaping.
+    metadata:
+      category: security
+      cwe: "CWE-79: Improper Neutralization of Input During Web Page Generation"
+      owasp: "A03:2021 - Injection"

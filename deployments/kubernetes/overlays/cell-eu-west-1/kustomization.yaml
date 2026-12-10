@@ -1,0 +1,39 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Regional Autonomous Cell Overlay: EU-West-1 GDPR Sovereign Cell (Section 6)
+# ════════════════════════════════════════════════════════════════════════════
+# Apply: kubectl apply -k deployments/kubernetes/overlays/cell-eu-west-1
+# Isolates EU customer PII, PostgreSQL storage, Redpanda events, and S3 WORM
+# evidence archives strictly inside eu-west-1 for GDPR data residency.
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: aml-system
+resources:
+  - ../prod
+patches:
+  - target:
+      version: v1
+      kind: ConfigMap
+      name: aml-config
+    patch: |-
+      - op: add
+        path: /data/DEPLOYMENT_CELL_ID
+        value: "cell-eu-west-1"
+      - op: add
+        path: /data/DEPLOYMENT_REGION
+        value: "eu-west-1"
+      - op: add
+        path: /data/REDIS_CACHE_PEER_HEADLESS_HOST
+        value: "aml-redis-cache-headless"
+      - op: replace
+        path: /data/EVIDENCE_S3_REGION
+        value: "eu-west-1"
+      - op: replace
+        path: /data/EVIDENCE_S3_BUCKET
+        value: "aml-compliance-evidence-eu-west-1"
+      - op: replace
+        path: /data/PUBLIC_BASE_URL
+        value: "https://eu.aml.example.com"
+      - op: replace
+        path: /data/ALLOWED_ORIGINS
+        value: "https://aml.example.com,https://eu.aml.example.com"

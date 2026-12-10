@@ -1,0 +1,234 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "id": 1,
+      "title": "30-Day Availability SLI (Target 99.95%)",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "aml:slo:availability_30d * 100",
+          "legendFormat": "Availability (%)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 3,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 99.9 },
+              { "color": "green", "value": 99.95 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+      "id": 2,
+      "title": "30-Day Error Budget Remaining",
+      "type": "gauge",
+      "targets": [
+        {
+          "expr": "aml:slo:error_budget_remaining_ratio * 100",
+          "legendFormat": "Budget Remaining (%)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 5 },
+              { "color": "green", "value": 25 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+      "id": 3,
+      "title": "Active Compliance SLA Breaches",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum by (category) (aml_sla_active_breaches)",
+          "legendFormat": "{{category}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+      "id": 4,
+      "title": "BSA 30-Day SAR Min Days Remaining",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "aml_sar_deadline_days_remaining_min",
+          "legendFormat": "Min Days Left",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "d",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 4 },
+              { "color": "green", "value": 7 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "id": 5,
+      "title": "Multi-Window Error Budget Burn Rates",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "aml:http_requests_errors:ratio_rate5m / 0.0005",
+          "legendFormat": "5m Burn Rate (x)",
+          "refId": "A"
+        },
+        {
+          "expr": "aml:slo:error_budget_burn_rate_1h",
+          "legendFormat": "1h Burn Rate (x)",
+          "refId": "B"
+        },
+        {
+          "expr": "aml:http_requests_errors:ratio_rate6h / 0.0005",
+          "legendFormat": "6h Burn Rate (x)",
+          "refId": "C"
+        },
+        {
+          "expr": "aml:http_requests_errors:ratio_rate3d / 0.0005",
+          "legendFormat": "3d Burn Rate (x)",
+          "refId": "D"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 6 },
+              { "color": "red", "value": 14.4 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "id": 6,
+      "title": "API & Scoring Latency P99 SLO (Target 500ms)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "aml:slo:http_latency_p99_5m",
+          "legendFormat": "Global API P99 (s)",
+          "refId": "A"
+        },
+        {
+          "expr": "aml:slo:score_latency_p99_5m",
+          "legendFormat": "Scoring Endpoint P99 (s)",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.3 },
+              { "color": "red", "value": 0.5 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "id": 7,
+      "title": "In-Process SLO Error Budget Gauge",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "aml_slo_error_budget_remaining_ratio * 100",
+          "legendFormat": "{{slo}} (%)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+      "id": 8,
+      "title": "Compliance SLA Escalations Emitted",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (category, severity) (increase(aml_sla_breaches_total[1h]))",
+          "legendFormat": "{{category}} ({{severity}})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "style": "dark",
+  "tags": ["aml", "slo", "error-budget", "sla"],
+  "time": { "from": "now-6h", "to": "now" },
+  "timezone": "browser",
+  "title": "AML SLOs, Error Budgets & Compliance SLAs",
+  "uid": "aml-slo-error-budgets",
+  "version": 1
+}

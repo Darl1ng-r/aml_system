@@ -1,0 +1,198 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 0 },
+      "id": 1,
+      "title": "Outbound Circuit Breaker State (0=Closed, 1=HalfOpen, 2=Open)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "max by (target) (aml_outbound_circuit_breaker_state)",
+          "legendFormat": "{{target}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 1 },
+              { "color": "red", "value": 2 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 0 },
+      "id": 2,
+      "title": "Bulkhead In-Flight & Rejections",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (pool) (aml_bulkhead_in_flight)",
+          "legendFormat": "In-Flight: {{pool}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (pool) (rate(aml_bulkhead_rejected_total[5m]))",
+          "legendFormat": "Rejected/s: {{pool}}",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 0 },
+      "id": 3,
+      "title": "Retry Budget Rejections & Load Shedding",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (target) (rate(aml_outbound_retry_budget_rejected_total[5m]))",
+          "legendFormat": "Retry Cap: {{target}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(aml_load_shed_total[5m]))",
+          "legendFormat": "Load Shed / s",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" } }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 7 },
+      "id": 4,
+      "title": "PostgreSQL Pool Utilization",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "db_pool_connections_in_use",
+          "legendFormat": "In-Use: {{pool}}",
+          "refId": "A"
+        },
+        {
+          "expr": "db_pool_connections_max",
+          "legendFormat": "Max: {{pool}}",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 7 },
+      "id": 5,
+      "title": "PostgreSQL Replica Lag & Failovers",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "max(pg_replication_lag_seconds)",
+          "legendFormat": "Replay Lag (s)",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (reason) (rate(aml_db_replica_failover_total[5m]))",
+          "legendFormat": "Failover/s ({{reason}})",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 7 },
+      "id": 6,
+      "title": "Redis Cache Hit Ratio & Evictions",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "redis_cache_hit_ratio * 100",
+          "legendFormat": "Hit Ratio % ({{role}})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 14 },
+      "id": 7,
+      "title": "Transactional Outbox Pending Events",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(outbox_pending_events)",
+          "legendFormat": "Pending Events",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 14 },
+      "id": 8,
+      "title": "Worker Heartbeat Age & Throughput",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "time() - aml_worker_last_heartbeat_timestamp_seconds",
+          "legendFormat": "Heartbeat Age (s): {{worker}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (worker, outcome) (rate(aml_worker_messages_processed_total[5m]))",
+          "legendFormat": "Msg/s: {{worker}} ({{outcome}})",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 14 },
+      "id": 9,
+      "title": "AsyncIO Event-Loop Scheduling Lag",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "asyncio_event_loop_lag_current_seconds",
+          "legendFormat": "Current Lag (s)",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(asyncio_event_loop_lag_seconds_bucket[5m])))",
+          "legendFormat": "P99 Lag (s)",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    }
+  ],
+  "refresh": "15s",
+  "schemaVersion": 38,
+  "style": "dark",
+  "tags": ["aml", "resilience", "storage", "workers"],
+  "time": { "from": "now-1h", "to": "now" },
+  "timezone": "browser",
+  "title": "AML Resilience, Storage & Workers Dashboard",
+  "uid": "aml-resilience-storage",
+  "version": 1
+}

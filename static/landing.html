@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Sentinel AML — Real-time anti-money laundering surveillance, beneficial ownership network analysis, and one-click FinCEN &amp; goAML regulatory reporting for financial institutions." />
+  <meta name="theme-color" content="#141517" />
+  <title>Sentinel AML — Real-Time Financial Crime Intelligence</title>
+
+  <!-- Crisp Editorial Typography: Manrope (Architectural Display), Inter (UI), JetBrains Mono (Metrics) -->
+  <link rel="preload" as="font" href="/static/fonts/inter-var-latin.woff2" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/static/fonts/fonts.css?v=20261129" />
+
+  <!-- Preload Hero LCP Asset (AVIF preferred with responsive srcset) -->
+  <link
+    rel="preload"
+    as="image"
+    href="/static/images/aml_hero_editorial.avif"
+    imagesrcset="/static/images/aml_hero_editorial-640w.avif 640w, /static/images/aml_hero_editorial.avif 1280w"
+    imagesizes="100vw"
+    type="image/avif"
+    fetchpriority="high"
+  />
+
+  <!-- Refined Minimalist Design System (cache-busted) -->
+  <link rel="stylesheet" href="/static/landing.css?v=20261119-v4" />
+
+  <!-- Deferred Local Icon Library (eliminates unhashed external CDN script — P3-04) -->
+  <script src="/static/lucide.min.js?v=20261124" defer></script>
+</head>
+<body class="minimal-canvas">
+
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <div class="page-stack">
+
+    <!-- =================================================================== -->
+    <!-- SECTION 1: ARCHITECTURAL HERO FRAME                                 -->
+    <!-- =================================================================== -->
+    <section class="ns-hero-frame" aria-label="Sentinel AML Hero">
+      <div class="ns-hero-bg">
+        <picture>
+          <source
+            id="ns-hero-bg-avif"
+            srcset="/static/images/aml_hero_editorial-640w.avif 640w, /static/images/aml_hero_editorial.avif 1280w"
+            sizes="100vw"
+            type="image/avif"
+          />
+          <source
+            id="ns-hero-bg-webp"
+            srcset="/static/images/aml_hero_editorial-640w.webp 640w, /static/images/aml_hero_editorial.webp 1280w"
+            sizes="100vw"
+            type="image/webp"
+          />
+          <img
+            id="ns-hero-bg-img"
+            src="/static/images/aml_hero_editorial.jpg"
+            alt="Senior compliance executives collaborating in a minimalist glass architectural headquarters"
+            width="1280"
+            height="720"
+            fetchpriority="high"
+            decoding="async"
+          />
+        </picture>
+      </div>
+      <div class="ns-hero-scrim" aria-hidden="true"></div>
+
+      <!-- Top Bar with Sculpted Center White Notch -->
+      <header class="ns-topbar">
+        <nav class="ns-nav-pills" aria-label="Primary Navigation">
+          <a href="#editorial-overview" class="ns-glass-pill">Overview</a>
+          <a href="#architecture" class="ns-glass-pill">Architecture</a>
+          <a href="#features" class="ns-glass-pill">Capabilities</a>
+          <a href="#benefits" class="ns-glass-pill">Impact</a>
+        </nav>
+
+        <!-- Center Sculpted White Notch Brand Mark -->
+        <a href="/landing" class="ns-brand-notch" aria-label="Sentinel AML Home">
+          <span class="ns-brand-mark">
+            <i data-lucide="shield-check" style="width:16px;height:16px;"></i>
+            <span>Sentinel</span>
+          </span>
+          <span class="ns-brand-sub">AML Engine</span>
+        </a>
+
+        <!-- Right Utility & Dark CTA Pill -->
+        <div class="ns-topbar-right">
+          <a href="/login" class="ns-glass-pill" style="display:inline-flex;">
+            <i data-lucide="lock" style="width:13px;height:13px;"></i>
+            <span>Sign In</span>
+          </a>
+          <a href="/triage" class="ns-cta-pill">
+            <span>Launch Case Cockpit</span>
+            <span class="ns-cta-circle" aria-hidden="true">↗</span>
+          </a>
+          <button
+            type="button"
+            class="ns-mobile-toggle"
+            data-action="toggle-mobile-menu"
+            aria-label="Toggle navigation menu"
+            aria-expanded="false"
+            aria-controls="mobile-menu"
+          >
+            <i data-lucide="menu" style="width:18px;height:18px;"></i>
+          </button>
+        </div>
+      </header>
+
+      <!-- Mobile Dropdown Drawer -->
+      <div id="mobile-menu" class="ns-mobile-drawer hidden">
+        <a href="#editorial-overview">Overview</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#features">Capabilities</a>
+        <a href="#benefits">Impact</a>
+        <a href="/login">Sign In</a>
+        <a href="/compliance/ops">Compliance Ops Hub ↗</a>
+      </div>
+
+      <!-- Center Display Headline -->
+      <div class="ns-hero-center">
+        <h1 class="ns-hero-title">
+          We protect your<br />ledgers<span class="ns-accent-dot">.</span>
+        </h1>
+        <p class="ns-hero-sub">
+          Stop illicit funds before settlement. Real-time transaction surveillance, sanctions screening, and audit-ready regulatory filing in one platform.
+        </p>
+      </div>
+
+      <!-- Bottom Row: Minimal Proof Stat + Clean Scroll Cue -->
+      <div class="ns-hero-bottom">
+        <div class="ns-proof-block">
+          <div class="ns-proof-stat">140+</div>
+          <div class="ns-proof-caption">
+            FATF &amp; FinCEN laundering typologies monitored continuously
+          </div>
+          <div class="ns-avatar-pill" aria-label="Active Compliance Officers">
+            <span class="ns-avatar-chip" style="background:#141517;">ML</span>
+            <span class="ns-avatar-chip" style="background:#3A3E47;">JD</span>
+            <span class="ns-avatar-chip" style="background:#636871;">SR</span>
+          </div>
+        </div>
+
+        <a href="#editorial-overview" class="ns-glass-pill" style="padding:11px 20px;">
+          <span>Explore Platform</span>
+          <span aria-hidden="true">↓</span>
+        </a>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- MAIN EDITORIAL SHELL                                                -->
+    <!-- =================================================================== -->
+    <main id="main-content" class="ms-editorial-shell">
+
+      <!-- SECTION 2: MISSION & 3-STEP WORKFLOW STRIP -->
+      <section id="editorial-overview" class="ms-white-band">
+        <div class="ms-split-grid">
+          <div>
+            <div class="ms-eyebrow">
+              <span class="ms-eyebrow-dot" aria-hidden="true"></span>
+              <span>Mission &amp; Mandate</span>
+            </div>
+            <h2 class="ms-stagger-title">
+              <span class="ms-stagger-line-1">Empowering</span>
+              <span class="ms-stagger-line-2">Financial</span>
+              <span class="ms-stagger-line-3">Transparency</span>
+            </h2>
+
+            <p class="ms-editorial-quote">
+              Sentinel detects, investigates, and reports suspicious activity in real time — <strong>protecting correspondent banking corridors</strong> from illicit flows without <strong>burying compliance teams in false alerts</strong>.
+            </p>
+
+            <div class="ms-cta-row">
+              <a href="/triage" class="ms-pill-cta">
+                <span class="ms-pill-cta-circle" aria-hidden="true">→</span>
+                <span>Launch Case Cockpit</span>
+              </a>
+              <button type="button" class="ms-ghost-btn" data-action="open-video-modal">
+                <i data-lucide="layers" style="width:14px;height:14px;"></i>
+                <span>See How It Works</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Right: Chamfered Diagonal Photo + Floating Agent Pill + Scroll ↓ -->
+          <div class="ms-chamfer-wrap">
+            <div class="ms-chamfer-frame">
+              <picture>
+                <source srcset="/static/images/aml_feature_briefing-640w.avif 640w, /static/images/aml_feature_briefing.avif 1200w" sizes="(max-width: 768px) 100vw, 50vw" type="image/avif" />
+                <source srcset="/static/images/aml_feature_briefing-640w.webp 640w, /static/images/aml_feature_briefing.webp 1200w" sizes="(max-width: 768px) 100vw, 50vw" type="image/webp" />
+                <img
+                  src="/static/images/aml_feature_briefing.jpg"
+                  alt="Compliance strategists reviewing KYC and AML risk workflows in a minimalist private bank boardroom"
+                  width="1200"
+                  height="896"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+
+            <div class="ms-agents-pill">
+              <span>Compliance Officers</span>
+              <div class="ms-agents-avatars" aria-hidden="true">
+                <span style="background:#2A2D34;color:#FFFFFF;">AK</span>
+                <span style="background:#454A54;color:#FFFFFF;">EL</span>
+                <span style="background:#F5A623;color:#141517;">MR</span>
+              </div>
+            </div>
+
+            <a href="#architecture" class="ms-scroll-indicator" aria-label="Scroll to architecture overview">
+              <span>Scroll</span>
+              <span class="ms-scroll-circle" aria-hidden="true">↓</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- Crisp 3-Step Analyst Workflow Strip -->
+        <div class="ms-workflow-strip" aria-label="How Sentinel Works">
+          <div class="ms-workflow-step">
+            <span class="ms-workflow-num">01 · SCREEN</span>
+            <h3 class="ms-workflow-title">Intercept risk before settlement</h3>
+            <p class="ms-workflow-desc">
+              Every SWIFT, Fedwire, and SEPA transfer is scored against sanctions lists, velocity rules, and behavioral anomalies in milliseconds.
+            </p>
+          </div>
+
+          <div class="ms-workflow-step">
+            <span class="ms-workflow-num">02 · INVESTIGATE</span>
+            <h3 class="ms-workflow-title">See the full network in one view</h3>
+            <p class="ms-workflow-desc">
+              Analysts receive plain-language risk explanations, beneficial ownership links, and unified case dossiers — no tab-switching or spreadsheet stitching.
+            </p>
+          </div>
+
+          <div class="ms-workflow-step">
+            <span class="ms-workflow-num">03 · FILE &amp; AUDIT</span>
+            <h3 class="ms-workflow-title">Submit regulator-ready SARs</h3>
+            <p class="ms-workflow-desc">
+              Generate schema-validated FinCEN and goAML reports in one click, backed by an immutable cryptographic audit trail for examiners.
+            </p>
+          </div>
+        </div>
+
+        <!-- Who It's Built For & Deployment Bar -->
+        <div class="ms-audience-bar">
+          <span><strong>Built for:</strong> Tier-1 Banks, Payment Institutions, Correspondent Hubs &amp; Licensed VASPs</span>
+          <span><strong>Deployment:</strong> Dedicated Cloud VPC or Air-Gapped On-Premise Enclave</span>
+        </div>
+      </section>
+
+      <!-- SECTION 3: DEEP OBSIDIAN CONTRAST BAND & 3-PHOTO BENTO -->
+      <section id="architecture" class="ms-dark-band">
+        <div class="ms-dark-grid">
+          <div>
+            <div class="ms-eyebrow">
+              <span class="ms-eyebrow-dot" aria-hidden="true"></span>
+              <span>Defensible Compliance</span>
+            </div>
+            <h2 class="ms-dark-heading">
+              Rules regulators trust. Intelligence analysts rely on.
+            </h2>
+            <p class="ms-dark-copy">
+              Legacy monitoring tools force an impossible tradeoff: loosen thresholds and miss real laundering, or tighten them and overwhelm your team with false alerts. Sentinel combines strict regulatory rules with explainable AI and tamper-evident audit logs — so every alert has a clear reason, and every decision stands up to examiner review.
+            </p>
+            <a href="/compliance/ops" class="ms-dark-outline-btn">
+              <span>Explore Compliance Ops</span>
+              <span aria-hidden="true">↗</span>
+            </a>
+          </div>
+
+          <!-- Right 3-Photo Asymmetric Bento Grid -->
+          <div class="ms-bento-grid">
+            <div class="ms-bento-tall">
+              <picture>
+                <source srcset="/static/images/aml_arch_headquarters-640w.avif 640w, /static/images/aml_arch_headquarters.avif 1200w" sizes="(max-width: 768px) 100vw, 40vw" type="image/avif" />
+                <source srcset="/static/images/aml_arch_headquarters-640w.webp 640w, /static/images/aml_arch_headquarters.webp 1200w" sizes="(max-width: 768px) 100vw, 40vw" type="image/webp" />
+                <img
+                  src="/static/images/aml_arch_headquarters.jpg"
+                  alt="Minimalist European private bank architectural glass atrium overlooking a calm river at dusk"
+                  width="1200"
+                  height="896"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+              <div class="ms-bento-caption">
+                <span class="ms-bento-tag">Dual-Control Governance</span>
+                <span class="ms-bento-title">4-Eyes Risk Appetite Approval</span>
+              </div>
+            </div>
+
+            <div class="ms-bento-stack">
+              <div class="ms-bento-small">
+                <picture>
+                  <source srcset="/static/images/aml_bento_terminal-640w.avif 640w, /static/images/aml_bento_terminal.avif 1200w" sizes="(max-width: 768px) 100vw, 33vw" type="image/avif" />
+                  <source srcset="/static/images/aml_bento_terminal-640w.webp 640w, /static/images/aml_bento_terminal.webp 1200w" sizes="(max-width: 768px) 100vw, 33vw" type="image/webp" />
+                  <img
+                    src="/static/images/aml_bento_terminal.jpg"
+                    alt="Cryptographic SHA-256 audit ledger and SWIFT wire telemetry terminal"
+                    width="1200"
+                    height="896"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+                <div class="ms-bento-caption">
+                  <span class="ms-bento-tag">SHA-256 Verified</span>
+                  <span class="ms-bento-title">Tamper-Evident Audit Trail</span>
+                </div>
+              </div>
+
+              <div class="ms-bento-small">
+                <picture>
+                  <source srcset="/static/images/aml_bento_investigator-640w.avif 640w, /static/images/aml_bento_investigator.avif 1200w" sizes="(max-width: 768px) 100vw, 33vw" type="image/avif" />
+                  <source srcset="/static/images/aml_bento_investigator-640w.webp 640w, /static/images/aml_bento_investigator.webp 1200w" sizes="(max-width: 768px) 100vw, 33vw" type="image/webp" />
+                  <img
+                    src="/static/images/aml_bento_investigator.jpg"
+                    alt="Financial crime analyst inspecting entity networks and risk attribution"
+                    width="1200"
+                    height="896"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+                <div class="ms-bento-caption">
+                  <span class="ms-bento-tag">Explainable AI</span>
+                  <span class="ms-bento-title">Plain-Language Risk Drivers</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 4: CAPABILITIES — ALTERNATING OBSIDIAN & STONE CARDS -->
+      <section id="features" class="ms-features-band">
+        <div class="ms-features-head">
+          <div class="ms-eyebrow" style="justify-content:center;">
+            <span class="ms-eyebrow-dot" aria-hidden="true"></span>
+            <span>Core Capabilities</span>
+          </div>
+          <h2 class="ms-section-title">Built for every stage of an investigation</h2>
+          <p class="ms-section-sub">
+            From initial wire interception to final regulatory submission, every tool your investigators need lives in one cohesive workspace.
+          </p>
+        </div>
+
+        <div class="ms-feature-grid">
+          <!-- Card 1: Obsidian -->
+          <article class="ms-feature-card ms-feature-card--dark">
+            <div>
+              <span class="ms-feature-num">01 · Surveillance</span>
+              <h3 class="ms-feature-name">Real-time transaction monitoring</h3>
+              <p class="ms-feature-desc">Detect structuring, rapid pass-throughs, and high-risk corridors as funds move, with built-in SLA case ownership.</p>
+            </div>
+            <div class="ms-feature-media">
+              <picture>
+                <source srcset="/static/images/aml_bento_terminal-640w.avif 640w, /static/images/aml_bento_terminal.avif 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/avif" />
+                <source srcset="/static/images/aml_bento_terminal-640w.webp 640w, /static/images/aml_bento_terminal.webp 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/webp" />
+                <img src="/static/images/aml_bento_terminal.jpg" alt="Real-time wire surveillance" width="600" height="448" loading="lazy" decoding="async" />
+              </picture>
+              <a href="/triage" class="ms-feature-arrow" aria-label="Open Real-time Triage">↗</a>
+            </div>
+          </article>
+
+          <!-- Card 2: Warm Stone -->
+          <article class="ms-feature-card ms-feature-card--stone">
+            <div>
+              <span class="ms-feature-num">02 · Intelligence</span>
+              <h3 class="ms-feature-name">Audit-ready risk scoring</h3>
+              <p class="ms-feature-desc">Transparent risk scores that show exactly why an alert fired — powered by explainable AI (SHAP) and live model drift checks.</p>
+            </div>
+            <div class="ms-feature-media">
+              <picture>
+                <source srcset="/static/images/aml_bento_investigator-640w.avif 640w, /static/images/aml_bento_investigator.avif 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/avif" />
+                <source srcset="/static/images/aml_bento_investigator-640w.webp 640w, /static/images/aml_bento_investigator.webp 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/webp" />
+                <img src="/static/images/aml_bento_investigator.jpg" alt="Audit-ready risk scoring workstation" width="600" height="448" loading="lazy" decoding="async" />
+              </picture>
+              <a href="/ml/governance" class="ms-feature-arrow" aria-label="Open ML Governance">↗</a>
+            </div>
+          </article>
+
+          <!-- Card 3: Obsidian -->
+          <article class="ms-feature-card ms-feature-card--dark">
+            <div>
+              <span class="ms-feature-num">03 · Forensics</span>
+              <h3 class="ms-feature-name">Beneficial ownership discovery</h3>
+              <p class="ms-feature-desc">Trace hidden relationships across shell companies, nominee directors, and offshore intermediaries up to 7 hops deep.</p>
+            </div>
+            <div class="ms-feature-media">
+              <picture>
+                <source srcset="/static/images/aml_arch_headquarters-640w.avif 640w, /static/images/aml_arch_headquarters.avif 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/avif" />
+                <source srcset="/static/images/aml_arch_headquarters-640w.webp 640w, /static/images/aml_arch_headquarters.webp 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/webp" />
+                <img src="/static/images/aml_arch_headquarters.jpg" alt="Private banking network infrastructure" width="600" height="448" loading="lazy" decoding="async" />
+              </picture>
+              <a href="/network" class="ms-feature-arrow" aria-label="Open UBO Network Graph">↗</a>
+            </div>
+          </article>
+
+          <!-- Card 4: Warm Stone -->
+          <article class="ms-feature-card ms-feature-card--stone">
+            <div>
+              <span class="ms-feature-num">04 · Reporting</span>
+              <h3 class="ms-feature-name">One-click SAR &amp; goAML filing</h3>
+              <p class="ms-feature-desc">Eliminate manual XML errors with automated, schema-verified FinCEN BSA and UNODC goAML v5.0 regulatory filings.</p>
+            </div>
+            <div class="ms-feature-media">
+              <picture>
+                <source srcset="/static/images/aml_feature_briefing-640w.avif 640w, /static/images/aml_feature_briefing.avif 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/avif" />
+                <source srcset="/static/images/aml_feature_briefing-640w.webp 640w, /static/images/aml_feature_briefing.webp 1200w" sizes="(max-width: 768px) 100vw, 45vw" type="image/webp" />
+                <img src="/static/images/aml_feature_briefing.jpg" alt="Regulatory SAR filing review" width="600" height="448" loading="lazy" decoding="async" />
+              </picture>
+              <a href="/sar/queue" class="ms-feature-arrow" aria-label="Open SAR Queue">↗</a>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- SECTION 5: MONOCHROME OBSIDIAN IMPACT BAND -->
+      <section id="benefits" class="ms-benefits-band">
+        <div class="ms-benefits-head">
+          <div class="ms-eyebrow" style="justify-content:center;">
+            <span class="ms-eyebrow-dot" aria-hidden="true"></span>
+            <span>Measurable Impact</span>
+          </div>
+          <h2>Why compliance teams switch to Sentinel</h2>
+          <p>
+            Spend less time clearing benign noise and more time stopping real financial crime — with complete confidence during regulatory exams.
+          </p>
+        </div>
+
+        <div class="ms-benefits-grid">
+          <div class="ms-benefit-card">
+            <div class="ms-benefit-metric">52<span>%</span></div>
+            <div>
+              <h3 class="ms-benefit-title">Lower investigator workload</h3>
+              <p class="ms-benefit-copy">
+                Automated case dossiers, linked entity timelines, and one-click SAR drafting cut hours of manual preparation from every review.
+              </p>
+            </div>
+          </div>
+
+          <div class="ms-benefit-card">
+            <div class="ms-benefit-metric">34<span>.2%</span></div>
+            <div>
+              <h3 class="ms-benefit-title">Fewer false positives</h3>
+              <p class="ms-benefit-copy">
+                Behavioral scoring filters out routine institutional activity while maintaining strict, deterministic recall on sanctioned entities.
+              </p>
+            </div>
+          </div>
+
+          <div class="ms-benefit-card">
+            <div class="ms-benefit-metric">&lt;42<span>ms</span></div>
+            <div>
+              <h3 class="ms-benefit-title">Pre-settlement screening speed</h3>
+              <p class="ms-benefit-copy">
+                Evaluate cross-border wires synchronously before settlement completes, without adding noticeable latency to payment rails.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="ms-benefits-cta">
+          <div>
+            <div class="font-editorial" style="font-size:20px;font-weight:600;color:#FFFFFF;letter-spacing:-0.02em;">
+              See the compliance workspace in action.
+            </div>
+            <div style="font-size:13.5px;color:var(--ink-on-dark-muted);margin-top:4px;">
+              Review live alert triage, ownership networks, and automated SAR workflows.
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+            <a href="/compliance/ops" class="ms-dark-outline-btn">
+              <span>Compliance Ops Hub</span>
+              <span aria-hidden="true">↗</span>
+            </a>
+            <a href="/triage" class="ns-cta-pill" style="background:#FFFFFF;color:#141517;border-color:#FFFFFF;">
+              <span>Launch Case Cockpit</span>
+              <span class="ns-cta-circle" style="background:#141517;color:#FFFFFF;" aria-hidden="true">↗</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 6: MINIMALIST FOOTER -->
+      <footer class="ms-footer">
+        <div class="ms-footer-grid">
+          <div>
+            <div class="ns-brand-mark" style="margin-bottom:10px;">
+              <i data-lucide="shield-check" style="width:17px;height:17px;"></i>
+              <span>Sentinel AML</span>
+            </div>
+            <p style="font-size:13px;line-height:1.65;max-width:300px;color:var(--ink-secondary);">
+              Real-time financial crime surveillance, ownership forensics, and automated regulatory reporting for regulated institutions.
+            </p>
+          </div>
+
+          <div>
+            <div class="ms-footer-heading">Workspaces</div>
+            <div class="ms-footer-links">
+              <a href="/triage">Case Triage</a>
+              <a href="/network">Ownership Graph</a>
+              <a href="/sar/queue">SAR Filing Queue</a>
+              <a href="/compliance/ops">Compliance Ops</a>
+            </div>
+          </div>
+
+          <div>
+            <div class="ms-footer-heading">Governance</div>
+            <div class="ms-footer-links">
+              <a href="/rules">Monitoring Rules</a>
+              <a href="/ml/governance">Model Governance</a>
+              <a href="/audit">Audit Trail</a>
+              <a href="/admin">Administration</a>
+            </div>
+          </div>
+
+          <div>
+            <div class="ms-footer-heading">Regulatory Alignment</div>
+            <p style="font-size:12.5px;line-height:1.65;color:var(--ink-secondary);">
+              FATF Rec. 10/11/20 · FinCEN BSA XML 2.0 · UNODC goAML v5.0 · EU 6AMLD · ISO/IEC 27001.
+            </p>
+          </div>
+        </div>
+
+        <div class="ms-footer-bottom">
+          <span>© 2026 Sentinel AML Systems Inc.</span>
+          <span>Build v4.2.0-enterprise · SHA-256 Audit Integrity Active</span>
+        </div>
+      </footer>
+
+    </main>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- ACCESSIBLE PLATFORM OVERVIEW MODAL (#video-walkthrough-modal)         -->
+  <!-- ===================================================================== -->
+  <div
+    id="video-walkthrough-modal"
+    class="ms-modal-backdrop hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="walkthrough-modal-title"
+  >
+    <div class="ms-modal-card">
+      <div class="ms-modal-head">
+        <div class="font-editorial" id="walkthrough-modal-title" style="font-size:15px;font-weight:700;">
+          How Sentinel AML Works
+        </div>
+        <button type="button" class="ms-modal-close" data-action="close-video-modal" aria-label="Close modal">✕</button>
+      </div>
+      <div class="ms-modal-body">
+        <picture>
+          <source srcset="/static/images/aml_bento_investigator-640w.avif 640w, /static/images/aml_bento_investigator.avif 1200w" sizes="(max-width: 768px) 92vw, 680px" type="image/avif" />
+          <source srcset="/static/images/aml_bento_investigator-640w.webp 640w, /static/images/aml_bento_investigator.webp 1200w" sizes="(max-width: 768px) 92vw, 680px" type="image/webp" />
+          <img
+            src="/static/images/aml_bento_investigator.jpg"
+            alt="Sentinel AML investigator workspace preview"
+            width="1200"
+            height="896"
+            loading="lazy"
+            decoding="async"
+            style="width:100%;height:260px;object-fit:cover;border-radius:16px;"
+          />
+        </picture>
+        <div class="ms-modal-steps">
+          <div class="ms-modal-step">
+            <div class="font-telemetry" style="font-size:11px;font-weight:700;margin-bottom:4px;">01 · Screen</div>
+            <div style="font-size:12px;color:var(--ink-secondary);">Score wires and sanctions hits in real time before settlement.</div>
+          </div>
+          <div class="ms-modal-step">
+            <div class="font-telemetry" style="font-size:11px;font-weight:700;margin-bottom:4px;">02 · Investigate</div>
+            <div style="font-size:12px;color:var(--ink-secondary);">Review plain-language risk drivers and ownership links in one dossier.</div>
+          </div>
+          <div class="ms-modal-step">
+            <div class="font-telemetry" style="font-size:11px;font-weight:700;margin-bottom:4px;">03 · File</div>
+            <div style="font-size:12px;color:var(--ink-secondary);">Submit validated FinCEN &amp; goAML reports with an immutable audit trail.</div>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px;">
+          <button type="button" class="ms-ghost-btn" data-action="close-video-modal">Close</button>
+          <a href="/triage" class="ms-pill-cta">
+            <span class="ms-pill-cta-circle" aria-hidden="true">→</span>
+            <span>Launch Case Cockpit</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Deferred Landing Page Controller -->
+  <script src="/static/landing.js?v=20261119-v4" defer></script>
+</body>
+</html>

@@ -1,0 +1,130 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Dedicated Transactional Outbox Relay Worker Deployment
+# Hardened: tmpfs prom-multiproc, TLS cert mount, heartbeat probe, least-priv secrets
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aml-outbox-relay
+  namespace: aml-system
+  labels:
+    app: aml-outbox-relay
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: aml-outbox-relay
+  template:
+    metadata:
+      labels:
+        app: aml-outbox-relay
+    spec:
+      serviceAccountName: aml-worker-sa
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app: aml-outbox-relay
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: aml-outbox-relay
+              topologyKey: kubernetes.io/hostname
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
+      containers:
+      - name: outbox-relay
+        image: ghcr.io/aml-sentinel/aml-fastapi-app:${IMAGE_TAG}
+        imagePullPolicy: Always
+        command: ["python", "-m", "workers.outbox_relay"]
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        envFrom:
+        - configMapRef:
+            name: aml-config
+        env:
+        - name: OUTBOX_POLL_INTERVAL_SECONDS
+          value: "0.5"
+        - name: OUTBOX_BATCH_SIZE
+          value: "100"
+        - name: AML_APP_PASSWORD
+          valueFrom: { secretKeyRef: { name: aml-secrets, key: AML_APP_PASSWORD } }
+        - name: AML_OUTBOX_WORKER_PASSWORD
+          valueFrom: { secretKeyRef: { name: aml-secrets, key: AML_OUTBOX_WORKER_PASSWORD } }
+        - name: REDIS_PASSWORD
+          valueFrom: { secretKeyRef: { name: aml-secrets, key: REDIS_PASSWORD } }
+        - name: PII_ENCRYPTION_KEY
+          valueFrom: { secretKeyRef: { name: aml-secrets, key: PII_ENCRYPTION_KEY } }
+        - name: KAFKA_SASL_USERNAME
+          valueFrom: { secretKeyRef: { name: aml-secrets, key: KAFKA_SASL_USERNAME, optional: true } }
+        - name: KAFKA_SASL_PASSWORD
+          valueFrom: { secretKeyRef: { name: aml-secrets, key: KAFKA_SASL_PASSWORD, optional: true } }
+        lifecycle:
+          preStop:
+            exec:
+              command: ["sh", "-c", "rm -f /tmp/outbox_relay.ready && sleep 2"]
+        readinessProbe:
+          exec:
+            command: ["sh", "-c", "test -f /tmp/outbox_relay.ready && test -f /tmp/outbox_relay.hb && [ $(($(date +%s) - $(cat /tmp/outbox_relay.hb))) -lt 60 ]"]
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          failureThreshold: 3
+        livenessProbe:
+          exec:
+            command: ["sh", "-c", "test -f /tmp/outbox_relay.hb && [ $(($(date +%s) - $(cat /tmp/outbox_relay.hb))) -lt 60 ]"]
+          initialDelaySeconds: 20
+          periodSeconds: 15
+          failureThreshold: 3
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+            ephemeral-storage: "128Mi"
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+            ephemeral-storage: "256Mi"
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        - name: prom-multiproc
+          mountPath: /tmp/prometheus_multiproc
+        - name: tls-certs
+          mountPath: /var/run/secrets/tls
+          readOnly: true
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 64Mi
+      - name: prom-multiproc
+        emptyDir:
+          medium: Memory
+          sizeLimit: 32Mi
+      - name: tls-certs
+        secret:
+          secretName: aml-internal-services-tls-secret

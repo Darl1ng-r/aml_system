@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Network Graph Visualizer | AML Sentinel</title>
+  <!-- @SENTINEL_HEAD_ASSETS -->
+  <link rel="stylesheet" href="/static/fonts/fonts.css?v=20261129">
+  <script src="https://unpkg.com/vis-network@10.1.2/standalone/umd/vis-network.min.js" integrity="sha384-RDdG1CLOxjNlTHh4JYx/rnAueaMHbkBHmeHwrEyljMQw3LF0it4SkuNotIY/FPxD" crossorigin="anonymous" defer></script>
+  <style>
+    :root {
+      --bg-dark: #ECEBE7;
+      --bg-base: #ECEBE7;
+      --bg-panel: #FFFFFF;
+      --bg-surface: #FFFFFF;
+      --bg-card: #FFFFFF;
+      --bg-elevated: #F5F4F0;
+      --border-subtle: rgba(20, 21, 23, 0.09);
+      --border-bright: rgba(20, 21, 23, 0.18);
+      --border-focus: #141517;
+      --text-main: #141517;
+      --text-muted: #5C6068;
+      --text-dim: #8C919B;
+      --accent-cyan: #141517;
+      --accent-blue: #141517;
+      --accent-emerald: #1F7A4D;
+      --accent-amber: #B87514;
+      --accent-crimson: #C13B33;
+      --accent-purple: #141517;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      font-family: 'Inter', -apple-system, sans-serif;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .header-nav {
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 0 1.5rem;
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      z-index: 50;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      font-size: 0.95rem;
+      text-decoration: none;
+      color: #fff;
+    }
+    .brand-badge {
+      background: rgba(245, 166, 35, 0.14);
+      border: 1px solid rgba(245, 166, 35, 0.35);
+      padding: 3px 9px;
+      border-radius: 9999px;
+      font-size: 0.68rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 600;
+      color: #F5A623;
+    }
+    .nav-links { display: flex; gap: 0.5rem; }
+    .nav-link {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.825rem;
+      padding: 6px 12px;
+      border-radius: 9px;
+      transition: all 0.15s ease;
+      font-weight: 500;
+    }
+    .nav-link:hover {
+      color: #FFFFFF;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .nav-link.active {
+      color: #141517;
+      background: #FFFFFF;
+      font-weight: 600;
+    }
+    .user-pill {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.8rem;
+      background: var(--bg-card);
+      padding: 4px 10px;
+      border-radius: 20px;
+      border: 1px solid var(--border-subtle);
+    }
+    .role-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.65rem;
+      background: #2E1065;
+      color: #EDE9FE;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid #7C3AED;
+    }
+    .btn-logout {
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      cursor: pointer;
+      font-size: 0.75rem;
+      margin-left: 0.25rem;
+    }
+    .btn-logout:hover { color: var(--accent-crimson); }
+
+    .graph-layout {
+      position: relative;
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+    }
+
+    /* Floating Toolbar */
+    .controls-bar {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      z-index: 10;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      box-shadow: 0 10px 28px -8px rgba(20, 21, 23, 0.14);
+    }
+    .input-account {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 9px;
+      padding: 6px 10px;
+      color: var(--text-main);
+      font-size: 0.8rem;
+      width: 210px;
+      outline: none;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .btn {
+      padding: 6px 12px;
+      border-radius: 9px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-card);
+      color: var(--text-main);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      transition: all 0.15s;
+    }
+    .btn:hover { background: var(--bg-elevated); border-color: var(--border-bright); }
+    .btn-primary { background: #141517; border-color: #141517; color: #FFFFFF; }
+    .btn-primary:hover { background: #26292F; border-color: #26292F; color: #FFFFFF; }
+
+    #networkCanvas {
+      flex: 1;
+      height: 100%;
+      background:
+        linear-gradient(rgba(20, 21, 23, 0.045) 1px, transparent 1px) 0 0/24px 24px,
+        linear-gradient(90deg, rgba(20, 21, 23, 0.045) 1px, transparent 1px) 0 0/24px 24px,
+        #FAF9F6;
+    }
+
+    /* Side Properties Drawer */
+    .drawer {
+      width: 340px;
+      background: var(--bg-surface);
+      border-left: 1px solid var(--border-subtle);
+      padding: 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      overflow-y: auto;
+      z-index: 10;
+    }
+    .drawer-title {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-dim);
+      font-weight: 600;
+      margin-bottom: 0.5rem;
+    }
+    .info-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 4px 18px -6px rgba(20, 21, 23, 0.06);
+      border-radius: 14px;
+      padding: 1rem;
+    }
+    .info-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 0.5rem;
+      font-size: 0.8rem;
+    }
+    .info-row:last-child { margin-bottom: 0; }
+    .info-label { color: var(--text-muted); flex-shrink: 0; }
+    .info-val { font-family: 'JetBrains Mono', monospace; font-weight: 500; color: var(--text-main); text-align: right; }
+
+    .legend {
+      position: absolute;
+      bottom: 16px;
+      left: 16px;
+      z-index: 10;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border-subtle);
+      border-radius: 9999px;
+      padding: 8px 16px;
+      display: flex;
+      gap: 1rem;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--text-muted);
+      box-shadow: 0 8px 24px -8px rgba(20, 21, 23, 0.12);
+    }
+    .legend-item { display: flex; align-items: center; gap: 0.4rem; }
+    .legend-dot { width: 10px; height: 10px; border-radius: 50%; }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #141517;
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 9px;
+      border: 1px solid var(--border-subtle);
+      font-size: 0.825rem;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+      z-index: 100;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation Header -->
+    <!-- @SENTINEL_TOPBAR -->
+
+  <div class="graph-layout">
+    <!-- Floating Toolbar -->
+    <div class="controls-bar">
+      <label for="targetEntityInput" class="sr-only" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">Target Account or Entity ID</label>
+      <input type="text" id="targetEntityInput" class="input-account" placeholder="Account ID or owner name..." value="" aria-label="Target Account or Entity ID">
+      <button class="btn btn-primary" onclick="expandTargetNode()">Expand Graph</button>
+      
+      <div style="height:20px; width:1px; background:var(--border-subtle);"></div>
+
+      <label for="hopSelect" class="sr-only" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">Network Hop Depth</label>
+      <select id="hopSelect" aria-label="Network Hop Depth" style="background:var(--bg-card); color:var(--text-main); border:1px solid var(--border-subtle); padding:6px 8px; border-radius:6px; font-size:0.75rem; outline:none;">
+        <option value="1">1-Hop Neighborhood</option>
+        <option value="2" selected>2-Hop Expansion</option>
+        <option value="3">3-Hop Deep Network</option>
+      </select>
+
+      <button class="btn" onclick="togglePhysics()" id="physicsBtn">Freeze Layout</button>
+      <button class="btn" onclick="runCycleDetection()" title="Tarjan SCC cycle analysis">Find Circular Transfers</button>
+    </div>
+
+    <!-- Network Canvas -->
+    <div id="demoModeBanner" style="display:none; position:absolute; top:75px; left:50%; transform:translateX(-50%); z-index:20; background:rgba(180, 83, 9, 0.95); color:#fff; padding:6px 16px; border-radius:6px; font-size:12px; font-weight:600; box-shadow:0 4px 14px rgba(0,0,0,0.5); border:1px solid #f59e0b;">
+      ⚠ NO LIVE GRAPH RECORDS: Entity not found in Neo4j/PostgreSQL.
+      <button onclick="createDemoGraph(document.getElementById('targetEntityInput').value.trim() || 'DEMO')" style="margin-left:10px; background:#fff; color:#92400e; border:none; border-radius:4px; padding:2px 8px; font-size:11px; font-weight:700; cursor:pointer;">Load Sample Demo</button>
+    </div>
+    <div id="networkCanvas"></div>
+
+    <!-- Right Properties Drawer -->
+    <div class="drawer" id="nodeDrawer">
+      <div>
+        <div class="drawer-title">Entity Properties</div>
+        <div class="info-card">
+          <div class="info-row">
+            <span class="info-label">Entity Label:</span>
+            <span class="info-val" id="dLabel">Select a node</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Type:</span>
+            <span class="info-val" id="dType">-</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Risk Category:</span>
+            <span class="info-val" id="dRisk" style="color:var(--accent-amber)">-</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Node ID:</span>
+            <span class="info-val mono" id="dId" style="font-size:0.7rem;">-</span>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="drawer-title">Flow Connections</div>
+        <div class="info-card" id="edgeInfoContainer">
+          <div style="font-size:0.8rem; color:var(--text-dim);">Click any edge or node in the topology to view transfer amounts and counterparty properties.</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="drawer-title">Beneficial Ownership (&ge;25%) &amp; Linked Entities</div>
+        <div class="info-card" style="display:flex; flex-direction:column; gap:8px;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn" style="flex:1; font-size:0.74rem; padding:6px 8px;" onclick="inspectUboTree()">Trace Beneficial Owners (&ge;25%)</button>
+            <button type="button" class="btn" style="flex:1; font-size:0.74rem; padding:6px 8px;" onclick="inspectMdmLinks()">Show Shared Devices &amp; Tax IDs</button>
+          </div>
+          <div id="uboMdmResults" style="font-size:0.76rem; color:var(--text-dim); line-height:1.45;">
+            Select an entity or enter a company/account to inspect indirect equity &amp; shared devices/tax IDs.
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top:auto;">
+        <button class="btn btn-primary" style="width:100%; justify-content:center;" id="dossierLinkBtn" onclick="openCustomerDossier()">Open in Customer 360 ➔</button>
+      </div>
+    </div>
+
+    <!-- Graph Legend -->
+    <div class="legend">
+      <div class="legend-item"><div class="legend-dot" style="background:#10b981;"></div> Standard Account</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#f59e0b;"></div> High-Risk Customer</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#ef4444;"></div> Sanctions Hit / Shell</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#141517;"></div> Corporate / UBO Node</div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+<script>
+    let network = null;
+    let nodesDataSet = null;
+    let edgesDataSet = null;
+    let physicsEnabled = true;
+    let selectedNodeId = null;
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.innerText = msg;
+      t.style.display = 'block';
+      setTimeout(() => { t.style.display = 'none'; }, 3000);
+    }
+
+    async function initNetwork() {
+      applyRoleBasedVisibility();
+
+      // Check URL parameters for initial target
+      const urlParams = new URLSearchParams(window.location.search);
+      const paramEntity = urlParams.get('account_id') || urlParams.get('id');
+      const pathSegments = window.location.pathname.split('/');
+      if (pathSegments.length >= 3 && pathSegments[1] === 'network' && pathSegments[2]) {
+        document.getElementById('targetEntityInput').value = pathSegments[2];
+      } else if (paramEntity) {
+        document.getElementById('targetEntityInput').value = paramEntity;
+      }
+
+      setupVisNetwork();
+      expandTargetNode();
+    }
+
+    function setupVisNetwork() {
+      const container = document.getElementById('networkCanvas');
+      nodesDataSet = new vis.DataSet([]);
+      edgesDataSet = new vis.DataSet([]);
+
+      const data = { nodes: nodesDataSet, edges: edgesDataSet };
+      const options = {
+        nodes: {
+          shape: 'dot',
+          size: 16,
+          margin: 8,
+          font: { color: '#141517', face: 'Inter', size: 12, background: 'rgba(255,255,255,0.88)', strokeWidth: 0 },
+          borderWidth: 2
+        },
+        edges: {
+          color: { color: '#9CA1AB', highlight: '#F5A623' },
+          arrows: { to: { enabled: true, scaleFactor: 0.6 } },
+          font: { size: 10, color: '#3F434C', background: 'rgba(255,255,255,0.90)', strokeWidth: 0, align: 'top' },
+          smooth: { type: 'curvedCW', roundness: 0.16 }
+        },
+        physics: {
+          stabilization: { enabled: true, iterations: 150, fit: true },
+          barnesHut: {
+            gravitationalConstant: -8500,
+            centralGravity: 0.15,
+            springLength: 210,
+            springConstant: 0.03,
+            avoidOverlap: 1
+          }
+        },
+        interaction: { hover: true, tooltipDelay: 100 }
+      };
+
+      network = new vis.Network(container, data, options);
+
+      network.on('click', function(params) {
+        if (params.nodes.length > 0) {
+          const nodeId = params.nodes[0];
+          const node = nodesDataSet.get(nodeId);
+          displayNodeDetails(node);
+        }
+      });
+    }
+
+    async function expandTargetNode() {
+      const inputEl = document.getElementById('targetEntityInput');
+      const rawInput = inputEl ? inputEl.value.trim() : '';
+      const entityId = rawInput || 'auto';
+
+      const hopEl = document.getElementById('hopSelect');
+      const hops = hopEl ? Number.parseInt(hopEl.value, 10) || 2 : 2;
+
+      try {
+        const expandUrl = `/api/v1/network/expand/${encodeURIComponent(entityId)}?hops=${hops}`;
+        let data = window.SentinelQuery
+          ? await window.SentinelQuery.fetchJson(['network', 'expand', entityId, hops], expandUrl, {
+              abortKey: 'network-expand',
+              staleTime: 20000,
+            })
+          : await fetch(expandUrl, { credentials: 'include' }).then((res) => {
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              return res.json();
+            });
+        if ((!data.nodes || data.nodes.length === 0) && entityId === 'auto') {
+          const fallbackUrl = `/api/v1/network/expand/ACCT-0a2e9dcd?hops=${hops}`;
+          const fb = window.SentinelQuery
+            ? await window.SentinelQuery.fetchJson(['network', 'expand', 'ACCT-0a2e9dcd', hops], fallbackUrl, {
+                abortKey: 'network-expand',
+                staleTime: 20000,
+              }).catch(() => null)
+            : await fetch(fallbackUrl, { credentials: 'include' }).then((r) => (r.ok ? r.json() : null));
+          if (fb) {
+            data = fb;
+            data.resolved_entity = 'ACCT-0a2e9dcd';
+          }
+        }
+        const effectiveTarget = data.resolved_entity || entityId;
+        if (inputEl && data.resolved_entity && !rawInput) {
+          inputEl.value = data.resolved_entity;
+        }
+        
+        const rawNodes = data.nodes || [];
+        const rawEdges = data.edges || [];
+
+        function getNodeColor(isTarget, nodeType, riskVal) {
+          if (isTarget || riskVal === 'CRITICAL') return '#C13B33';
+          if (riskVal === 'HIGH') return '#F5A623';
+          if (nodeType === 'Company') return '#141517';
+          return '#1F7A4D';
+        }
+
+        // Build vis nodes
+        const visNodes = rawNodes.map((n) => {
+          const isTarget = n.id === effectiveTarget || (n.label && n.label.includes(effectiveTarget)) || (n.properties && n.properties.account_number === effectiveTarget);
+          const color = getNodeColor(isTarget, n.type, n.properties && n.properties.risk);
+          return {
+            id: n.id,
+            label: n.label || n.id,
+            color: { background: color, border: '#FFFFFF' },
+            size: isTarget ? 22 : 15,
+            properties: n.properties || {},
+            type: n.type || 'Account'
+          };
+        });
+
+        nodesDataSet.clear();
+        edgesDataSet.clear();
+
+        if (visNodes.length === 0) {
+          const banner = document.getElementById('demoModeBanner');
+          if (banner) banner.style.display = 'block';
+          showToast(`No graph connections found for "${effectiveTarget}".`);
+          return;
+        }
+
+        nodesDataSet.add(visNodes);
+        edgesDataSet.add(rawEdges.map(e => ({
+          from: e.source,
+          to: e.target,
+          amount: e.properties && e.properties.amount ? Number(e.properties.amount) : 0,
+          edgeType: e.type || 'TRANSFERS_TO',
+          label: e.properties && e.properties.amount ? `$${Number(e.properties.amount).toLocaleString()}` : (e.type || ''),
+          font: { size: 10, color: '#5C6068', background: 'rgba(255,255,255,0.88)', strokeWidth: 0 }
+        })));
+
+        const banner = document.getElementById('demoModeBanner');
+        if (banner) banner.style.display = 'none';
+
+        const targetNode = visNodes.find(n => n.size === 24) || visNodes[0];
+        if (targetNode) displayNodeDetails(targetNode);
+        showToast(`Graph expanded (${hops}-hop): ${visNodes.length} live nodes, ${rawEdges.length} edges.`);
+      } catch (err) {
+        console.error('Failed to query live graph topology:', err);
+        nodesDataSet.clear();
+        edgesDataSet.clear();
+        const banner = document.getElementById('demoModeBanner');
+        if (banner) banner.style.display = 'block';
+        showToast('Graph query failed: ' + err.message);
+      }
+    }
+
+    function createDemoGraph(targetId) {
+      nodesDataSet.clear();
+      edgesDataSet.clear();
+
+      nodesDataSet.add([
+        { id: '1', label: targetId, color: { background: '#ef4444', border: '#fff' }, size: 22, type: 'Account', properties: { risk: 'CRITICAL', owner: 'Acme Holdings' } },
+        { id: '2', label: 'Intermediary Alpha', color: { background: '#f59e0b', border: '#fff' }, size: 16, type: 'Account', properties: { risk: 'HIGH', owner: 'Transit Mule Ltd' } },
+        { id: '3', label: 'Beneficiary LLC', color: { background: '#10b981', border: '#fff' }, size: 16, type: 'Account', properties: { risk: 'LOW', owner: 'Beneficiary Corp' } },
+        { id: '4', label: 'Offshore Trust', color: { background: '#141517', border: '#fff' }, size: 16, type: 'Company', properties: { risk: 'HIGH', owner: 'Panama Trust' } },
+        { id: '5', label: 'Round-Trip Sink', color: { background: '#ef4444', border: '#fff' }, size: 18, type: 'Account', properties: { risk: 'CRITICAL', owner: 'Layering Account' } }
+      ]);
+
+      edgesDataSet.add([
+        { from: '1', to: '2', label: '$49,500', color: { color: '#ef4444' } },
+        { from: '2', to: '3', label: '$48,000', color: { color: '#f59e0b' } },
+        { from: '3', to: '4', label: '$47,500', color: { color: '#141517' } },
+        { from: '4', to: '5', label: '$46,000', color: { color: '#ef4444' } },
+        { from: '5', to: '1', label: '$45,000 (Cycle)', color: { color: '#ef4444' }, dashes: true }
+      ]);
+
+      const banner = document.getElementById('demoModeBanner');
+      if (banner) banner.style.display = 'block';
+
+      displayNodeDetails(nodesDataSet.get('1'));
+      showToast('Notice: Entity not found in Neo4j. Loaded demonstration topology.');
+    }
+
+    function displayNodeDetails(node) {
+      if (!node) return;
+      selectedNodeId = node.id;
+      document.getElementById('dLabel').innerText = node.label;
+      document.getElementById('dType').innerText = node.type;
+      document.getElementById('dId').innerText = (node.properties && node.properties.account_number) || node.id;
+      document.getElementById('dRisk').innerText = (node.properties && node.properties.risk) ? node.properties.risk : 'STANDARD';
+
+      const allEdges = edgesDataSet ? edgesDataSet.get() : [];
+      const incoming = allEdges.filter(e => e.to === node.id);
+      const outgoing = allEdges.filter(e => e.from === node.id);
+      const counterparties = new Set([
+        ...incoming.map(e => e.from),
+        ...outgoing.map(e => e.to)
+      ]);
+      const totalFlow = [...incoming, ...outgoing].reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
+      const hopVal = (document.getElementById('hopSelect') || {}).value || '2';
+
+      const edgeInfo = document.getElementById('edgeInfoContainer');
+      edgeInfo.innerHTML = `
+        <div class="info-row"><span class="info-label">Query Depth:</span><span class="info-val">${hopVal}-Hop Traversal</span></div>
+        <div class="info-row"><span class="info-label">Counterparties:</span><span class="info-val">${counterparties.size} Connected (${incoming.length} in / ${outgoing.length} out)</span></div>
+        <div class="info-row"><span class="info-label">Observed Flow:</span><span class="info-val">$${totalFlow.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>
+      `;
+    }
+
+    function togglePhysics() {
+      physicsEnabled = !physicsEnabled;
+      network.setOptions({ physics: { enabled: physicsEnabled } });
+      const btn = document.getElementById('physicsBtn');
+      btn.innerText = physicsEnabled ? 'Freeze Layout' : 'Resume Physics';
+    }
+
+    async function runCycleDetection() {
+      try {
+        let loopCount = 0;
+        let cycleNodeIds = new Set();
+
+        const res = await fetch('/api/v1/network/analysis', { credentials: 'include' });
+        if (res.ok) {
+          const data = await res.json();
+          const flows = Array.isArray(data.circular_flows) ? data.circular_flows : [];
+          loopCount = flows.length;
+          const accToNodeId = {};
+          if (nodesDataSet) {
+            nodesDataSet.get().forEach(n => {
+              accToNodeId[String(n.id)] = String(n.id);
+              if (n.properties && n.properties.account_number) {
+                accToNodeId[String(n.properties.account_number)] = String(n.id);
+              }
+            });
+          }
+          flows.forEach(c => {
+            const members = Array.isArray(c) ? c : (Array.isArray(c?.cycle) ? c.cycle : []);
+            members.forEach(m => {
+              const resolved = accToNodeId[String(m)] || String(m);
+              cycleNodeIds.add(resolved);
+            });
+          });
+        }
+
+        // Also run Tarjan's SCC over the live rendered PostgreSQL graph edges
+        const edges = edgesDataSet ? edgesDataSet.get() : [];
+        if (loopCount === 0 && edges.length > 0) {
+          const adj = {};
+          const nodes = new Set();
+          edges.forEach(e => {
+            nodes.add(String(e.from));
+            nodes.add(String(e.to));
+            if (!adj[e.from]) adj[e.from] = [];
+            adj[e.from].push(String(e.to));
+          });
+          let idx = 0;
+          const indexMap = {}, lowlink = {}, onStack = new Set(), stack = [], sccs = [];
+          function strongConnect(v) {
+            indexMap[v] = lowlink[v] = idx++;
+            stack.push(v);
+            onStack.add(v);
+            (adj[v] || []).forEach(w => {
+              if (indexMap[w] === undefined) {
+                strongConnect(w);
+                lowlink[v] = Math.min(lowlink[v], lowlink[w]);
+              } else if (onStack.has(w)) {
+                lowlink[v] = Math.min(lowlink[v], indexMap[w]);
+              }
+            });
+            if (lowlink[v] === indexMap[v]) {
+              const comp = [];
+              while (stack.length) {
+                const w = stack.pop();
+                onStack.delete(w);
+                comp.push(w);
+                if (w === v) break;
+              }
+              if (comp.length >= 2) sccs.push(comp);
+            }
+          }
+          nodes.forEach(n => { if (indexMap[n] === undefined) strongConnect(n); });
+          loopCount = sccs.length;
+          sccs.forEach(c => c.forEach(id => cycleNodeIds.add(id)));
+        }
+
+        // Visually highlight detected circular layering edges
+        if (cycleNodeIds.size > 0 && edgesDataSet) {
+          const updates = edgesDataSet.get().map(e => {
+            const inCycle = cycleNodeIds.has(String(e.from)) && cycleNodeIds.has(String(e.to));
+            return {
+              id: e.id,
+              color: inCycle ? { color: '#C13B33', highlight: '#C13B33' } : { color: '#CBD5E1', highlight: '#F5A623' },
+              width: inCycle ? 3 : 1
+            };
+          });
+          edgesDataSet.update(updates);
+        }
+
+        showToast(`Tarjan SCC Complete: ${loopCount} circular layering loop${loopCount === 1 ? '' : 's'} detected (${cycleNodeIds.size} accounts highlighted).`);
+      } catch (err) {
+        console.error('Failed to query cycle detection API:', err);
+        showToast('Cycle analysis failed: ' + err.message);
+      }
+    }
+
+    function openCustomerDossier() {
+      if (selectedNodeId) {
+        window.location.href = `/customers/${encodeURIComponent(selectedNodeId)}`;
+      } else {
+        window.location.href = '/customers';
+      }
+    }
+
+    async function inspectUboTree() {
+      const box = document.getElementById('uboMdmResults');
+      const target = (document.getElementById('dLabel')?.innerText || '').trim();
+      const company = (target && target !== 'Select a node') ? target : (document.getElementById('entitySearch')?.value || '').trim();
+      if (!company) { showToast('Enter a company name first.'); return; }
+      const esc = window.escapeHtml || ((v) => String(v ?? ''));
+      try {
+        const uboUrl = `/api/v1/network/ubo/tree/${encodeURIComponent(company)}`;
+        const data = window.SentinelQuery
+          ? await window.SentinelQuery.fetchJson(['network', 'ubo', company], uboUrl, { abortKey: 'network-ubo', staleTime: 30000 })
+          : await fetch(uboUrl, { credentials: 'include' }).then(async (res) => {
+              const body = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+              return body;
+            });
+        const ubos = data.ultimate_beneficial_owners || [];
+        if (!ubos.length) {
+          box.textContent = `No indirect ownership edges recorded for "${company}".`;
+          return;
+        }
+        box.innerHTML = ubos.map(u => `
+          <div style="padding:4px 0; border-bottom:1px solid rgba(20,21,23,0.08);">
+            <strong>${esc(u.entity_name)}</strong> (${esc(u.entity_type)}) —
+            <span style="font-family:JetBrains Mono,monospace; font-weight:700; color:${u.exceeds_threshold ? '#C13B33' : '#1F7A4D'};">${Number(u.effective_ownership_pct)}%</span>
+            ${u.exceeds_threshold ? ' [UBO >25%]' : ''}${u.is_split_ownership ? ' [SPLIT]' : ''}
+          </div>
+        `).join('');
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        box.textContent = window.SentinelApi ? window.SentinelApi.formatError(err) : err.message;
+      }
+    }
+
+    async function inspectMdmLinks() {
+      const box = document.getElementById('uboMdmResults');
+      const acct = (document.getElementById('entitySearch')?.value || '').trim() || selectedNodeId || '';
+      if (!acct) { showToast('Enter an account number first.'); return; }
+      const esc = window.escapeHtml || ((v) => String(v ?? ''));
+      try {
+        const mdmUrl = `/api/v1/network/mdm/links/${encodeURIComponent(acct)}`;
+        const data = window.SentinelQuery
+          ? await window.SentinelQuery.fetchJson(['network', 'mdm', acct], mdmUrl, { abortKey: 'network-mdm', staleTime: 30000 })
+          : await fetch(mdmUrl, { credentials: 'include' }).then(async (res) => {
+              const body = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+              return body;
+            });
+        const links = data.links || [];
+        if (!links.length) {
+          box.textContent = `No hidden cross-entity MDM links found for ${acct}.`;
+          return;
+        }
+        box.innerHTML = links.map(l => `
+          <div style="padding:4px 0; border-bottom:1px solid rgba(20,21,23,0.08);">
+            <strong>${esc(l.link_type)}</strong> → ${esc(l.linked_owner_name || l.linked_account_number)}
+            <div style="font-size:0.7rem; color:#5C6068;">${esc(l.shared_attribute)} (${Math.round(Number(l.confidence) * 100)}% conf)</div>
+          </div>
+        `).join('');
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        box.textContent = window.SentinelApi ? window.SentinelApi.formatError(err) : err.message;
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', initNetwork);
+  </script>
+</body>
+</html>

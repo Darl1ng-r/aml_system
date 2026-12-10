@@ -1,0 +1,76 @@
+{
+  "rules": {
+    "LARGE_TRANSACTION": {
+      "enabled": true,
+      "threshold": 10000.0
+    },
+    "STRUCTURING_SMURFING": {
+      "enabled": true,
+      "threshold": 10000.0,
+      "window_hours": 24
+    },
+    "VELOCITY_MONITORING": {
+      "enabled": true,
+      "history_days": 30,
+      "deviation_threshold": 3.0
+    },
+    "RAPID_MOVEMENT_FUNDS": {
+      "enabled": true,
+      "window_minutes": 10,
+      "amount_ratio_threshold": 0.90
+    },
+    "DORMANT_ACCOUNT": {
+      "enabled": true,
+      "dormant_period_days": 90,
+      "activation_threshold": 50000.0
+    },
+    "GEOGRAPHIC_SANCTIONS": {
+      "enabled": true,
+      "high_risk_countries": ["RU", "IR", "KP", "SY"],
+      "sanctions_similarity_threshold": 0.80
+    },
+    "ROUND_TRIP_DETECTION": {
+      "enabled": true,
+      "window_hours": 72,
+      "amount_tolerance": 0.10
+    },
+    "NEWLY_INCORPORATED_HIGH_VALUE": {
+      "enabled": true,
+      "account_age_days": 90,
+      "high_value_threshold": 50000.0
+    },
+    "TRADE_BASED_ML_OVER_UNDER_INVOICING": {
+      "enabled": true,
+      "unit_price_variance_threshold_pct": 35.0,
+      "invoice_amount_threshold": 100000.0,
+      "high_risk_goods": ["PRECIOUS_METALS", "ELECTRONICS", "PETROLEUM", "PHARMACEUTICALS", "LUXURY_GOODS"]
+    },
+    "CRYPTO_FIAT_VASP_STRUCTURING": {
+      "enabled": true,
+      "travel_rule_threshold": 1000.0,
+      "rapid_conversion_hours": 24,
+      "max_consecutive_conversions": 3
+    },
+    "STRUCTURING_EXTENDED_7D": {
+      "enabled": true,
+      "window_days": 7,
+      "min_sub_amount": 2500.0,
+      "threshold": 10000.0,
+      "min_count": 3
+    },
+    "CONDUIT_RAPID_PASSTHROUGH": {
+      "enabled": true,
+      "window_hours": 24,
+      "min_inflow": 5000.0,
+      "min_ratio": 0.85,
+      "max_ratio": 1.15
+    },
+    "AMOUNT_ANOMALY_HEURISTICS": {
+      "enabled": true,
+      "just_below_min": 9000.0,
+      "just_below_max": 10000.0,
+      "round_number_min": 3000.0,
+      "round_divisor": 1000.0
+    }
+  }
+}

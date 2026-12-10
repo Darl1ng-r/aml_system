@@ -1,0 +1,74 @@
+# ════════════════════════════════════════════════════════════════════════════
+# AML Sentinel — 3-2-1-1-0 Ransomware Protection & Immutable Vault Policy
+# ════════════════════════════════════════════════════════════════════════════
+# Declarative governance policy enforced alongside:
+#   - PostgreSQL 36 SQLSTATE 42501 WORM triggers on `audit_log` + partitions
+#   - Isolated `BACKUP_S3_BUCKET` with S3 Object Lock COMPLIANCE mode
+#   - Encrypt-then-MAC (AES-256-CBC + HMAC-SHA256) PITR backups
+#   - Runtime `services/ransomware_guard.py` mass-deletion velocity tripwire
+#   - `services/malware_scanner.py` ransomware extension & payload blocklist
+# ════════════════════════════════════════════════════════════════════════════
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aml-ransomware-protection-policy
+  namespace: aml-system
+  labels:
+    app.kubernetes.io/name: aml-platform
+    app.kubernetes.io/component: ransomware-defense
+data:
+  policy.yaml: |
+    schema_version: "1.0"
+    strategy: "3-2-1-1-0"
+    controls:
+      three_copies: "Primary PG + 2 streaming standbys + encrypted PITR archive"
+      two_media_types: "NVMe block storage (CSI KMS) + S3 Object Storage (Glacier IR)"
+      one_offsite_copy: "Cross-region replication to secondary DR region"
+      one_immutable_airgapped_copy: "Dedicated cross-account S3 bucket with Object Lock COMPLIANCE (minimum 35d PITR, 1825d audit archives)"
+      zero_unverified_backups: "Quarterly clean-room restore drill (`aml-pitr-restore-drill` + `scripts/dr_failover_drill.py`)"
+    credential_separation:
+      live_evidence_bucket: "aml-compliance-evidence-prod"
+      isolated_backup_bucket: "aml-pitr-backups-worm-prod"
+      app_role_cannot_delete_backups: true
+      separate_kms_key_for_backups: true
+      mfa_delete_required_on_backup_vault: true
+    runtime_tripwires:
+      mass_evidence_deletion_5m_threshold: 10
+      ransomware_extension_blocking: true
+      audit_worm_triggers_required: 36
+
+  aws-scp-deny-backup-tamper.json: |
+    {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Sid": "DenyDeleteOrBypassImmutableAuditAndBackups",
+          "Effect": "Deny",
+          "Action": [
+            "s3:DeleteObject",
+            "s3:DeleteObjectVersion",
+            "s3:DeleteBucket",
+            "s3:BypassGovernanceRetention",
+            "s3:PutObjectRetention",
+            "s3:PutBucketObjectLockConfiguration",
+            "s3:PutLifecycleConfiguration"
+          ],
+          "Resource": [
+            "arn:aws:s3:::aml-pitr-backups-worm-prod",
+            "arn:aws:s3:::aml-pitr-backups-worm-prod/*",
+            "arn:aws:s3:::aml-audit-worm-prod",
+            "arn:aws:s3:::aml-audit-worm-prod/*"
+          ]
+        },
+        {
+          "Sid": "DenyKMSBackupKeyDestruction",
+          "Effect": "Deny",
+          "Action": [
+            "kms:ScheduleKeyDeletion",
+            "kms:DisableKey",
+            "kms:RevokeGrant"
+          ],
+          "Resource": "*"
+        }
+      ]
+    }

@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Executive Compliance Dashboard | AML Sentinel</title>
+  <!-- @SENTINEL_HEAD_ASSETS -->
+  <link rel="stylesheet" href="/static/fonts/fonts.css?v=20261129">
+  <style>
+    :root {
+      --bg-dark: #ECEBE7;
+      --bg-base: #ECEBE7;
+      --bg-panel: #FFFFFF;
+      --bg-surface: #FFFFFF;
+      --bg-card: #FFFFFF;
+      --bg-elevated: #F5F4F0;
+      --border-subtle: rgba(20, 21, 23, 0.09);
+      --border-bright: rgba(20, 21, 23, 0.18);
+      --border-focus: #141517;
+      --text-main: #141517;
+      --text-muted: #5C6068;
+      --text-dim: #8C919B;
+      --accent-cyan: #141517;
+      --accent-blue: #141517;
+      --accent-emerald: #1F7A4D;
+      --accent-amber: #B87514;
+      --accent-crimson: #C13B33;
+      --accent-purple: #141517;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      font-family: 'Inter', -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .header-nav {
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 0 1.5rem;
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      font-size: 0.95rem;
+      text-decoration: none;
+      color: #fff;
+    }
+    .brand-badge {
+      background: rgba(245, 166, 35, 0.14);
+      border: 1px solid rgba(245, 166, 35, 0.35);
+      padding: 3px 9px;
+      border-radius: 9999px;
+      font-size: 0.68rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 600;
+      color: #F5A623;
+    }
+    .nav-links { display: flex; gap: 0.5rem; }
+    .nav-link {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.825rem;
+      padding: 6px 12px;
+      border-radius: 9px;
+      transition: all 0.15s ease;
+      font-weight: 500;
+    }
+    .nav-link:hover {
+      color: #FFFFFF;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .nav-link.active {
+      color: #141517;
+      background: #FFFFFF;
+      font-weight: 600;
+    }
+    .user-pill {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.8rem;
+      background: var(--bg-card);
+      padding: 4px 10px;
+      border-radius: 20px;
+      border: 1px solid var(--border-subtle);
+    }
+    .role-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.65rem;
+      background: #3B1A66;
+      color: #C4B5FD;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid rgba(139, 92, 246, 0.4);
+    }
+    .btn-logout {
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      cursor: pointer;
+      font-size: 0.75rem;
+      margin-left: 0.25rem;
+    }
+    .btn-logout:hover { color: var(--accent-crimson); }
+
+    .main-content {
+      flex: 1;
+      padding: 1.75rem 2rem;
+      max-width: 1440px;
+      margin: 0 auto;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 1rem;
+    }
+    .kpi-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 4px 18px -6px rgba(20, 21, 23, 0.06);
+      border-radius: 14px;
+      padding: 1.2rem;
+    }
+    .kpi-title {
+      font-size: 0.7rem;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-weight: 600;
+    }
+    .kpi-val {
+      font-size: 1.6rem;
+      font-weight: 700;
+      margin-top: 0.3rem;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.25rem;
+    }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 4px 18px -6px rgba(20, 21, 23, 0.06);
+      border-radius: 14px;
+      padding: 1.25rem;
+    }
+    .card-title {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-dim);
+      font-weight: 600;
+      margin-bottom: 1rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    /* CSS Bar Chart */
+    .bar-chart-container {
+      display: flex;
+      align-items: flex-end;
+      height: 180px;
+      gap: 1.25rem;
+      padding-top: 1.5rem;
+    }
+    .chart-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      height: 100%;
+      justify-content: flex-end;
+    }
+    .bar {
+      width: 100%;
+      background: linear-gradient(180deg, #141517 0%, #3F4652 100%);
+      border-radius: 6px 6px 0 0;
+      transition: height 0.4s ease;
+      min-height: 4px;
+    }
+    .col-lbl {
+      margin-top: 8px;
+      font-size: 0.7rem;
+      color: var(--text-dim);
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .col-val {
+      font-size: 0.75rem;
+      font-family: 'JetBrains Mono', monospace;
+      color: var(--text-main);
+      margin-bottom: 4px;
+    }
+
+    /* Typology List */
+    .typology-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 0;
+      border-bottom: 1px solid rgba(20, 21, 23, 0.08);
+      font-size: 0.8rem;
+    }
+    .typology-row:last-child { border-bottom: none; }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.8rem; }
+    th {
+      padding: 8px 10px;
+      background: var(--bg-card);
+      color: var(--text-dim);
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 0.68rem;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    td { padding: 10px; border-bottom: 1px solid var(--border-subtle); color: var(--text-main); }
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.68rem;
+      font-weight: 600;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .badge-red { background: #FDF2F1; color: #A82E27; border: 1px solid rgba(193, 59, 51, 0.32); }
+    .badge-amber { background: #FEF8EC; color: #9A5B0A; border: 1px solid rgba(184, 117, 20, 0.32); }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #141517;
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 9px;
+      border: 1px solid var(--border-subtle);
+      font-size: 0.825rem;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+      z-index: 100;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation Header -->
+    <!-- @SENTINEL_TOPBAR -->
+  <div class="sentinel-page-scroll">
+
+  <div class="main-content">
+    <div>
+      <h1 style="font-size:1.4rem; font-weight:700;">Compliance Command & Governance Center</h1>
+      <p style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">Institutional SLA tracking, regulatory filing velocity, and supervisory oversight.</p>
+    </div>
+
+    <!-- KPI Row -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-title">24h Ingested Alerts</div>
+        <div class="kpi-val" style="color:var(--accent-cyan)" id="kpi24h">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Open Alert Triage</div>
+        <div class="kpi-val" style="color:var(--accent-blue)" id="kpiOpenAlerts">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Active Cases</div>
+        <div class="kpi-val" style="color:var(--accent-purple)" id="kpiOpenCases">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">SARs Filed (MTD)</div>
+        <div class="kpi-val" style="color:var(--accent-emerald)" id="kpiSars">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">False Positive Rate</div>
+        <div class="kpi-val" style="color:var(--text-main)" id="kpiFp">0.0%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Median Turnaround</div>
+        <div class="kpi-val" style="color:var(--accent-amber)" id="kpiTurnaround">--</div>
+      </div>
+    </div>
+
+    <!-- Charts & Typology Grid -->
+    <div class="grid-2">
+      <!-- 7-Day Alert Trend Chart -->
+      <div class="card">
+        <div class="card-title">
+          <span>7-Day Daily Alert Frequency Trend</span>
+          <span style="font-size:0.7rem; color:var(--accent-emerald);">● LIVE FEED</span>
+        </div>
+        <div class="bar-chart-container" id="trendChart">
+          <div style="margin:auto; color:var(--text-dim); font-size:0.8rem;">Loading trend data...</div>
+        </div>
+      </div>
+
+      <!-- Typologies Breakdown -->
+      <div class="card">
+        <div class="card-title">Rule Typology Trigger Distribution</div>
+        <div id="typologyList" style="padding-top:0.5rem;">
+          <div style="margin:auto; color:var(--text-dim); font-size:0.8rem;">Loading typologies...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SLA Breach Table & Leaderboard -->
+    <div class="grid-2">
+      <!-- SLA Breach Warning Table -->
+      <div class="card">
+        <div class="card-title">
+          <span>SLA Breach Tracker (> 24h Unresolved)</span>
+          <span class="status-badge badge-red" id="slaCountBadge">0 Breaches</span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Alert ID</th>
+              <th>Rule</th>
+              <th>Threat</th>
+              <th>Age</th>
+              <th>Assignee</th>
+            </tr>
+          </thead>
+          <tbody id="slaTableBody">
+            <tr><td colspan="5" style="text-align:center; padding:1.5rem; color:var(--text-dim);">No alerts currently breaching 24h SLA.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Analyst Workload Leaderboard -->
+      <div class="card">
+        <div class="card-title">Team Workload & Resolution Leaderboard</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Analyst</th>
+              <th>Active Cases</th>
+              <th>Resolved</th>
+              <th>Resolution Rate</th>
+            </tr>
+          </thead>
+          <tbody id="teamTableBody">
+            <tr><td colspan="4" style="text-align:center; padding:1.5rem; color:var(--text-dim);">Loading leaderboard...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+  </div>
+  <div id="toast" class="toast"></div>
+
+<script>
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.innerText = msg;
+      t.style.display = 'block';
+      setTimeout(() => { t.style.display = 'none'; }, 3000);
+    }
+
+    async function loadExecutiveDashboard(force = false) {
+      applyRoleBasedVisibility();
+      const esc = window.escapeHtml || ((v) => String(v ?? ''));
+
+      try {
+        const data = window.SentinelQuery
+          ? await window.SentinelQuery.fetchJson(['metrics', 'executive'], '/api/v1/metrics/executive', {
+              staleTime: 15000,
+              force: Boolean(force),
+              abortKey: 'executive-metrics',
+            })
+          : await fetch('/api/v1/metrics/executive', { credentials: 'include' }).then(async (res) => {
+              if (!res.ok) {
+                const errBody = await res.json().catch(() => ({}));
+                throw new Error(errBody.detail || `HTTP ${res.status}`);
+              }
+              return res.json();
+            });
+        if (!data) return;
+
+        // 1. KPI Cards
+        const k = data.kpis || {};
+        document.getElementById('kpi24h').innerText = k.alerts_24h || 0;
+        document.getElementById('kpiOpenAlerts').innerText = k.open_alerts || 0;
+        document.getElementById('kpiOpenCases').innerText = k.open_cases || 0;
+        document.getElementById('kpiSars').innerText = k.sars_filed_mtd || 0;
+        document.getElementById('kpiFp').innerText = k.false_positive_rate || '0.0%';
+        document.getElementById('kpiTurnaround').innerText = `${k.median_triage_hours != null ? k.median_triage_hours : 0}h`;
+
+        // 2. Trend Chart
+        const trend = data.daily_trend || { labels: [], data: [] };
+        const maxVal = Math.max(...trend.data, 1);
+        const trendEl = document.getElementById('trendChart');
+        trendEl.innerHTML = trend.labels.map((lbl, i) => {
+          const val = Number(trend.data[i] || 0);
+          const heightPct = Math.round((val / maxVal) * 85) + 5;
+          return `
+            <div class="chart-col">
+              <div class="col-val">${esc(val)}</div>
+              <div class="bar" style="height:${heightPct}%;"></div>
+              <div class="col-lbl">${esc(lbl)}</div>
+            </div>
+          `;
+        }).join('');
+
+        // 3. Typologies
+        const typologies = data.typologies || [];
+        const typoEl = document.getElementById('typologyList');
+        if (typologies.length) {
+          typoEl.innerHTML = typologies.map(t => `
+            <div class="typology-row">
+              <span style="color:var(--text-main);">${esc(t.rule_name)}</span>
+              <span class="mono" style="color:var(--accent-cyan); font-weight:600;">${esc(t.count)} hits</span>
+            </div>
+          `).join('');
+        } else {
+          typoEl.innerHTML = '<div style="color:var(--text-dim); padding:1rem 0;">No triggered typologies.</div>';
+        }
+
+        // 4. SLA Breaches
+        const sla = data.sla_breaches || {};
+        const breachItems = sla.items || [];
+        document.getElementById('slaCountBadge').innerText = `${sla.breach_24h || 0} Breaches`;
+        const slaTbody = document.getElementById('slaTableBody');
+        if (breachItems.length) {
+          slaTbody.innerHTML = breachItems.map(b => `
+            <tr>
+              <td class="mono"><a href="/dashboard?alert_id=${encodeURIComponent(b.alert_id)}" style="color:var(--accent-blue); text-decoration:none;">${esc(String(b.alert_id || '').slice(0,8))}</a></td>
+              <td>${esc(b.rule_name)}</td>
+              <td><span class="status-badge badge-red">${esc(b.threat_level)}</span></td>
+              <td class="mono" style="color:var(--accent-crimson);">${esc(b.age_hours)}h</td>
+              <td>${esc(b.assignee)}</td>
+            </tr>
+          `).join('');
+        } else {
+          slaTbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:1.5rem; color:var(--text-dim);">No alerts currently breaching 24h SLA.</td></tr>';
+        }
+
+        // 5. Team Leaderboard
+        const team = data.leaderboard || [];
+        const teamTbody = document.getElementById('teamTableBody');
+        if (team.length) {
+          teamTbody.innerHTML = team.map(m => `
+            <tr>
+              <td style="font-weight:600; color:var(--text-main);">${esc(m.username)}</td>
+              <td class="mono">${esc(m.active_cases)}</td>
+              <td class="mono" style="color:var(--accent-emerald);">${esc(m.resolved_cases)}</td>
+              <td class="mono">${esc(m.resolution_rate)}</td>
+            </tr>
+          `).join('');
+        } else {
+          teamTbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:1.5rem; color:var(--text-dim);">No team metrics available.</td></tr>';
+        }
+
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        const msg = window.SentinelApi ? window.SentinelApi.formatError(err) : err.message;
+        showToast('Error loading metrics: ' + msg);
+        const errHtml = '<div style="color:var(--accent-crimson); padding:1rem 0;">Unable to load live metrics.</div>';
+        const trendEl = document.getElementById('trendChart');
+        const typoEl = document.getElementById('typologyList');
+        const slaTbody = document.getElementById('slaTableBody');
+        const teamTbody = document.getElementById('teamTableBody');
+        if (trendEl && trendEl.innerText.includes('Loading')) trendEl.innerHTML = errHtml;
+        if (typoEl && typoEl.innerText.includes('Loading')) typoEl.innerHTML = errHtml;
+        if (slaTbody && slaTbody.innerText.includes('Loading')) slaTbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:1rem; color:var(--accent-crimson);">Unable to load SLA breaches.</td></tr>';
+        if (teamTbody && teamTbody.innerText.includes('Loading')) teamTbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:1rem; color:var(--accent-crimson);">Unable to load leaderboard.</td></tr>';
+      }
+    }
+
+    let _execPollInterval = null;
+    window.addEventListener('DOMContentLoaded', () => {
+      loadExecutiveDashboard();
+      _execPollInterval = window.setInterval(() => {
+        if (!document.hidden) loadExecutiveDashboard();
+      }, 30000);
+    });
+    window.addEventListener('beforeunload', () => {
+      if (_execPollInterval) window.clearInterval(_execPollInterval);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,162 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: aml-neo4j
+  namespace: aml-system
+spec:
+  serviceName: aml-neo4j-service
+  replicas: 1
+  selector:
+    matchLabels:
+      app: aml-neo4j
+  template:
+    metadata:
+      labels:
+        app: aml-neo4j
+    spec:
+      serviceAccountName: aml-datastore-sa
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 7474
+        runAsGroup: 7474
+        fsGroup: 7474
+        seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
+      containers:
+      - name: neo4j
+        image: neo4j:5.15-community
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        ports:
+        - containerPort: 7474
+          name: http
+        - containerPort: 7687
+          name: bolt
+        env:
+        - name: NEO4J_PASSWORD_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: aml-secrets
+              key: NEO4J_PASSWORD
+        - name: NEO4J_AUTH
+          value: "neo4j/$(NEO4J_PASSWORD_SECRET)"
+        - name: NEO4J_PLUGINS
+          value: '["apoc"]'
+        - name: NEO4J_server_bolt_tls__level
+          value: "REQUIRED"
+        - name: NEO4J_dbms_ssl_policy_bolt_enabled
+          value: "true"
+        - name: NEO4J_dbms_ssl_policy_bolt_base__directory
+          value: "/var/lib/neo4j/certificates/bolt"
+        - name: NEO4J_dbms_ssl_policy_bolt_private__key
+          value: "tls.key"
+        - name: NEO4J_dbms_ssl_policy_bolt_public__certificate
+          value: "tls.crt"
+        - name: NEO4J_dbms_ssl_policy_bolt_trusted__dir
+          value: "trusted"
+        - name: NEO4J_dbms_ssl_policy_bolt_client__auth
+          value: "REQUIRE"
+        - name: NEO4J_server_http_enabled
+          value: "false"
+        - name: NEO4J_server_https_enabled
+          value: "true"
+        resources:
+          requests:
+            cpu: "500m"
+            memory: "1.5Gi"
+            ephemeral-storage: "256Mi"
+          limits:
+            cpu: "2000m"
+            memory: "3Gi"
+            ephemeral-storage: "512Mi"
+        startupProbe:
+          tcpSocket:
+            port: 7687
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          failureThreshold: 18
+        readinessProbe:
+          tcpSocket:
+            port: 7687
+          initialDelaySeconds: 20
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        livenessProbe:
+          tcpSocket:
+            port: 7687
+          initialDelaySeconds: 30
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 4
+        volumeMounts:
+        - name: neo4j-data
+          mountPath: /data
+        - name: neo4j-logs
+          mountPath: /logs
+        - name: neo4j-run
+          mountPath: /var/lib/neo4j/run
+        - name: tmp
+          mountPath: /tmp
+        - name: tls-certs
+          mountPath: /var/lib/neo4j/certificates/bolt
+          readOnly: true
+        - name: tls-ca
+          mountPath: /var/lib/neo4j/certificates/bolt/trusted
+          readOnly: true
+      volumes:
+      - name: neo4j-logs
+        emptyDir:
+          sizeLimit: 128Mi
+      - name: neo4j-run
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Mi
+      - name: tmp
+        emptyDir:
+          sizeLimit: 128Mi
+      - name: tls-certs
+        secret:
+          secretName: aml-internal-services-tls-secret
+          defaultMode: 0600
+      - name: tls-ca
+        secret:
+          secretName: aml-internal-services-tls-secret
+          items:
+          - key: ca.crt
+            path: ca.crt
+          defaultMode: 0444
+  volumeClaimTemplates:
+  - metadata:
+      name: neo4j-data
+    spec:
+      accessModes: [ "ReadWriteOnce" ]
+      storageClassName: aml-kms-encrypted-gp3
+      resources:
+        requests:
+          storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aml-neo4j-service
+  namespace: aml-system
+spec:
+  ports:
+  - port: 7474
+    targetPort: 7474
+    name: http
+  - port: 7687
+    targetPort: 7687
+    name: bolt
+  selector:
+    app: aml-neo4j

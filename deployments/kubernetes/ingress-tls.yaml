@@ -1,0 +1,112 @@
+---
+# TLS-Terminating Ingress for the AML API
+# Security headers (HSTS, CSP, X-Frame-Options, nosniff, Referrer-Policy) are
+# owned canonically by FastAPI SecurityHeadersMiddleware (no deprecated
+# configuration-snippet annotations — fixes P1-02 & P3-02).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aml-ingress
+  namespace: aml-system
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    # P1-02: Align ingress body cap (26m) with 25 MB evidence upload ceiling
+    nginx.ingress.kubernetes.io/proxy-body-size: "26m"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
+    # Section 3: Align Ingress read/send timeouts (65s) with Envoy (65s) and FastAPI extended routes (60s)
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "65"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "65"
+    # In-cluster ModSecurity + OWASP CRS WAF fallback (defense-in-depth behind Cloudflare Edge WAF)
+    nginx.ingress.kubernetes.io/enable-modsecurity: "true"
+    nginx.ingress.kubernetes.io/enable-owasp-core-rules: "true"
+    nginx.ingress.kubernetes.io/modsecurity-transaction-id: "$request_id"
+    nginx.ingress.kubernetes.io/use-forwarded-headers: "true"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/limit-rps: "50"
+    nginx.ingress.kubernetes.io/limit-rpm: "1200"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
+    nginx.ingress.kubernetes.io/limit-connections: "100"
+    # Section 9: Slowloris / slow-POST L7 DDoS header & body timeouts
+    nginx.ingress.kubernetes.io/client-header-timeout: "10"
+    nginx.ingress.kubernetes.io/client-body-timeout: "15"
+    # Section 5: Keep-Alive timeout (60s) < Uvicorn keep-alive (75s) prevents stale-socket 502 races
+    nginx.ingress.kubernetes.io/upstream-keepalive-connections: "64"
+    nginx.ingress.kubernetes.io/upstream-keepalive-timeout: "60"
+    nginx.ingress.kubernetes.io/upstream-keepalive-requests: "1000"
+    nginx.ingress.kubernetes.io/use-http2: "true"
+    nginx.ingress.kubernetes.io/ssl-protocols: "TLSv1.3"
+    nginx.ingress.kubernetes.io/enable-brotli: "true"
+    # Section 6: Peak EWMA latency-aware load balancing across stateless REST pods
+    nginx.ingress.kubernetes.io/load-balance: "ewma"
+    nginx.ingress.kubernetes.io/proxy-buffering: "on"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - aml.example.com
+    secretName: aml-tls-cert
+  rules:
+  - host: aml.example.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: aml-fastapi-service
+            port:
+              number: 8000
+---
+# Dedicated WebSocket Ingress with scoped sticky affinity & extended idle timeouts
+# (REST /api/* remains 100% stateless on aml-ingress to prevent hot-pod imbalance)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aml-ingress-ws
+  namespace: aml-system
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/affinity: "cookie"
+    nginx.ingress.kubernetes.io/session-cookie-name: "aml_ws_route"
+    nginx.ingress.kubernetes.io/session-cookie-secure: "true"
+    nginx.ingress.kubernetes.io/session-cookie-samesite: "Lax"
+    nginx.ingress.kubernetes.io/session-cookie-expires: "3600"
+    nginx.ingress.kubernetes.io/session-cookie-max-age: "3600"
+    nginx.ingress.kubernetes.io/load-balance: "ewma"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - aml.example.com
+    secretName: aml-tls-cert
+  rules:
+  - host: aml.example.com
+    http:
+      paths:
+      - path: /ws
+        pathType: Prefix
+        backend:
+          service:
+            name: aml-fastapi-service
+            port:
+              number: 8000
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: security@example.com
+    privateKeySecretRef:
+      name: letsencrypt-prod-key
+    solvers:
+    - http01:
+        ingress:
+          class: nginx

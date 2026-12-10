@@ -1,0 +1,1009 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="AML Sentinel — Institutional Anti-Money Laundering & Case Investigation Platform">
+  <title>Case Investigation — AML Sentinel</title>
+
+  <link rel="stylesheet" href="/static/fonts/fonts.css?v=20261129">
+
+  <!-- Core Stylesheet & Shared Shell Scripts (Unified Versioned Cache) -->
+  <!-- @SENTINEL_HEAD_ASSETS -->
+
+  <!-- Minimal Page-Specific Helpers (defers all theming to style.css tokens) -->
+  <style>
+    button.tab {
+      background: transparent;
+      border-top: none;
+      border-left: none;
+      border-right: none;
+      font-family: inherit;
+    }
+    .link-btn {
+      background: none;
+      border: none;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+      padding: 0;
+      text-decoration: underline;
+    }
+  </style>
+
+  <!-- Preconnect + Visualization Libraries (Pinned with Subresource Integrity; CSS non-render-blocking) -->
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preconnect" href="https://unpkg.com" crossorigin>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4" crossorigin="anonymous" defer></script>
+  <script src="https://unpkg.com/vis-network@10.1.2/standalone/umd/vis-network.min.js" integrity="sha384-RDdG1CLOxjNlTHh4JYx/rnAueaMHbkBHmeHwrEyljMQw3LF0it4SkuNotIY/FPxD" crossorigin="anonymous" defer></script>
+  <link href="https://unpkg.com/vis-network@10.1.2/styles/vis-network.min.css" rel="stylesheet" media="print" onload="this.media='all'" integrity="sha384-dyJxWiQJAf9QvdWzvgaFgxG2+qGBlxRcGINxMWNJBYZ7731QjuquKfhX2OUkb22J" crossorigin="anonymous">
+
+  <!-- Lucide Icon Library -->
+  <script src="/static/lucide.min.js" defer></script>
+
+  <!-- Auth Guard: Client-side navigation check -->
+  <script>
+    if (!sessionStorage.getItem('auth_active') && !localStorage.getItem('auth_session_active')) {
+      window.location.replace('/login');
+    }
+  </script>
+
+</head>
+
+<body>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       3-PANE CASE INVESTIGATION COCKPIT SHELL
+  ══════════════════════════════════════════════════════════════ -->
+  <div id="mock-mode-banner" style="display:none; background:#fff3cd; color:#856404; padding:8px 16px; font-size:12px; font-weight:600; text-align:center; border-bottom:1px solid #ffeeba;">
+    <i data-lucide="alert-triangle" style="width:14px; height:14px; display:inline-block; vertical-align:middle; margin-right:6px;"></i>
+    Demo Mode: Operating on sample regulatory records. Real-time database sync is paused.
+  </div>
+
+  <div id="case-lock-banner" style="display:none; padding:8px 24px; font-size:12px; font-weight:600; align-items:center; justify-content:space-between; border-bottom:1px solid #FDE68A; background:#FFFBEB; color:#92400E;">
+    <div style="display:flex; align-items:center; gap:8px;">
+      <i data-lucide="shield-check" style="width:15px; height:15px; color:#10B981;"></i>
+      <span id="case-lock-status-text">You have exclusive edit lock on this case</span>
+    </div>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <span id="case-lock-timer" style="font-family:var(--font-data); font-size:11px;">Session lock renews in 5:00 (active)</span>
+      <button id="btn-force-unlock" onclick="forceUnlockCurrentCase()" style="display:none; background:none; border:1px solid #B45309; color:#B45309; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:700; cursor:pointer;">
+        Force Break Lock (Admin)
+      </button>
+    </div>
+  </div>
+
+  <div class="shell">
+
+    <!-- ── TOP BAR (UNIFIED PIXEL-IDENTICAL 56PX HEADER ACROSS ALL 14 PAGES) ── -->
+    <!-- @SENTINEL_TOPBAR -->
+
+    <!-- ── LEFT RAIL: QUEUE NAV ────────────────────────────── -->
+    <aside class="rail" aria-label="Queue navigation rail">
+      <button type="button" class="queue-nav-btn" onclick="navigateQueue(-1)" aria-label="Previous case" title="Previous case (K or ↑)">↑</button>
+
+      <div class="queue-list" id="queue-rail-items">
+        <!-- Dynamically populated from live PostgreSQL alerts -->
+      </div>
+
+      <button type="button" class="queue-nav-btn" onclick="navigateQueue(1)" aria-label="Next case" title="Next case (J or ↓)" style="margin-top:auto;">↓</button>
+
+      <!-- Quick mode links -->
+      <div class="rail-footer-tools">
+        <button class="rail-tool-btn" onclick="openModal('executive-modal')" title="Executive Overview">
+          <i data-lucide="bar-chart-3"></i>
+        </button>
+        <button class="rail-tool-btn" onclick="openModal('sandbox-modal')" title="Sanctions Screening">
+          <i data-lucide="shield-alert"></i>
+        </button>
+        <button class="rail-tool-btn" onclick="openModal('str-modal')" title="Regulatory STR Batches">
+          <i data-lucide="archive"></i>
+        </button>
+      </div>
+    </aside>
+
+    <!-- ── CENTER: EVIDENCE PANE ───────────────────────────── -->
+    <main class="center" id="center-evidence-pane">
+
+      <a id="triage-return-bar" class="triage-return-bar" href="/alerts/triage" style="display:none;">← Back to Filtered Triage Queue</a>
+      <script>
+        (function() {
+          try {
+            const p = new URLSearchParams(window.location.search);
+            const fromTriage = p.get('from') === 'triage' || (document.referrer && document.referrer.includes('/alerts/triage'));
+            if (fromTriage) {
+              const bar = document.getElementById('triage-return-bar');
+              if (bar) {
+                if (document.referrer && document.referrer.includes('/alerts/triage')) {
+                  bar.href = document.referrer;
+                }
+                bar.style.display = 'inline-flex';
+              }
+            }
+          } catch (_) {}
+        })();
+      </script>
+
+      <!-- Investigations Case Context Strip (keeps global topbar 100% uniform) -->
+      <div class="case-context-strip">
+        <div class="case-context-strip__left">
+          <span class="case-id" id="topbar-case-id">LOADING…</span>
+          <span class="case-crumb" id="topbar-case-crumb">Loading case context…</span>
+        </div>
+        <div class="case-context-strip__right">
+          <span class="queue-pos" id="queue-position-display">Queue 1 of 1</span>
+          <button type="button" class="case-shortcuts-btn" onclick="openModal('shortcuts-modal')" title="Keyboard Shortcuts (?)" aria-label="Keyboard Shortcuts">?</button>
+        </div>
+      </div>
+
+      <!-- Transaction Header -->
+      <div class="txn-header">
+        <div>
+          <h1 id="evidence-txn-title">Loading active investigation…</h1>
+          <div class="sub" id="evidence-txn-sub">Fetching live case telemetry from database…</div>
+        </div>
+        <div class="risk-badge med" id="evidence-risk-badge">● Risk —</div>
+      </div>
+
+      <!-- Evidence Tabs with Full ARIA Accessibility -->
+      <div class="tabs" role="tablist" aria-label="Investigation Evidence Tabs">
+        <button type="button" class="tab active" role="tab" id="tab-tx-details" aria-controls="tab-content-overview" aria-selected="true" tabindex="0" onclick="switchEvidenceTab('overview', this)">Overview</button>
+        <button type="button" class="tab" role="tab" id="tab-graph-view" aria-controls="tab-content-network" aria-selected="false" tabindex="-1" onclick="switchEvidenceTab('network', this)">Network graph</button>
+        <button type="button" class="tab" role="tab" id="tab-rules-fired" aria-controls="tab-content-rules" aria-selected="false" tabindex="-1" onclick="switchEvidenceTab('rules', this)">Rule logic</button>
+        <button type="button" class="tab" role="tab" id="tab-evidence-locker" aria-controls="tab-content-evidence" aria-selected="false" tabindex="-1" onclick="switchEvidenceTab('evidence', this)">Evidence Locker</button>
+        <button type="button" class="tab" role="tab" id="tab-raw-telemetry" aria-controls="tab-content-raw" aria-selected="false" tabindex="-1" onclick="switchEvidenceTab('raw', this)">Raw data</button>
+      </div>
+
+      <!-- Section: Overview Tab Content -->
+      <div id="tab-content-overview" role="tabpanel" aria-labelledby="tab-tx-details">
+        <!-- 1. Transaction Detail Grid -->
+        <div class="panel">
+          <div class="panel-title">Transaction detail</div>
+          <div class="txn-grid">
+            <div class="field">
+              <div class="flabel">Amount</div>
+              <div class="fval amt" id="txn-amount">—</div>
+            </div>
+            <div class="field">
+              <div class="flabel">Threshold proximity</div>
+              <div class="fval" id="txn-threshold">—</div>
+            </div>
+            <div class="field">
+              <div class="flabel">Channel</div>
+              <div class="fval" id="txn-channel">—</div>
+            </div>
+            <div class="field">
+              <div class="flabel">Counterparty jurisdiction</div>
+              <div class="fval" id="txn-jurisdiction">—</div>
+            </div>
+            <div class="field">
+              <div class="flabel">Prior 30d similar txns</div>
+              <div class="fval" id="txn-prior-30d">—</div>
+            </div>
+            <div class="field">
+              <div class="flabel">Account tenure</div>
+              <div class="fval" id="txn-tenure">—</div>
+            </div>
+            <div class="field">
+              <div class="flabel">Rules triggered</div>
+              <div class="fval" id="txn-rules-count">—</div>
+            </div>
+            <div class="field">
+              <div class="flabel">Reviewed by model</div>
+              <div class="fval" id="txn-model">—</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Triggered Rules Panel -->
+        <div class="panel">
+          <div class="panel-title">Triggered rules <span class="hint" id="rules-count-hint">Evaluating active detection rules…</span></div>
+          <div class="rule-list" id="evidence-rule-list">
+            <div style="font-size:12px; color:var(--ink-soft); padding:8px 0;">Evaluating case typologies…</div>
+          </div>
+        </div>
+
+        <!-- 3. Money Flow — Linked Entities Graph -->
+        <div class="panel">
+          <div class="panel-title">Money flow — linked entities <span class="hint">Click a node to expand its network</span></div>
+          <div class="graph-wrap" id="graph-wrap-box">
+            <div class="graph-legend">
+              <span><i class="legend-dot" style="background:#C1443B"></i>High risk</span>
+              <span><i class="legend-dot" style="background:#F5A623"></i>Medium</span>
+              <span><i class="legend-dot" style="background:#141517"></i>Subject</span>
+            </div>
+            <div id="vis-graph-container" style="width: 100%; height: 100%;"></div>
+          </div>
+        </div>
+
+        <!-- 4. 30-Day Transaction Timeline -->
+        <div class="panel">
+          <div class="panel-title">30-day transaction timeline <span class="hint">Flagged transaction highlighted</span></div>
+          <div class="timeline-wrap">
+            <div class="timeline-track" id="evidence-timeline-track">
+              <div class="timeline-axis"></div>
+            </div>
+            <div class="timeline-labels" id="evidence-timeline-labels">
+              <span>Loading timeline…</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Section: Network Graph Full View -->
+      <div id="tab-content-network" role="tabpanel" aria-labelledby="tab-graph-view" style="display:none;">
+        <div class="panel" style="min-height: 480px;">
+          <div class="panel-title">Interactive 2-Hop Network Graph Topology
+            <button class="btn btn-outline btn-sm" onclick="fitVisGraph()">Fit View</button>
+          </div>
+          <div id="vis-graph-full-container" style="width: 100%; height: 420px; border: 1px solid var(--panel-edge); border-radius: 8px;"></div>
+        </div>
+      </div>
+
+      <!-- Section: Rule Logic & Explainability View -->
+      <div id="tab-content-rules" role="tabpanel" aria-labelledby="tab-rules-fired" style="display:none;">
+        <div class="panel">
+          <div class="panel-title">Explainable AI (SHAP) Risk Drivers</div>
+          <div id="inbox-shap-list" style="display: flex; flex-direction: column; gap: 10px;">
+            <!-- Rendered by app.js -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Section: Case Evidence Locker (Task 1.9 Audit Remediation) -->
+      <div id="tab-content-evidence" role="tabpanel" aria-labelledby="tab-evidence-locker" style="display:none;">
+        <div class="panel">
+          <div class="panel-title" style="display:flex; justify-content:space-between; align-items:center;">
+            <span>Case Evidence Locker & Chain of Custody</span>
+            <span style="font-size:11px; font-weight:normal; color:var(--ink-soft);">Tamper-evident artifact storage</span>
+          </div>
+
+          <!-- Upload Dropzone / Form -->
+          <div style="background:#F5F4F0; border:1px dashed var(--border-strong); border-radius:var(--r-md); padding:16px; margin-bottom:16px;">
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:10px;">
+              <div>
+                <label for="evidence-file-input" style="display:block; font-size:11px; font-weight:600; margin-bottom:4px;">Attach Document / Screenshot (PDF ≤25MB, DOCX/XLSX ≤15MB, PNG/JPG/WEBP/CSV ≤10MB, TXT/JSON ≤5MB)</label>
+                <input type="file" id="evidence-file-input" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.json,.docx,.xlsx" style="font-size:12px; width:100%;">
+              </div>
+              <div>
+                <label for="evidence-tags-input" style="display:block; font-size:11px; font-weight:600; margin-bottom:4px;">Tags / Classification</label>
+                <input type="text" id="evidence-tags-input" placeholder="e.g. OFAC_SEARCH, BANK_STATEMENT" style="width:100%; padding:6px 10px; font-size:12px; border:1px solid var(--panel-edge); border-radius:var(--r-sm);">
+              </div>
+            </div>
+            <div style="margin-bottom:10px;">
+              <label for="evidence-desc-input" style="display:block; font-size:11px; font-weight:600; margin-bottom:4px;">Investigative Rationale & Description</label>
+              <input type="text" id="evidence-desc-input" placeholder="Document source and relevance to case..." style="width:100%; padding:6px 10px; font-size:12px; border:1px solid var(--panel-edge); border-radius:var(--r-sm);">
+            </div>
+            <div style="display:flex; justify-content:flex-end;">
+              <button class="topbar-btn" onclick="uploadEvidenceFile()" style="background:var(--brand); color:#fff; border:none; padding:6px 14px; font-weight:600; border-radius:var(--r-sm); cursor:pointer;">
+                <i data-lucide="upload" style="width:13px; height:13px; display:inline-block; vertical-align:middle; margin-right:4px;"></i> Upload Evidence
+              </button>
+            </div>
+          </div>
+
+          <!-- Evidence Artifacts List -->
+          <div id="case-evidence-list">
+            <div style="text-align:center; padding:20px; color:var(--ink-soft); font-size:12px;">
+              No evidence documents attached to this case yet.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Section: Raw Data JSON View -->
+      <div id="tab-content-raw" role="tabpanel" aria-labelledby="tab-raw-telemetry" style="display:none;">
+        <div class="panel">
+          <div class="panel-title">Raw Telemetry & Cryptographic Verification</div>
+          <pre id="evidence-raw-json" style="background:#F5F4F0; border:1px solid var(--panel-edge); border-radius:8px; padding:12px; font-family:var(--font-data); font-size:11px; max-height:400px; overflow:auto;"></pre>
+        </div>
+      </div>
+
+    </main>
+
+    <!-- ── RIGHT: CONTEXT PANE ──────────────────────────────── -->
+    <aside class="context" aria-label="Investigation context and actions">
+      <div class="context-scroll">
+
+        <!-- 1. Composite Risk Score -->
+        <div class="ctx-section">
+          <div class="ctx-heading">Composite risk score</div>
+          <div class="risk-gauge" id="ctx-risk-gauge">
+            <div class="gauge-num" id="ctx-risk-score">—</div>
+            <div class="gauge-label" id="ctx-risk-label">FATF Risk-Based Composite<br>Awaiting live case data.</div>
+          </div>
+        </div>
+
+        <!-- 2. KYC Snapshot -->
+        <div class="ctx-section">
+          <div class="ctx-heading">
+            KYC snapshot
+            <button type="button" class="link-btn" onclick="navigateToCustomer360()">Full profile →</button>
+          </div>
+          <div class="kyc-row">
+            <span class="k">Legal name</span>
+            <span class="v" id="ctx-kyc-name">—</span>
+          </div>
+          <div class="kyc-row">
+            <span class="k">Customer since</span>
+            <span class="v" id="ctx-kyc-tenure">—</span>
+          </div>
+          <div class="kyc-row">
+            <span class="k">Account tier</span>
+            <span class="v" id="ctx-kyc-occupation">—</span>
+          </div>
+          <div class="kyc-row">
+            <span class="k">PEP status</span>
+            <span class="v" id="ctx-kyc-pep">—</span>
+          </div>
+          <div class="kyc-row">
+            <span class="k">Sanctions match</span>
+            <span class="v" id="ctx-kyc-sanctions">—</span>
+          </div>
+          <div class="kyc-row">
+            <span class="k">Adverse media</span>
+            <span class="v" id="ctx-kyc-media">—</span>
+          </div>
+        </div>
+
+        <!-- 3. Linked Entities -->
+        <div class="ctx-section">
+          <div class="ctx-heading">
+            Linked entities <span id="ctx-entities-count" style="font-weight:400; color:#6B6F7A;">0</span>
+          </div>
+          <div id="ctx-entities-list">
+            <div style="font-size:12px; color:var(--ink-soft); padding:8px 0;">Loading counterparties…</div>
+          </div>
+        </div>
+
+        <!-- 4. Prior Alerts -->
+        <div class="ctx-section">
+          <div class="ctx-heading">
+            Prior alerts <span id="ctx-prior-alerts-count" style="font-weight:400; color:#6B6F7A;">0</span>
+          </div>
+          <div id="ctx-prior-alerts-list">
+            <div style="font-size:12px; color:var(--ink-soft); padding:6px 0;">Loading prior alert history…</div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Sticky Decision Console -->
+      <div class="decision-footer">
+        <label for="inbox-justification" class="sr-only">Investigation Determination Rationale</label>
+        <textarea class="notes-field" id="inbox-justification" aria-required="true" placeholder="Document your rationale for this determination (required for audit trail)…"></textarea>
+        <div class="decision-btns">
+          <button class="dbtn approve" id="btn-approve-case" onclick="resolveCurrentCase('CLOSE_FALSE_POSITIVE')" title="Dismiss Alert as False Positive">
+            <i data-lucide="check-circle-2" style="width:14px; height:14px;"></i>
+            <span>Dismiss Alert (False Positive)</span>
+          </button>
+          <button class="dbtn escalate" id="btn-escalate-case" onclick="escalateCurrentCase()" title="Escalate to Senior Compliance MLRO">
+            <i data-lucide="arrow-up-right" style="width:14px; height:14px;"></i>
+            <span>Escalate to Tier 2 (Senior MLRO)</span>
+          </button>
+          <button class="dbtn block" id="btn-block-case" onclick="openSarConfirmationModal()" title="Flag for SAR Filing & Restriction">
+            <i data-lucide="alert-octagon" style="width:14px; height:14px;"></i>
+            <span>Flag for SAR Filing &amp; Restriction…</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Mobile & Tablet Docked Decision Bar (Directive 1) -->
+    <div class="mobile-decision-bar" id="mobile-decision-dock">
+      <label for="mobile-inbox-justification" class="sr-only">Investigation Determination Rationale</label>
+      <textarea class="notes-field" id="mobile-inbox-justification" aria-required="true" placeholder="Document your rationale for this determination (required for audit trail)…"></textarea>
+      <div class="decision-btns">
+        <button class="dbtn approve" id="mobile-btn-approve-case" onclick="resolveCurrentCase('CLOSE_FALSE_POSITIVE')" title="Dismiss Alert">
+          <i data-lucide="check-circle-2" style="width:13px; height:13px;"></i>
+          <span>Dismiss</span>
+        </button>
+        <button class="dbtn escalate" id="mobile-btn-escalate-case" onclick="escalateCurrentCase()" title="Escalate Alert">
+          <i data-lucide="arrow-up-right" style="width:13px; height:13px;"></i>
+          <span>Escalate</span>
+        </button>
+        <button class="dbtn block" id="mobile-btn-block-case" onclick="openSarConfirmationModal()" title="Flag SAR">
+          <i data-lucide="alert-octagon" style="width:13px; height:13px;"></i>
+          <span>Flag SAR…</span>
+        </button>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       MODALS: EXECUTIVE OVERVIEW, WATCHLIST, STR BATCHES
+  ══════════════════════════════════════════════════════════════ -->
+
+  <!-- 1. Executive Metrics & Workload Modal -->
+  <div class="modal-overlay" id="executive-modal" style="display:none;">
+    <div class="modal-window">
+      <div class="modal-window-header">
+        <div class="modal-window-title">
+          <i data-lucide="layout-dashboard"></i> Executive Overview &amp; Operational Metrics
+        </div>
+        <button class="modal-close-btn" onclick="closeModal('executive-modal')">Esc</button>
+      </div>
+      <div class="modal-window-body">
+        <div class="metrics-grid">
+          <div class="metric-card">
+            <span class="metric-label">Active Cases</span>
+            <span class="metric-value" id="metric-active-cases">—</span>
+            <span class="metric-trend">Live Activity Feed</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Avg. Resolution Time</span>
+            <span class="metric-value"><span id="metric-avg-resolution">—</span> <span style="font-size:12px; font-weight:500;">hrs</span></span>
+            <span class="metric-trend">Live PostgreSQL SLA</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Escalation Rate</span>
+            <span class="metric-value" id="metric-escalation-rate">—</span>
+            <span class="metric-trend">Escalated &amp; SAR Share</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Critical Pending</span>
+            <span class="metric-value" id="metric-critical-cases">—</span>
+            <span class="metric-trend down">Immediate Action</span>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px;">
+          <div class="panel" style="margin:0;">
+            <div class="panel-title">Alert Ingestion Frequency Trend</div>
+            <canvas id="alert-trend-chart" style="max-height: 200px;"></canvas>
+          </div>
+          <div class="panel" style="margin:0;">
+            <div class="panel-title">Detection Rule Trigger Distribution</div>
+            <canvas id="alert-category-chart" style="max-height: 200px;"></canvas>
+          </div>
+        </div>
+
+        <div class="panel" style="margin:0 0 16px 0;">
+          <div class="panel-title">Compliance Analyst Workload Leaderboard</div>
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>Analyst</th>
+                  <th>Active Cases</th>
+                  <th>Resolution Rate</th>
+                  <th>Risk Exposure</th>
+                </tr>
+              </thead>
+              <tbody id="leaderboard-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel" style="margin:0;">
+          <div class="panel-title">System Audit Log Feed</div>
+          <div class="live-log-feed" id="log-feed" role="log" aria-live="polite" aria-label="Live Compliance Events"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Watchlist & PEP Screening Modal -->
+  <div class="modal-overlay" id="sandbox-modal" style="display:none;">
+    <div class="modal-window">
+      <div class="modal-window-header">
+        <div class="modal-window-title">
+          <i data-lucide="scan-search"></i> Multi-Tier Watchlist &amp; PEP Screening Portal
+        </div>
+        <button class="modal-close-btn" onclick="closeModal('sandbox-modal')">Esc</button>
+      </div>
+      <div class="modal-window-body">
+        <form id="sandbox-screening-form" onsubmit="runSandboxScreening(event)" style="margin-bottom:18px;">
+          <div style="display:grid; grid-template-columns:2fr 1fr auto; gap:14px; align-items:flex-end;">
+            <div class="form-group">
+              <label for="sandbox-screen-name">Full Identity Name</label>
+              <input type="text" id="sandbox-screen-name" placeholder="e.g. Wladimir Smirnow" required>
+            </div>
+            <div class="form-group">
+              <label for="sandbox-screen-threshold">Match Similarity Limit — <span id="threshold-val">80%</span></label>
+              <input type="range" id="sandbox-screen-threshold" min="70" max="95" value="80"
+                oninput="document.getElementById('threshold-val').innerText = this.value + '%'">
+            </div>
+            <button type="submit" class="btn" style="height:36px;">Query Watchlists</button>
+          </div>
+        </form>
+
+        <div class="panel" id="sandbox-verdict-card" style="margin:0;">
+          <div class="panel-title">
+            Screening Evaluation Outcome
+            <span class="badge badge-muted" id="sandbox-verdict-badge">Idle</span>
+          </div>
+          <div id="sandbox-verdict-body" style="display:none;">
+            <div style="display:grid; grid-template-columns:1.5fr 1fr; gap:14px;">
+              <div class="table-container">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Blocked Name Matches</th>
+                      <th>List Directory</th>
+                      <th>Fuzzy Score</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sandbox-hits-tbody"></tbody>
+                </table>
+              </div>
+              <div style="background:var(--risk-high-bg); padding:14px; border-radius:8px; border:1px solid rgba(193,68,59,0.2);">
+                <div class="ctx-heading" style="color:var(--risk-high);">Compliance Verdict</div>
+                <h3 id="sandbox-verdict-verdict" style="font-size:16px; font-weight:700; color:var(--risk-high); margin-bottom:6px;">BLOCKED</h3>
+                <p style="font-size:12px; color:var(--ink-soft); line-height:1.5;">Phonetic evaluation matched entries in active sanctions blocklists. Regulatory freeze mandates apply.</p>
+              </div>
+            </div>
+          </div>
+          <div id="sandbox-unselected" style="padding:20px; text-align:center; color:var(--ink-soft); font-size:12px;">
+            Enter an individual or business entity name to run phonetic screenings across OFAC SDN, World-Check, and Dow Jones watchlists.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. STR Batch Filings Modal -->
+  <div class="modal-overlay" id="str-modal" style="display:none;">
+    <div class="modal-window">
+      <div class="modal-window-header">
+        <div class="modal-window-title">
+          <i data-lucide="package"></i> Regulatory STR Batch Filings Console
+        </div>
+        <button class="modal-close-btn" onclick="closeModal('str-modal')">Esc</button>
+      </div>
+      <div class="modal-window-body">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <span style="font-size:12px; color:var(--ink-soft);">FinCEN / FIU automated regulatory reporting aggregation</span>
+          <button onclick="generateSTRBatchPackage()" class="btn btn-sm">
+            <i data-lucide="package-plus"></i> Compile New STR Batch
+          </button>
+        </div>
+
+        <div class="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Batch ID</th>
+                <th>Records Count</th>
+                <th>Total Exposure</th>
+                <th>SHA-256 Checksum</th>
+                <th>Status</th>
+                <th>Generated At</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="str-batch-tbody"></tbody>
+          </table>
+        </div>
+
+        <div id="str-batch-empty" style="display:none; padding:24px; text-align:center; color:var(--ink-soft); font-size:12px;">
+          No sealed STR batch packages pending. Click "Compile New STR Batch" above to aggregate closed cases.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Keyboard Shortcuts Modal -->
+  <div class="modal-overlay" id="shortcuts-modal" style="display:none;">
+    <div class="modal-window" style="max-width:480px;">
+      <div class="modal-window-header">
+        <div class="modal-window-title">
+          <i data-lucide="keyboard"></i> Power Analyst Shortcuts
+        </div>
+        <button class="modal-close-btn" onclick="closeModal('shortcuts-modal')">Esc</button>
+      </div>
+      <div class="modal-window-body" style="font-size:12px; display:flex; flex-direction:column; gap:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--panel-edge); padding-bottom:6px;">
+          <span>Approve / Dismiss False Positive</span>
+          <kbd>A</kbd>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--panel-edge); padding-bottom:6px;">
+          <span>Block &amp; Escalate SAR</span>
+          <kbd>B</kbd>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--panel-edge); padding-bottom:6px;">
+          <span>Escalate to Senior Committee</span>
+          <kbd>E</kbd>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--panel-edge); padding-bottom:6px;">
+          <span>Navigate Queue Down / Next</span>
+          <div><kbd>J</kbd> or <kbd>↓</kbd> or <kbd>→</kbd></div>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--panel-edge); padding-bottom:6px;">
+          <span>Navigate Queue Up / Prev</span>
+          <div><kbd>K</kbd> or <kbd>↑</kbd> or <kbd>←</kbd></div>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span>Close Open Modal</span>
+          <kbd>Esc</kbd>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. SAR Regulatory Filing Confirmation Modal Safeguard -->
+  <div class="modal-overlay" id="sar-confirm-modal" style="display:none;">
+    <div class="modal-window" style="max-width: 540px;">
+      <div class="modal-window-header" style="background:#FFF5F5; border-bottom:1px solid #FED7D7;">
+        <div class="modal-window-title" id="sar-modal-title" style="color:var(--risk-high); display:flex; align-items:center; gap:8px;">
+          <i data-lucide="alert-octagon" style="width:20px; height:20px; color:var(--risk-high);"></i>
+          <span>Mandatory Regulatory Action Confirmation</span>
+        </div>
+        <button class="modal-close-btn" onclick="closeModal('sar-confirm-modal')" aria-label="Close dialog">Esc</button>
+      </div>
+      <div class="modal-window-body" style="padding:20px;">
+        <div style="background:#FEF2F2; border:1px solid #FECACA; border-radius:8px; padding:12px 14px; margin-bottom:16px; color:#991B1B; font-size:12.5px; line-height:1.5;">
+          <strong>Regulatory Warning:</strong> This action initiates a mandatory FinCEN Suspicious Activity Report (SAR) electronic transmission, records an immutable audit trail entry, and places an immediate compliance hold on the target account.
+        </div>
+
+        <div style="background:#FBF9F5; border:1px solid var(--panel-edge); border-radius:8px; padding:14px; margin-bottom:16px; font-size:12px; font-family:var(--font-data);">
+          <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+            <span style="color:var(--ink-soft);">Case Reference:</span>
+            <strong id="sar-modal-case-id" style="color:var(--ink);">—</strong>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+            <span style="color:var(--ink-soft);">Target Entity:</span>
+            <strong id="sar-modal-entity-name" style="color:var(--ink);">—</strong>
+          </div>
+          <div style="display:flex; justify-content:space-between;">
+            <span style="color:var(--ink-soft);">Aggregate Suspicious Flow:</span>
+            <strong id="sar-modal-amount" style="color:var(--risk-high);">—</strong>
+          </div>
+        </div>
+
+        <div style="margin-bottom:18px;">
+          <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer; font-size:12px; color:var(--ink); line-height:1.4;">
+            <input type="checkbox" id="sar-confirm-checkbox" style="margin-top:2px; cursor:pointer;" onchange="toggleSarConfirmButton()">
+            <span>I certify that this investigation was conducted under BSA/AML standards and confirm the justification for federal regulatory submission.</span>
+          </label>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; gap:10px;">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('sar-confirm-modal')" style="padding:8px 16px; font-size:13px; cursor:pointer;">
+            Cancel
+          </button>
+          <button type="button" class="btn btn-danger" id="btn-confirm-sar-submit" onclick="executeConfirmedSarFiling()" disabled style="padding:8px 18px; font-size:13px; background:var(--risk-high); color:#fff; border:none; border-radius:6px; font-weight:600; cursor:not-allowed; opacity:0.5; display:inline-flex; align-items:center; gap:6px;">
+            <i data-lucide="send" style="width:14px; height:14px;"></i>
+            <span>Confirm SAR Submission</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       COMPATIBILITY BRIDGES FOR APP.JS
+  ══════════════════════════════════════════════════════════════ -->
+  <div style="display:none;" aria-hidden="true">
+    <input type="text" id="inbox-search" aria-label="Legacy inbox search">
+    <select id="inbox-filter-severity" aria-label="Legacy inbox filter severity"><option value="ALL">ALL</option></select>
+    <div id="pagination-start"></div>
+    <div id="pagination-end"></div>
+    <div id="pagination-total"></div>
+    <tbody id="inbox-tbody"></tbody>
+    <tbody id="inbox-ledger-tbody"></tbody>
+    <div id="inbox-sar-display"></div>
+    <pre id="inbox-sar-xml"></pre>
+    <div id="fincen-receipt-box"></div>
+    <span id="fincen-tracking-id-display"></span>
+    <span id="fincen-status-display"></span>
+    <div id="investigation-empty-state"></div>
+    <div id="investigation-split-portal"></div>
+    <span id="profile-name"></span>
+    <span id="profile-nationality"></span>
+    <span id="profile-tier"></span>
+    <span id="profile-connected"></span>
+    <span id="profile-kyc-status"></span>
+    <div id="graph-node-details"></div>
+    <span id="selected-node-label"></span>
+  </div>
+
+  <!-- Application Logic (api-client.js & sentinel-shell.js preloaded in <head>) -->
+  <script src="/static/ui-dialogs.js?v=20261124-u1"></script>
+  <script src="/static/app.js?v=20261124-u1"></script>
+
+  <!-- Modal and View Controllers -->
+  <script>
+    function openModal(id) {
+      const el = document.getElementById(id);
+      if (el) {
+        el.style.display = 'flex';
+        if (id === 'str-modal' && typeof loadSTRBatches === 'function') {
+          void loadSTRBatches();
+        }
+        if (id === 'executive-modal' && typeof loadDashboardAnalytics === 'function') {
+          void loadDashboardAnalytics();
+        }
+        if (window.lucide) lucide.createIcons();
+      }
+    }
+
+    function closeModal(id) {
+      const el = document.getElementById(id);
+      if (el) el.style.display = 'none';
+    }
+
+    function switchEvidenceTab(tabKey, el) {
+      document.querySelectorAll('.center .tabs .tab').forEach(t => {
+        t.classList.remove('active');
+        t.setAttribute('aria-selected', 'false');
+        t.setAttribute('tabindex', '-1');
+      });
+      if (el) {
+        el.classList.add('active');
+        el.setAttribute('aria-selected', 'true');
+        el.setAttribute('tabindex', '0');
+        el.focus();
+      }
+
+      const tabs = ['overview', 'network', 'rules', 'evidence', 'raw'];
+      tabs.forEach(k => {
+        const content = document.getElementById('tab-content-' + k);
+        if (content) content.style.display = (k === tabKey) ? 'block' : 'none';
+      });
+
+      if (tabKey === 'network') {
+        if (typeof renderVisNetworkGraph === 'function' && window._lastGraphData) {
+          const curAlert = (typeof activeAlerts !== 'undefined' && typeof activeAlertId !== 'undefined')
+            ? activeAlerts.find(a => a.alert_id === activeAlertId)
+            : null;
+          setTimeout(() => renderVisNetworkGraph(window._lastGraphData, curAlert, 'vis-graph-full-container'), 50);
+        } else if (typeof fitVisGraph === 'function') {
+          setTimeout(() => fitVisGraph(), 50);
+        }
+      }
+      if (tabKey === 'evidence') {
+        loadCaseEvidence();
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    // App Switcher Dropdown Controller (delegates to unified toggleSentinelModules)
+    function toggleAppMenu(force) {
+      const menu = document.getElementById('sentinel-modules-menu') || document.getElementById('app-menu-popover');
+      const btn = document.getElementById('btn-sentinel-modules') || document.getElementById('btn-app-menu');
+      if (!menu) return;
+      const isOpen = force !== undefined ? force : menu.style.display !== 'block';
+      menu.style.display = isOpen ? 'block' : 'none';
+      menu.classList.toggle('show', isOpen);
+      if (btn) btn.setAttribute('aria-expanded', String(isOpen));
+    }
+
+    // SAR Confirmation Modal Safeguard Controllers
+    function toggleSarConfirmButton() {
+      const cb = document.getElementById('sar-confirm-checkbox');
+      const btn = document.getElementById('btn-confirm-sar-submit');
+      if (!cb || !btn) return;
+      btn.disabled = !cb.checked;
+      btn.style.opacity = cb.checked ? '1' : '0.5';
+      btn.style.cursor = cb.checked ? 'pointer' : 'not-allowed';
+    }
+
+    function openSarConfirmationModal() {
+      const caseIdEl = document.getElementById('sar-modal-case-id');
+      const entityEl = document.getElementById('sar-modal-entity-name');
+      const amountEl = document.getElementById('sar-modal-amount');
+      const cb = document.getElementById('sar-confirm-checkbox');
+      const btn = document.getElementById('btn-confirm-sar-submit');
+
+      if (caseIdEl) caseIdEl.textContent = document.getElementById('topbar-case-id')?.textContent || '—';
+      if (entityEl) entityEl.textContent = document.getElementById('ctx-kyc-name')?.textContent || 'Target Customer Entity';
+      if (amountEl) amountEl.textContent = document.getElementById('txn-amount')?.textContent || '$9,480.00 USD';
+      if (cb) cb.checked = false;
+      if (btn) {
+        btn.disabled = true;
+        btn.style.opacity = '0.5';
+        btn.style.cursor = 'not-allowed';
+      }
+      openModal('sar-confirm-modal');
+    }
+
+    async function executeConfirmedSarFiling() {
+      closeModal('sar-confirm-modal');
+      await resolveCurrentCase('CLOSE_SAR');
+    }
+
+    // Global click-outside & keyboard accessibility
+    document.addEventListener('click', (e) => {
+      const dropdown = document.querySelector('.app-launcher-dropdown');
+      if (dropdown && !dropdown.contains(e.target)) {
+        toggleAppMenu(false);
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        toggleAppMenu(false);
+        const modals = ['executive-modal', 'sandbox-modal', 'str-modal', 'shortcuts-modal', 'sar-confirm-modal'];
+        modals.forEach(m => closeModal(m));
+      }
+    });
+
+    // Evidence tablist arrow-key navigation (WCAG 2.1 AA)
+    document.addEventListener('DOMContentLoaded', () => {
+      const tablist = document.querySelector('.center .tabs[role="tablist"]');
+      if (tablist) {
+        tablist.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+            const currentIdx = tabs.indexOf(document.activeElement);
+            if (currentIdx !== -1) {
+              e.preventDefault();
+              let nextIdx = e.key === 'ArrowRight' ? currentIdx + 1 : currentIdx - 1;
+              if (nextIdx >= tabs.length) nextIdx = 0;
+              if (nextIdx < 0) nextIdx = tabs.length - 1;
+              tabs[nextIdx].click();
+            }
+          }
+        });
+      }
+    });
+
+    async function loadCaseEvidence() {
+      const caseId = (typeof activeAlertId !== 'undefined' && activeAlertId) ? activeAlertId : null;
+      const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(caseId);
+      const container = document.getElementById('case-evidence-list');
+      if (!container) return;
+
+      if (!isUUID || (typeof mockMode !== 'undefined' && mockMode)) {
+        container.innerHTML = '<div style="text-align:center; padding:20px; color:var(--ink-soft); font-size:12px;">Evidence Locker active. Operating in simulated evaluation mode.</div>';
+        return;
+      }
+
+      try {
+        const headers = typeof getAuthHeaders === 'function' ? getAuthHeaders() : { 'X-CSRF-Protection': '1' };
+        const res = await fetch(`/api/v1/cases/${caseId}/evidence`, { headers });
+        if (!res.ok) {
+          container.innerHTML = '<div style="text-align:center; padding:20px; color:var(--ink-soft); font-size:12px;">No evidence files attached to this case.</div>';
+          return;
+        }
+        const items = await res.json();
+        if (items.length === 0) {
+          container.innerHTML = '<div style="text-align:center; padding:20px; color:var(--ink-soft); font-size:12px;">No evidence files attached to this case yet.</div>';
+          return;
+        }
+        function _escEvidenceHtml(val) {
+          return String(val ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+        }
+        const safeCaseId = encodeURIComponent(String(caseId || ''));
+        container.innerHTML = items.map(ev => {
+          const safeEvId = encodeURIComponent(String(ev.id || ''));
+          const safeName = _escEvidenceHtml(ev.filename || 'evidence');
+          const safeDesc = _escEvidenceHtml(ev.description || 'No description');
+          const safeUploader = _escEvidenceHtml(ev.uploaded_by_name || 'Unknown');
+          const sizeKb = (Number(ev.file_size || 0) / 1024).toFixed(1);
+          return `
+          <div style="background:#FFF; border:1px solid var(--panel-edge); border-radius:var(--r-md); padding:12px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
+            <div>
+              <div style="font-weight:600; font-size:13px; color:var(--ink);">${safeName}</div>
+              <div style="font-size:11px; color:var(--ink-soft); margin-top:2px;">
+                ${safeDesc} · <span style="font-family:var(--font-data);">${sizeKb} KB</span> · Uploaded by ${safeUploader}
+              </div>
+            </div>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <a href="/api/v1/cases/${safeCaseId}/evidence/${safeEvId}/download" download rel="noopener noreferrer" style="border:1px solid var(--panel-edge); color:var(--ink); padding:4px 8px; border-radius:var(--r-sm); font-size:11px; text-decoration:none;">
+                Download
+              </a>
+              <button type="button" class="btn-delete-evidence" data-case-id="${_escEvidenceHtml(caseId)}" data-ev-id="${_escEvidenceHtml(ev.id)}" style="background:none; border:1px solid #FECACA; color:#DC2626; padding:4px 8px; border-radius:var(--r-sm); font-size:11px; cursor:pointer;">
+                Remove
+              </button>
+            </div>
+          </div>
+          `;
+        }).join('');
+        container.querySelectorAll('.btn-delete-evidence').forEach(btn => {
+          btn.addEventListener('click', () => deleteEvidence(btn.dataset.caseId, btn.dataset.evId));
+        });
+      } catch (e) {
+        console.error('Failed to load evidence files:', e);
+        container.innerHTML = '<div style="color:var(--ink-soft); font-size:12px; padding:10px;">Error loading evidence files.</div>';
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    async function uploadEvidenceFile() {
+      const fileInput = document.getElementById('evidence-file-input');
+      if (!fileInput.files || fileInput.files.length === 0) {
+        await window.SentinelDialog.alert('Please select a file to upload', { title: 'Evidence Locker' });
+        return;
+      }
+      const caseId = (typeof activeAlertId !== 'undefined' && activeAlertId) ? activeAlertId : null;
+      const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(caseId);
+
+      if (!isUUID || (typeof mockMode !== 'undefined' && mockMode)) {
+        await window.SentinelDialog.alert('Select a persisted case before attaching evidence artifacts.', { title: 'Evidence Locker' });
+        fileInput.value = '';
+        document.getElementById('evidence-desc-input').value = '';
+        document.getElementById('evidence-tags-input').value = '';
+        return;
+      }
+
+      const selectedFile = fileInput.files[0];
+      const _EV_LIMITS_MB = {
+        '.pdf': 25, '.docx': 15, '.xlsx': 15,
+        '.png': 10, '.jpg': 10, '.jpeg': 10, '.webp': 10, '.csv': 10,
+        '.txt': 5, '.json': 5
+      };
+      const dotIdx = selectedFile.name.lastIndexOf('.');
+      const fileExt = dotIdx >= 0 ? selectedFile.name.slice(dotIdx).toLowerCase() : '';
+      if (!Object.prototype.hasOwnProperty.call(_EV_LIMITS_MB, fileExt)) {
+        await window.SentinelDialog.alert('Unsupported file extension. Permitted: PDF, PNG, JPG, JPEG, WEBP, TXT, CSV, JSON, DOCX, XLSX.', { title: 'Upload Rejected' });
+        return;
+      }
+      if (selectedFile.size === 0) {
+        await window.SentinelDialog.alert('File cannot be empty (0 bytes).', { title: 'Upload Rejected' });
+        return;
+      }
+      const maxMb = _EV_LIMITS_MB[fileExt];
+      if (selectedFile.size > maxMb * 1024 * 1024) {
+        await window.SentinelDialog.alert(`File exceeds maximum size of ${maxMb} MB for ${fileExt.toUpperCase()} uploads.`, { title: 'Upload Rejected' });
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append('file', selectedFile);
+      formData.append('description', document.getElementById('evidence-desc-input').value);
+      formData.append('tags', document.getElementById('evidence-tags-input').value);
+
+      try {
+        const headers = typeof getAuthHeaders === 'function' ? getAuthHeaders() : { 'X-CSRF-Protection': '1' };
+        const uploadHeaders = { ...headers };
+        delete uploadHeaders['Content-Type'];
+
+        const res = await fetch(`/api/v1/cases/${caseId}/evidence`, {
+          method: 'POST',
+          headers: uploadHeaders,
+          body: formData
+        });
+        if (res.ok) {
+          window.SentinelDialog.toast('Evidence attached successfully to case chain of custody.', 'success');
+          fileInput.value = '';
+          document.getElementById('evidence-desc-input').value = '';
+          document.getElementById('evidence-tags-input').value = '';
+          loadCaseEvidence();
+        } else {
+          const err = await res.json().catch(() => ({}));
+          await window.SentinelDialog.alert(err.detail || 'Failed to upload evidence', { title: 'Upload Rejected' });
+        }
+      } catch (e) {
+        console.error('Failed to upload evidence file:', e);
+        await window.SentinelDialog.alert('Error uploading evidence file', { title: 'Upload Error' });
+      }
+    }
+
+    async function deleteEvidence(caseId, evId) {
+      const ok = await window.SentinelDialog.confirm('Remove this evidence attachment?', { title: 'Remove Evidence', danger: true, confirmText: 'Remove' });
+      if (!ok) return;
+      try {
+        const headers = typeof getAuthHeaders === 'function' ? getAuthHeaders() : { 'X-CSRF-Protection': '1' };
+        const res = await fetch(`/api/v1/cases/${caseId}/evidence/${evId}`, {
+          method: 'DELETE',
+          headers
+        });
+        if (res.ok) loadCaseEvidence();
+      } catch (e) {
+        console.error('Failed to delete evidence attachment:', e);
+        await window.SentinelDialog.alert('Failed to delete evidence', { title: 'Delete Error' });
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
+
+      // Delegate modal backdrop dismiss clicks
+      document.addEventListener('click', (event) => {
+        if (event.target && event.target.classList && event.target.classList.contains('modal-overlay')) {
+          closeModal(event.target.id);
+        }
+      });
+    });
+  </script>
+
+</body>
+</html>
