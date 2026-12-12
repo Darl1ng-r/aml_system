@@ -397,6 +397,7 @@ async def test_qa_03_explain_analyze_buffers_no_sort_and_equality_range_sort_ord
             await conn.execute("SELECT set_config('app.current_tenant_id', $1, true);", DEFAULT_TENANT_ID)
             await conn.execute("SET LOCAL enable_seqscan = off;")
             await conn.execute("SET LOCAL enable_bitmapscan = off;")
+            await conn.execute("SET LOCAL enable_incremental_sort = off;")
 
             keyset_queries = [
                 (
