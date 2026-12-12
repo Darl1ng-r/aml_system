@@ -52,19 +52,25 @@ description = "Hardcoded Base64 Fernet / PII Master Key Assignment"
 regex = '''(?i)(?:PII_ENCRYPTION_KEY|FERNET_KEY|JWT_SECRET_KEY|METRICS_SECRET)\s*[:=]\s*["'][A-Za-z0-9+/=_\-]{32,}["']'''
 tags = ["crypto", "pii", "critical"]
 
-[allowlist]
-description = "Narrowly scoped synthetic test fixtures, public feed URLs, ExternalSecret path refs, and example templates"
-regexTarget = "line"
+[[allowlists]]
+description = "Narrowly scoped synthetic test fixtures and example templates"
 paths = [
   '''^\.env\.example$''',
   '''^\.env\.production\.example$''',
   '''^tests/''',
   '''^docs/''',
 ]
+
+[[allowlists]]
+description = "Public EU sanctions feed URL token and Kubernetes ExternalSecret Vault path references"
+regexTarget = "line"
 regexes = [
   '''token=dG9rZW4tMjAxNw''',
   '''key:\s*aml/(?:encryption|observability|jwt|gateway|postgres|redis|neo4j|elasticsearch|fincen|watchlists)\b''',
 ]
+
+[[allowlists]]
+description = "Explicit placeholder and synthetic test secret stopwords"
 stopwords = [
   "CHANGE_ME",
   "REPLACE_ME",
