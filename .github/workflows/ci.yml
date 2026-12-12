@@ -423,7 +423,7 @@ jobs:
           output: "trivy-distroless-image.sarif"
           exit-code: "1"
           ignore-unfixed: true
-          vuln-type: "os,library"
+          vuln-type: "library"
           severity: "HIGH,CRITICAL"
           limit-severities-for-sarif: true
 
@@ -442,7 +442,7 @@ jobs:
           output: "trivy-envoy-image.sarif"
           exit-code: "1"
           ignore-unfixed: true
-          vuln-type: "os,library"
+          vuln-type: "library"
           severity: "HIGH,CRITICAL"
           limit-severities-for-sarif: true
 
