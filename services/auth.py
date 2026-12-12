@@ -525,7 +525,7 @@ async def verify_tenant_active(tenant_id: str, *, role: str | None = None) -> No
                 _TENANT_STATUS_CACHE[tid_str] = (now_mono, "ACTIVE")
     except HTTPException:
         raise
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         if settings.is_hardened:
             logger.error("Tenant lifecycle status lookup failed (fail-closed): %s", exc)
             raise HTTPException(

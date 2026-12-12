@@ -155,7 +155,7 @@ async def record_audit_event_tx(
                             str(t_uuid),
                         )
                     )
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     from config import settings as _audit_settings
 
                     if getattr(_audit_settings, "is_hardened", _audit_settings.is_production):
@@ -226,7 +226,7 @@ async def record_audit_event_tx(
                 record_hash
             )
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         exc_name = type(exc).__name__
         exc_msg = str(exc).lower()
         is_legacy_missing_col = exc_name == "UndefinedColumnError" or (

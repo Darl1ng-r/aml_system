@@ -1388,7 +1388,7 @@ async def refresh_access_token(
             except HTTPException:
                 clear_auth_cookies(response)
                 raise
-            except Exception as sess_err:  # noqa: BLE001
+            except Exception as sess_err:
                 if getattr(settings, "is_hardened", settings.is_production):
                     clear_auth_cookies(response)
                     logger.error("Session activity verification failed in hardened mode (fail-closed): %s", sess_err)
@@ -1714,7 +1714,7 @@ def _mfa_secret_aad(tenant_id: str | None, user_id: str | None = None) -> str:
 
 def _totp_replay_key(user_id: str, code: str) -> str:
     """Computes a unified SHA-256 Redis replay key so TOTP codes are never stored plaintext and cannot be replayed across endpoints."""
-    digest = hashlib.sha256(f"{user_id}:{str(code).strip()}".encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(f"{user_id}:{str(code).strip()}".encode()).hexdigest()
     return f"mfa:totp_consumed:{user_id}:{digest}"
 
 

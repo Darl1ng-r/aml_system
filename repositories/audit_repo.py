@@ -188,7 +188,7 @@ async def fetch_audit_chain_rows_repo(
                             last_id,
                             remaining,
                         )
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 exc_msg = str(exc).lower()
                 if "prev_hash" not in exc_msg and "record_hash" not in exc_msg and type(exc).__name__ != "UndefinedColumnError":
                     raise

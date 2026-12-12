@@ -175,9 +175,9 @@ async def _process_spec(
 
 async def _run(args: argparse.Namespace) -> int:
     import asyncpg
+    from services.tls import get_ssl_context
 
     from config import POSTGRES_URL
-    from services.tls import get_ssl_context
 
     dsn = os.getenv("DATABASE_URL") or POSTGRES_URL
     ssl_ctx = get_ssl_context()

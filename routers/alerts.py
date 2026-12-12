@@ -1448,7 +1448,7 @@ async def export_alerts_pdf(
 def generate_sar_xml(alert_data, justification: str) -> str:
     """Generates a regulatory FinCEN-compatible Suspicious Activity Report XML payload."""
     if hasattr(alert_data, "keys"):
-        def _col(*names: str, default: Any = "UNKNOWN") -> Any:
+        def _col(*names: str, default: object = "UNKNOWN") -> object:
             for name in names:
                 if name in alert_data and alert_data[name] is not None:
                     return alert_data[name]

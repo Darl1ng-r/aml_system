@@ -345,9 +345,13 @@ async def enforce_resource_ethical_wall(
                     "SELECT subject_account_id FROM cases WHERE id = $1;",
                     res_uuid,
                 )
-                if row and not _is_mock_row(row) and (isinstance(row, dict) or hasattr(row, "keys")):
-                    if row.get("subject_account_id"):
-                        account_ids.append(row["subject_account_id"])
+                if (
+                    row
+                    and not _is_mock_row(row)
+                    and (isinstance(row, dict) or hasattr(row, "keys"))
+                    and row.get("subject_account_id")
+                ):
+                    account_ids.append(row["subject_account_id"])
             elif res_upper == "ALERT":
                 row = await conn.fetchrow(
                     """
@@ -370,7 +374,7 @@ async def enforce_resource_ethical_wall(
                 )
     except HTTPException:
         raise
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         if getattr(settings, "is_hardened", settings.is_production):
             logger.error("Resource ethical-wall check failed (fail-closed): %s", exc)
             raise HTTPException(
