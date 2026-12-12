@@ -54,6 +54,7 @@ tags = ["crypto", "pii", "critical"]
 
 [allowlist]
 description = "Narrowly scoped synthetic test fixtures, public feed URLs, ExternalSecret path refs, and example templates"
+regexTarget = "line"
 paths = [
   '''^\.env\.example$''',
   '''^\.env\.production\.example$''',
