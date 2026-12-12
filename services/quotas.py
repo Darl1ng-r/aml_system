@@ -107,7 +107,8 @@ def evaluate_tenant_quotas(
     warning_metrics: list[str] = []
     breached_metrics: list[str] = []
 
-    for metric_name, used_val, raw_limit in specs:
+    for metric_name, raw_used, raw_limit in specs:
+        used_val = max(0, raw_used)
         limit_val = max(1, raw_limit)
         ratio = used_val / limit_val
         pct = round(ratio * 100.0, 2)

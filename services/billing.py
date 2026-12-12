@@ -13,11 +13,10 @@ Open-Source Zero-Cost Posture:
 
 from __future__ import annotations
 
-import math
 import secrets
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Protocol
 
 from config import settings
@@ -26,8 +25,16 @@ _CENT = Decimal("0.01")
 
 
 def q_usd(val: Decimal | str | float) -> Decimal:
-    """Quantizes any monetary value cleanly to 2 decimal places (`ROUND_HALF_UP`)."""
-    return Decimal(str(val)).quantize(_CENT, rounding=ROUND_HALF_UP)
+    """Quantizes any finite monetary value cleanly to 2 decimal places (`ROUND_HALF_UP`)."""
+    if val is None or isinstance(val, bool):
+        raise ValueError(f"Monetary value must be a finite number, got {val!r}")
+    try:
+        dec = val if isinstance(val, Decimal) else Decimal(str(val))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError(f"Invalid monetary value: {val!r}") from exc
+    if not dec.is_finite():
+        raise ValueError(f"Monetary value must be finite, got {val!r}")
+    return dec.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
 class BillingProvider(Protocol):
@@ -148,8 +155,14 @@ def calculate_proration(
     old_price = q_usd(old_plan[price_key])
     new_price = q_usd(new_plan[price_key])
 
-    tot = max(1, int(total_days))
-    rem = max(0, min(tot, int(remaining_days)))
+    if isinstance(total_days, bool) or not isinstance(total_days, int) or total_days <= 0:
+        raise ValueError(f"total_days must be a positive integer (got {total_days!r}).")
+    if isinstance(remaining_days, bool) or not isinstance(remaining_days, int) or remaining_days < 0 or remaining_days > total_days:
+        raise ValueError(
+            f"remaining_days must be an integer between 0 and total_days={total_days} (got {remaining_days!r})."
+        )
+    tot = total_days
+    rem = remaining_days
     ratio = Decimal(rem) / Decimal(tot)
 
     unused_credit = q_usd(old_price * ratio)
@@ -194,11 +207,19 @@ def calculate_invoice_totals(
     overage_rate = q_usd(plan.get("overage_per_1k_tx_usd", "0.00"))
 
     overage_tx = max(0, tx_used - tx_quota)
-    overage_units = math.ceil(overage_tx / 1000.0) if overage_tx > 0 else 0
+    overage_units = (overage_tx + 999) // 1000 if overage_tx > 0 else 0
     overage_usd = q_usd(Decimal(overage_units) * overage_rate)
 
     taxable = base_price + overage_usd
-    eff_tax_rate = max(Decimal("0.00"), Decimal(str(tax_rate_pct)))
+    if tax_rate_pct is None or isinstance(tax_rate_pct, bool):
+        raise ValueError(f"tax_rate_pct must be a finite non-negative number (got {tax_rate_pct!r}).")
+    try:
+        raw_tax_rate = tax_rate_pct if isinstance(tax_rate_pct, Decimal) else Decimal(str(tax_rate_pct))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError(f"Invalid tax_rate_pct: {tax_rate_pct!r}") from exc
+    if not raw_tax_rate.is_finite() or raw_tax_rate < Decimal("0.00"):
+        raise ValueError(f"tax_rate_pct must be finite and non-negative (got {tax_rate_pct!r}).")
+    eff_tax_rate = raw_tax_rate
     tax_usd = q_usd(taxable * (eff_tax_rate / Decimal(100)))
     total_usd = q_usd(taxable + tax_usd)
 

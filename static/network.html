@@ -561,7 +561,8 @@
         ...outgoing.map(e => e.to)
       ]);
       const totalFlow = [...incoming, ...outgoing].reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
-      const hopVal = (document.getElementById('hopSelect') || {}).value || '2';
+      const rawHop = Number.parseInt((document.getElementById('hopSelect') || {}).value, 10);
+      const hopVal = Number.isFinite(rawHop) && rawHop > 0 && rawHop <= 10 ? rawHop : 2;
 
       const edgeInfo = document.getElementById('edgeInfoContainer');
       edgeInfo.innerHTML = `

@@ -76,8 +76,8 @@ jobs:
           KUBECONFORM_VER="0.6.7"
           KUBECONFORM_URL="https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VER}/kubeconform-linux-amd64.tar.gz"
           CHECKSUMS_URL="https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VER}/CHECKSUMS"
-          curl -fsSL "${KUBECONFORM_URL}" -o /tmp/kubeconform.tar.gz
-          curl -fsSL "${CHECKSUMS_URL}" -o /tmp/CHECKSUMS
+          curl --proto '=https' --tlsv1.2 -fsSL "${KUBECONFORM_URL}" -o /tmp/kubeconform.tar.gz
+          curl --proto '=https' --tlsv1.2 -fsSL "${CHECKSUMS_URL}" -o /tmp/CHECKSUMS
           EXPECTED_SHA=$(grep "kubeconform-linux-amd64.tar.gz" /tmp/CHECKSUMS | awk '{print $1}')
           echo "${EXPECTED_SHA}  /tmp/kubeconform.tar.gz" | sha256sum -c -
           tar -xzf /tmp/kubeconform.tar.gz -C /usr/local/bin kubeconform
@@ -216,7 +216,7 @@ jobs:
       - name: Frontend Dependency Audit, TypeScript Check & JS Syntax Check
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --ignore-scripts
             npm run typecheck
             npm audit --audit-level=high
           fi
@@ -355,8 +355,8 @@ jobs:
       - name: CIS Docker Benchmark Container Lint (Dockle + SHA-256 verification)
         run: |
           DOCKLE_VER="0.4.15"
-          curl -fsSL "https://github.com/goodwithtech/dockle/releases/download/v${DOCKLE_VER}/dockle_${DOCKLE_VER}_Linux-64bit.tar.gz" -o /tmp/dockle.tar.gz
-          curl -fsSL "https://github.com/goodwithtech/dockle/releases/download/v${DOCKLE_VER}/dockle_${DOCKLE_VER}_checksums.txt" -o /tmp/dockle_checksums.txt
+          curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/goodwithtech/dockle/releases/download/v${DOCKLE_VER}/dockle_${DOCKLE_VER}_Linux-64bit.tar.gz" -o /tmp/dockle.tar.gz
+          curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/goodwithtech/dockle/releases/download/v${DOCKLE_VER}/dockle_${DOCKLE_VER}_checksums.txt" -o /tmp/dockle_checksums.txt
           EXPECTED_SHA=$(grep "dockle_${DOCKLE_VER}_Linux-64bit.tar.gz" /tmp/dockle_checksums.txt | awk '{print $1}')
           echo "${EXPECTED_SHA}  /tmp/dockle.tar.gz" | sha256sum -c -
           tar -xzf /tmp/dockle.tar.gz -C /usr/local/bin dockle

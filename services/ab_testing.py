@@ -30,7 +30,10 @@ def validate_experiment_variants(variants: list[Mapping[str, Any]]) -> list[dict
             raise ValueError("Each variant must have a non-empty key (max 50 chars).")
         if key in seen:
             raise ValueError(f"Duplicate variant key '{key}'.")
-        weight = int(item.get("weight", 0))
+        raw_weight = item.get("weight")
+        if isinstance(raw_weight, bool) or not isinstance(raw_weight, int):
+            raise ValueError(f"Variant '{key}' weight must be an integer between 1 and 100.")  # noqa: TRY004
+        weight = raw_weight
         if weight <= 0 or weight > 100:
             raise ValueError(f"Variant '{key}' weight must be between 1 and 100.")
         seen.add(key)
@@ -134,8 +137,8 @@ def compute_experiment_results(
         control_key = ordered_keys[0]
     else:
         control_key = "control"
-    ctrl_exp = stats_map.get(control_key, {}).get("exposures", 0)
-    ctrl_conv = stats_map.get(control_key, {}).get("conversions", 0)
+    ctrl_exp = max(0, int(stats_map.get(control_key, {}).get("exposures", 0)))
+    ctrl_conv = min(ctrl_exp, max(0, int(stats_map.get(control_key, {}).get("conversions", 0))))
     ctrl_rate = (ctrl_conv / ctrl_exp) if ctrl_exp > 0 else 0.0
 
     variant_results: list[dict[str, Any]] = []
@@ -144,8 +147,8 @@ def compute_experiment_results(
 
     for v_key in ordered_keys:
         st = stats_map[v_key]
-        exp_n = int(st["exposures"])
-        conv_n = int(st["conversions"])
+        exp_n = max(0, int(st["exposures"]))
+        conv_n = min(exp_n, max(0, int(st["conversions"])))
         rate = (conv_n / exp_n) if exp_n > 0 else 0.0
         is_control = v_key == control_key
 

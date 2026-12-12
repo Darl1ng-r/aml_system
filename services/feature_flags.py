@@ -10,10 +10,25 @@ from __future__ import annotations
 
 import hashlib
 import time
+import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
 from observability.prometheus import record_feature_flag_evaluation
+
+
+def _normalize_subject_id(value: Any) -> str:
+    """Strips surrounding whitespace and invisible Unicode format/control chars (ZWSP, RLO, BOM)."""
+    raw = str(value or "")
+    cleaned = "".join(ch for ch in raw if unicodedata.category(ch) not in ("Cf", "Cc"))
+    return cleaned.strip()
+
+
+def _attr_value_matches(actual: Any, expected: Any) -> bool:
+    """Strict attribute equality preventing Python's `True == 1` / `False == 0` type confusion."""
+    if isinstance(actual, bool) != isinstance(expected, bool):
+        return False
+    return actual == expected
 
 _CACHE_TTL_SECONDS = 30.0
 _FLAG_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any] | None]] = {}
@@ -100,12 +115,12 @@ def evaluate_flag(
     if not bool(flag.get("enabled", False)):
         return _finish(False, "flag_disabled")
 
-    subj = str(subject_id or "").strip()
-    blocked_users = {str(u).strip() for u in (rules.get("blocked_users") or []) if str(u).strip()}
+    subj = _normalize_subject_id(subject_id)
+    blocked_users = {_normalize_subject_id(u) for u in (rules.get("blocked_users") or []) if _normalize_subject_id(u)}
     if subj and subj in blocked_users:
         return _finish(False, "user_blocked")
 
-    allowed_users = {str(u).strip() for u in (rules.get("allowed_users") or []) if str(u).strip()}
+    allowed_users = {_normalize_subject_id(u) for u in (rules.get("allowed_users") or []) if _normalize_subject_id(u)}
     if subj and subj in allowed_users:
         return _finish(True, "user_override")
 
@@ -118,7 +133,7 @@ def evaluate_flag(
         isinstance(attr_rules, Mapping)
         and attr_rules
         and isinstance(attributes, Mapping)
-        and all(attributes.get(k) == v for k, v in attr_rules.items())
+        and all(k in attributes and _attr_value_matches(attributes[k], v) for k, v in attr_rules.items())
     ):
         return _finish(True, "attribute_match")
 

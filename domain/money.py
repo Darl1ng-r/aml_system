@@ -101,9 +101,9 @@ class FxRateUnavailableError(InvalidMoneyError):
 
 
 def normalize_currency(currency: str | None, default: str = "USD") -> str:
-    """Normalizes an ISO-4217 3-letter currency code."""
+    """Normalizes an ISO-4217 3-letter ASCII currency code."""
     code = (currency or default).strip().upper()
-    if len(code) != 3 or not code.isalpha():
+    if len(code) != 3 or not code.isascii() or not code.isalpha():
         raise InvalidMoneyError(f"Invalid ISO-4217 currency code: {currency!r}")
     return code
 
@@ -143,6 +143,8 @@ def to_decimal(
             stripped = value.strip()
             if not stripped:
                 raise InvalidMoneyError(f"{field_name} cannot be empty")
+            if not stripped.isascii():
+                raise InvalidMoneyError(f"{field_name} must contain only ASCII numeric characters: {value!r}")
             dec = Decimal(stripped)
         elif isinstance(value, float):
             # Convert via str() so Python's shortest round-trip repr avoids binary dust

@@ -269,7 +269,8 @@ async def sso_authorize(
     try:
         discovery = await fetch_oidc_discovery(provider["issuer_url"])
     except Exception:
-        logger.exception("Failed to load IdP OIDC discovery for provider %s", provider_id)
+        safe_pid = sanitize_text(str(provider_id)).replace("\r", "").replace("\n", "")[:64]
+        logger.exception("Failed to load IdP OIDC discovery for provider %s", safe_pid)
         raise HTTPException(status_code=502, detail="Failed to load Identity Provider discovery metadata.")
 
     state = secrets.token_urlsafe(32)
@@ -352,8 +353,9 @@ async def sso_callback(
 ):
     """Completes OIDC PKCE callback with browser state-binding CSRF check and deterministic JIT provisioning."""
     if error:
-        safe_err = sanitize_text(str(error))[:64]
-        logger.warning("OIDC provider %s returned callback error: %s", provider_id, safe_err)
+        safe_err = sanitize_text(str(error)).replace("\r", "").replace("\n", "")[:64]
+        safe_pid = sanitize_text(str(provider_id)).replace("\r", "").replace("\n", "")[:64]
+        logger.warning("OIDC provider %s returned callback error: %s", safe_pid, safe_err)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Identity Provider rejected authentication ({safe_err}).",

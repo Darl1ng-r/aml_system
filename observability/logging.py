@@ -342,7 +342,11 @@ def log_audit_event(
     Emits an immutable audit-grade structured JSON log entry for SIEM compliance ingestion.
     """
     audit_logger = logging.getLogger("aml.audit")
-    msg = f"AUDIT_EVENT [{event_type}] actor={actor_id} action={action} resource={resource_type}:{resource_id}"
+    msg = (
+        f"AUDIT_EVENT [{event_type}] actor={actor_id} action={action} resource={resource_type}:{resource_id}"
+        .replace("\r", "")
+        .replace("\n", "")
+    )
     extra = {
         "audit_event": True,
         "event_type": event_type,

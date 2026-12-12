@@ -38,8 +38,13 @@ tags = ["key", "pem", "critical"]
 [[rules]]
 id = "aml-postgres-dsn-password"
 description = "PostgreSQL Connection URI with Embedded Non-Local Password"
-regex = '''postgres(?:ql)?://[^:\s]+:[^@\s$%]{8,}@(?!localhost\b|127\.0\.0\.1\b|aml-postgres\b|postgres\b)[A-Za-z0-9.\-]+'''
+regex = '''postgres(?:ql)?://[^:\s]+:[^@\s$%]{8,}@[A-Za-z0-9.\-]+'''
 tags = ["database", "credentials", "critical"]
+  [[rules.allowlists]]
+  description = "Allow local development and CI ephemeral Postgres hosts"
+  regexes = [
+    '''@(?:localhost|127\.0\.0\.1|aml-postgres|postgres)(?:[:/\s]|$)''',
+  ]
 
 [[rules]]
 id = "aml-fernet-encryption-key"
