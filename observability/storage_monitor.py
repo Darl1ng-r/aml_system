@@ -141,7 +141,7 @@ async def _sample_postgres_telemetry() -> dict[str, Any]:
                 lag_sec = 0.0
 
             # Also check replica pool directly when physically distinct from primary
-            if lag_sec == 0.0 and _pg.db_replica_pool is not None and _pg.db_replica_pool is not _pg.db_pool:
+            if lag_sec <= 0.0 and _pg.db_replica_pool is not None and _pg.db_replica_pool is not _pg.db_pool:
                 try:
                     async with _pg.db_replica_pool.acquire(timeout=1.5) as rconn:
                         r_standby = await rconn.fetchval("SELECT pg_is_in_recovery();")

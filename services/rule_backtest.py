@@ -115,11 +115,12 @@ def evaluate_rule_on_tx_row(
             return False, ""
 
         # Aggregate-only call path (when caller supplies rolling sum + count)
-        effective_count = (
-            int(sender_24h_count)
-            if sender_24h_count is not None
-            else (2 if sum_24h > amount else 1)
-        )
+        if sender_24h_count is not None:
+            effective_count = int(sender_24h_count)
+        elif sum_24h > amount:
+            effective_count = 2
+        else:
+            effective_count = 1
         if Decimal(0) < amount < threshold and sum_24h >= threshold and effective_count >= min_tx_count:
             return True, f"24h_sum={sum_24h:.2f} >= threshold={threshold:.2f} count={effective_count} >= {min_tx_count}"
         return False, ""
@@ -387,11 +388,12 @@ def _run_backtest_replay_sync(
             })
 
     delta_hits = challenger_hits - champion_hits
-    delta_pct = (
-        round((delta_hits / champion_hits) * 100.0, 2)
-        if champion_hits > 0
-        else (100.0 if challenger_hits > 0 else 0.0)
-    )
+    if champion_hits > 0:
+        delta_pct = round((delta_hits / champion_hits) * 100.0, 2)
+    elif challenger_hits > 0:
+        delta_pct = 100.0
+    else:
+        delta_pct = 0.0
 
     return {
         "rule_name": norm_rule,

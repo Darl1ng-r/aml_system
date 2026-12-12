@@ -111,11 +111,11 @@ def get_trusted_client_ip(request: Request, trusted_networks=None) -> str:
         return peer_ip
 
     # Audit F-19: Concatenate ALL X-Forwarded-For header lines (never just the first) before right-to-left parsing
-    xff_values = (
-        request.headers.getlist("x-forwarded-for")
-        if hasattr(request.headers, "getlist")
-        else ([request.headers.get("x-forwarded-for")] if request.headers.get("x-forwarded-for") else [])
-    )
+    if hasattr(request.headers, "getlist"):
+        xff_values = request.headers.getlist("x-forwarded-for")
+    else:
+        raw_xff = request.headers.get("x-forwarded-for")
+        xff_values = [raw_xff] if raw_xff else []
     forwarded = ", ".join(v for v in xff_values if v)
     if forwarded:
         client_ip = _extract_ip_from_forwarded(forwarded, nets)

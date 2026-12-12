@@ -344,7 +344,7 @@ class RateLimiter:
             raise
         except Exception as e:  # noqa: BLE001
             if enforce_fail_closed:
-                logger.error("Rate limiter fail-closed triggered due to Redis outage: %s", e)
+                logger.exception("Rate limiter fail-closed triggered due to Redis outage")
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail="Rate limiting backend unavailable. Request rejected (fail-closed policy).",

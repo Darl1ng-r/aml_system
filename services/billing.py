@@ -156,6 +156,13 @@ def calculate_proration(
     prorated_new_charge = q_usd(new_price * ratio)
     net_due = q_usd(prorated_new_charge - unused_credit)
 
+    if net_due > Decimal("0.00"):
+        direction = "UPGRADE"
+    elif net_due < Decimal("0.00"):
+        direction = "DOWNGRADE"
+    else:
+        direction = "LATERAL"
+
     return {
         "from_plan": str(old_plan["code"]),
         "to_plan": str(new_plan["code"]),
@@ -165,7 +172,7 @@ def calculate_proration(
         "unused_credit_usd": f"{unused_credit:.2f}",
         "prorated_charge_usd": f"{prorated_new_charge:.2f}",
         "net_immediate_due_usd": f"{net_due:.2f}",
-        "direction": "UPGRADE" if net_due > Decimal("0.00") else ("DOWNGRADE" if net_due < Decimal("0.00") else "LATERAL"),
+        "direction": direction,
     }
 
 

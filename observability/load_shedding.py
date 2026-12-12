@@ -52,6 +52,13 @@ except Exception:  # noqa: BLE001  # pragma: no cover
 
 _in_flight_requests: int = 0
 _shed_total_local: int = 0
+_in_flight_drained_events: list[Any] = []
+
+
+def _notify_in_flight_drained() -> None:
+    if _in_flight_requests <= 0 and _in_flight_drained_events:
+        for ev in list(_in_flight_drained_events):
+            ev.set()
 
 
 def classify_request_priority(path: str, method: str = "GET") -> str:
@@ -204,9 +211,20 @@ async def wait_for_in_flight_drain(timeout: float = 10.0, poll_interval: float =
         return 0
     deadline = time.monotonic() + max(0.0, float(timeout))
     step = max(0.005, float(poll_interval))
-    while _in_flight_requests > 0 and time.monotonic() < deadline:
-        remaining = deadline - time.monotonic()
-        await asyncio.sleep(min(step, max(0.0, remaining)))
+    drained_event = asyncio.Event()
+    _in_flight_drained_events.append(drained_event)
+    try:
+        while _in_flight_requests > 0 and time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                break
+            drained_event.clear()
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(min(step, remaining)):
+                    await drained_event.wait()
+    finally:
+        with contextlib.suppress(ValueError):
+            _in_flight_drained_events.remove(drained_event)
     return _in_flight_requests
 
 
@@ -304,6 +322,7 @@ class AdaptiveLoadSheddingMiddleware:
             await self.app(scope, receive, send)
         finally:
             _in_flight_requests = max(0, _in_flight_requests - 1)
+            _notify_in_flight_drained()
             if HTTP_IN_FLIGHT_GAUGE is not None:
                 try:
                     HTTP_IN_FLIGHT_GAUGE.set(_in_flight_requests)

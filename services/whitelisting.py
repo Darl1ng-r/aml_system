@@ -106,8 +106,8 @@ async def _persist_whitelist_db(
             async with get_async_db_conn(tenant_id=tenant_id) as db_conn:
                 if hasattr(db_conn, "execute"):
                     await db_conn.execute(insert_sql, *params)
-    except Exception as e:
-        logger.error("Whitelist database persistence failed (refusing phantom cache write): %s", e)
+    except Exception:
+        logger.exception("Whitelist database persistence failed (refusing phantom cache write)")
         raise
 
 

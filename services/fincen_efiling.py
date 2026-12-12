@@ -294,7 +294,7 @@ class FinCENEfilingClient:
                 "sandbox": False,
             }
         except CircuitOpenError as exc:
-            logger.error("FinCEN circuit breaker open: %s", exc)
+            logger.exception("FinCEN circuit breaker open")
             raise RuntimeError("FinCEN gateway temporarily unavailable (circuit open).") from exc
         except Exception as e:
             logger.exception("FinCEN HTTP connection failed")

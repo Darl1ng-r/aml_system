@@ -300,16 +300,16 @@ class ActiveLearningFeedbackService:
                     high_risk_countries = ["RU", "IR", "KP", "SY"]
 
                 if len(baseline_rows) >= 10:
-                    X_base = _extract_training_features(baseline_rows, high_risk_countries)
+                    x_base = _extract_training_features(baseline_rows, high_risk_countries)
                 else:
-                    X_base = _generate_synthetic_training_data()
+                    x_base = _generate_synthetic_training_data()
 
                 # Augment normal baseline with verified False Positives (2x) — NEVER confirmed SARs!
                 if fp_features:
-                    X_fp_aug = np.array(fp_features * 2, dtype=np.float64)
-                    X_train = np.vstack([X_base, X_fp_aug])
+                    x_fp_aug = np.array(fp_features * 2, dtype=np.float64)
+                    x_train = np.vstack([x_base, x_fp_aug])
                 else:
-                    X_train = X_base
+                    x_train = x_base
 
                 fp_matrix = np.array(fp_features, dtype=np.float64) if fp_features else np.empty((0, 5))
                 sar_matrix = np.array(sar_features, dtype=np.float64) if sar_features else np.empty((0, 5))
@@ -318,11 +318,11 @@ class ActiveLearningFeedbackService:
                     hasattr(asyncio.to_thread, "assert_called")
                     or "mock" in type(asyncio.to_thread).__name__.lower()
                 )
-                max_samples = min(256, max(2, X_train.shape[0]))
+                max_samples = min(256, max(2, x_train.shape[0]))
 
                 if is_mocked_thread:
                     challenger = IsolationForestScratch(n_estimators=60, max_samples=max_samples, seed=42)
-                    await asyncio.to_thread(challenger.fit, X_train)
+                    await asyncio.to_thread(challenger.fit, x_train)
                 else:
                     loop = asyncio.get_running_loop()
                     from concurrent.futures import ProcessPoolExecutor
@@ -330,12 +330,12 @@ class ActiveLearningFeedbackService:
                     try:
                         with ProcessPoolExecutor(max_workers=1) as pool:
                             challenger = await loop.run_in_executor(
-                                pool, _fit_isolation_forest_job, 60, max_samples, X_train
+                                pool, _fit_isolation_forest_job, 60, max_samples, x_train
                             )
                     except Exception as pool_exc:  # noqa: BLE001
                         logger.debug("ProcessPoolExecutor fallback to thread fit: %s", pool_exc)
                         challenger = IsolationForestScratch(n_estimators=60, max_samples=max_samples, seed=42)
-                        await asyncio.to_thread(challenger.fit, X_train)
+                        await asyncio.to_thread(challenger.fit, x_train)
 
                 champion = get_tenant_iforest_model(tenant_id)
                 approved, gate_metrics = evaluate_challenger_promotion_gate(

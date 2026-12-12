@@ -1,5 +1,7 @@
+import base64
 import hashlib
 import hmac
+import json
 import logging
 import os
 import time
@@ -527,7 +529,7 @@ async def verify_tenant_active(tenant_id: str, *, role: str | None = None) -> No
         raise
     except Exception as exc:
         if settings.is_hardened:
-            logger.error("Tenant lifecycle status lookup failed (fail-closed): %s", exc)
+            logger.exception("Tenant lifecycle status lookup failed (fail-closed)")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Tenant status verification unavailable.",
@@ -629,8 +631,8 @@ async def _verify_token_version(
     except ValueError:
         if settings.is_hardened:
             raise credentials_exception
-    except Exception as db_err:  # noqa: BLE001
-        logger.error(f"Token version verification failed in both Redis and PostgreSQL: {db_err}")
+    except Exception:  # noqa: BLE001
+        logger.exception("Token version verification failed in both Redis and PostgreSQL")
         if settings.is_hardened:
             raise credentials_exception
 
@@ -694,13 +696,15 @@ async def _verify_supabase_user(resolved_token: str, credentials_exception: HTTP
             # (fixes F-09: previously comparing freshly fetched DB token_version to itself was a no-op).
             token_iat: int | None = None
             try:
-                unverified_claims = jwt.decode(
-                    resolved_token,
-                    options={"verify_signature": False, "verify_exp": False, "verify_aud": False},
-                )
-                raw_iat = unverified_claims.get("iat")
-                if isinstance(raw_iat, (int, float)):
-                    token_iat = int(raw_iat)
+                # Token authenticity was already verified remotely via Supabase `/auth/v1/user` (HTTP 200 above).
+                # Parse the base64url JWT payload segment strictly to read `iat` for `sessions_revoked_before` enforcement.
+                jwt_parts = resolved_token.split(".")
+                if len(jwt_parts) == 3:
+                    padded = jwt_parts[1] + "=" * (-len(jwt_parts[1]) % 4)
+                    payload_claims = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+                    raw_iat = payload_claims.get("iat") if isinstance(payload_claims, dict) else None
+                    if isinstance(raw_iat, (int, float)):
+                        token_iat = int(raw_iat)
             except Exception:  # noqa: BLE001
                 token_iat = None
             try:
@@ -726,7 +730,7 @@ async def _verify_supabase_user(resolved_token: str, credentials_exception: HTTP
                 raise
             except Exception as sb_db_err:
                 if settings.is_hardened:
-                    logger.error("Supabase DB revocation check failed (fail-closed): %s", sb_db_err)
+                    logger.exception("Supabase DB revocation check failed (fail-closed)")
                     raise credentials_exception from sb_db_err
                 logger.debug("Optional Supabase DB user lookup skipped: %s", sb_db_err)
         await verify_tenant_active(str(tenant_id), role=str(role))

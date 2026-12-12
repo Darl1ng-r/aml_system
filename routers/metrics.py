@@ -395,7 +395,9 @@ def _is_ws_origin_allowed(websocket: WebSocket) -> bool:
     raw_host = headers.get("host") if headers is not None else None
     host = raw_host.strip().lower() if isinstance(raw_host, str) else ""
     if host:
-        allowed_self = (f"https://{host}",) if settings.is_hardened else (f"http://{host}", f"https://{host}")
+        ws_scheme = str(getattr(getattr(websocket, "url", None), "scheme", "") or "").lower()
+        dev_scheme = "https" if ws_scheme == "wss" else "http"
+        allowed_self = (f"https://{host}",) if settings.is_hardened else (f"{dev_scheme}://{host}", f"https://{host}")
         if origin in allowed_self:
             return True
 

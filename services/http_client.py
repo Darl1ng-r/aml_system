@@ -568,7 +568,7 @@ def get_circuit_breakers_snapshot() -> dict[str, Any]:
     """Summarizes active outbound circuit breakers for health/system telemetry."""
     open_targets: list[dict[str, Any]] = []
     half_open_targets: list[dict[str, Any]] = []
-    for cb in list(_breakers.values()):
+    for cb in _breakers.copy().values():
         snap = cb.snapshot()
         if snap["state"] == "open":
             open_targets.append(snap)

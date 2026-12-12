@@ -203,10 +203,7 @@ def resolve_ubo_ownership_tree_pure(
     corp_set: set[str] = set()
     leaf_set: set[str] = set()
     for node in sorted(visited_nodes):
-        if node == target_key:
-            corp_nodes.append(node)
-            corp_set.add(node)
-        elif entity_types.get(node) == "PERSON" or not parents_by_child.get(node):
+        if node != target_key and (entity_types.get(node) == "PERSON" or not parents_by_child.get(node)):
             leaf_set.add(node)
         else:
             corp_nodes.append(node)

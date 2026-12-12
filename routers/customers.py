@@ -206,12 +206,19 @@ def _calculate_customer_risk_factors(
         pep_risk = 0.05
 
     adverse_media_risk = 0.80 if has_media_alert else 0.05
-    geo_risk = 0.85 if high_risk_bic else (round(min(0.75, risk_score * 0.55), 2) if risk_score >= 0.70 else 0.15)
-    vel_risk = (
-        min(1.0, tx_count * 0.08)
-        if tx_count > 0
-        else (round(min(0.80, risk_score * 0.70), 2) if risk_score >= 0.70 else 0.0)
-    )
+    if high_risk_bic:
+        geo_risk = 0.85
+    elif risk_score >= 0.70:
+        geo_risk = round(min(0.75, risk_score * 0.55), 2)
+    else:
+        geo_risk = 0.15
+
+    if tx_count > 0:
+        vel_risk = min(1.0, tx_count * 0.08)
+    elif risk_score >= 0.70:
+        vel_risk = round(min(0.80, risk_score * 0.70), 2)
+    else:
+        vel_risk = 0.0
 
     return {
         "jurisdiction_risk": geo_risk,
@@ -266,19 +273,23 @@ async def get_customer_dossier(
     display_owner = owner_name if not is_auditor else f"{owner_name[:2]}*** {owner_name.split()[-1][:1]}***"
 
     tier_rank = {"LOW": 0, "STANDARD": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
-    derived_tier = (
-        "CRITICAL"
-        if risk_score >= 0.85
-        else ("HIGH" if risk_score >= 0.70 else ("MEDIUM" if risk_score >= 0.40 else "LOW"))
-    )
+    if risk_score >= 0.85:
+        derived_tier = "CRITICAL"
+    elif risk_score >= 0.70:
+        derived_tier = "HIGH"
+    elif risk_score >= 0.40:
+        derived_tier = "MEDIUM"
+    else:
+        derived_tier = "LOW"
     stored_tier = str(acc["risk_category"] or "").upper()
     risk_tier = stored_tier if tier_rank.get(stored_tier, -1) >= tier_rank[derived_tier] else derived_tier
     screened_ts = acc.get("last_rescreened_at") if hasattr(acc, "get") else None
-    updated_at_iso = (
-        screened_ts.isoformat()
-        if screened_ts
-        else (acc["created_at"].isoformat() if acc["created_at"] else None)
-    )
+    if screened_ts:
+        updated_at_iso = screened_ts.isoformat()
+    elif acc["created_at"]:
+        updated_at_iso = acc["created_at"].isoformat()
+    else:
+        updated_at_iso = None
 
     return {
         "id": str(acc["id"]),

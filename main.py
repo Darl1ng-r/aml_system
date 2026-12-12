@@ -379,107 +379,114 @@ async def lifespan(app_instance: FastAPI):
             name="storage-observability-monitor",
         )
 
-    yield
-
-    # 1. Immediately flip /health/ready & /health/region -> 503 {"status": "draining"} while keeping
-    # /health/live -> 200 so ingress/Service endpoints deregister this pod cleanly before resources close.
-    health.mark_server_draining()
-    logger.info("Server entering graceful drain mode (/health/ready -> 503).")
-
-    # 2. Gracefully close active WebSocket streams (1001 Going Away) so clients reconnect to healthy pods.
     try:
-        from routers.metrics import ws_manager
+        yield
+    finally:
+        # 1. Immediately flip /health/ready & /health/region -> 503 {"status": "draining"} while keeping
+        # /health/live -> 200 so ingress/Service endpoints deregister this pod cleanly before resources close.
+        health.mark_server_draining()
+        logger.info("Server entering graceful drain mode (/health/ready -> 503).")
 
-        closed_ws = await ws_manager.close_all_connections(code=1001, reason="Server shutting down")
-        if closed_ws:
-            logger.info("Closed %d active WebSocket connection(s) with code 1001.", closed_ws)
-    except Exception as e:  # noqa: BLE001
-        logger.debug("WebSocket graceful close warning: %s", e)
-
-    # 3. Wait for active in-flight HTTP requests to complete before tearing down compute & DB pools.
-    try:
-        from observability.load_shedding import wait_for_in_flight_drain
-
-        drain_timeout = (
-            0.25
-            if os.getenv("PYTEST_CURRENT_TEST")
-            else float(getattr(settings, "shutdown_drain_timeout_seconds", 10.0))
-        )
-        remaining_reqs = await wait_for_in_flight_drain(timeout=drain_timeout)
-        if remaining_reqs > 0:
-            logger.warning(
-                "HTTP in-flight drain timed out after %.1fs with %d request(s) still active.",
-                drain_timeout,
-                remaining_reqs,
-            )
-    except Exception as e:  # noqa: BLE001
-        logger.debug("HTTP in-flight drain warning: %s", e)
-
-    # 4. Stop Event-Loop Lag Watchdog, Storage Monitor & compute bulkhead executors cleanly
-    if _storage_monitor_task is not None and not _storage_monitor_task.done():
-        _storage_monitor_task.cancel()
+        # 2. Gracefully close active WebSocket streams (1001 Going Away) so clients reconnect to healthy pods.
         try:
-            await _storage_monitor_task
-        except asyncio.CancelledError:
-            pass
+            from routers.metrics import ws_manager
+
+            closed_ws = await ws_manager.close_all_connections(code=1001, reason="Server shutting down")
+            if closed_ws:
+                logger.info("Closed %d active WebSocket connection(s) with code 1001.", closed_ws)
         except Exception as e:  # noqa: BLE001
-            logger.debug("Storage monitor stop warning: %s", e)
-    try:
-        await event_loop_monitor.stop()
-    except Exception as e:  # noqa: BLE001
-        logger.debug("Event-loop monitor stop warning: %s", e)
-    try:
-        from services.compute_executor import shutdown_compute_executors
-        shutdown_compute_executors(wait=False)
-    except Exception as e:  # noqa: BLE001
-        logger.debug("Compute executor shutdown warning: %s", e)
+            logger.debug("WebSocket graceful close warning: %s", e)
 
-    # Shutdown Outbox Relay Engine gracefully
-    if _outbox_relay_task:
-        logger.info("Signaling Outbox Relay Engine shutdown...")
-        _outbox_shutdown_event.set()
+        # 3. Wait for active in-flight HTTP requests to complete before tearing down compute & DB pools.
         try:
-            await asyncio.wait_for(_outbox_relay_task, timeout=5.0)
-            logger.info("Outbox Relay Engine stopped gracefully.")
-        except (TimeoutError, asyncio.CancelledError):
-            logger.warning("Outbox Relay shutdown timed out (5s); cancelling task.")
-            _outbox_relay_task.cancel()
+            from observability.load_shedding import wait_for_in_flight_drain
+
+            drain_timeout = (
+                0.25
+                if os.getenv("PYTEST_CURRENT_TEST")
+                else float(getattr(settings, "shutdown_drain_timeout_seconds", 10.0))
+            )
+            remaining_reqs = await wait_for_in_flight_drain(timeout=drain_timeout)
+            if remaining_reqs > 0:
+                logger.warning(
+                    "HTTP in-flight drain timed out after %.1fs with %d request(s) still active.",
+                    drain_timeout,
+                    remaining_reqs,
+                )
+        except Exception as e:  # noqa: BLE001
+            logger.debug("HTTP in-flight drain warning: %s", e)
+
+        # 4. Stop Event-Loop Lag Watchdog, Storage Monitor & compute bulkhead executors cleanly
+        if _storage_monitor_task is not None and not _storage_monitor_task.done():
+            _storage_monitor_task.cancel()
             try:
-                await _outbox_relay_task
+                await _storage_monitor_task
             except asyncio.CancelledError:
-                pass
+                cur_task = asyncio.current_task()
+                if cur_task is not None and cur_task.cancelling():
+                    raise
             except Exception as e:  # noqa: BLE001
-                logger.debug("Outbox Relay cancel warning: %s", e)
-        _outbox_relay_task = None
+                logger.debug("Storage monitor stop warning: %s", e)
+        try:
+            await event_loop_monitor.stop()
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Event-loop monitor stop warning: %s", e)
+        try:
+            from services.compute_executor import shutdown_compute_executors
+            shutdown_compute_executors(wait=False)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Compute executor shutdown warning: %s", e)
 
-    # Cancel Vault background secret renewal loop cleanly to prevent leaked tasks
-    try:
-        from services.vault_loader import VaultSecretsLoader
-        renewal_task = getattr(VaultSecretsLoader, "_renewal_task", None)
-        if renewal_task and not renewal_task.done():
-            renewal_task.cancel()
+        # Shutdown Outbox Relay Engine gracefully
+        if _outbox_relay_task:
+            logger.info("Signaling Outbox Relay Engine shutdown...")
+            _outbox_shutdown_event.set()
             try:
-                await renewal_task
-            except asyncio.CancelledError:
-                pass
-            except Exception as e:  # noqa: BLE001
-                logger.debug("Vault renewal task cancel warning: %s", e)
-            VaultSecretsLoader._renewal_task = None
-    except Exception as e:  # noqa: BLE001
-        logger.debug("Vault renewal cleanup warning: %s", e)
+                await asyncio.wait_for(_outbox_relay_task, timeout=5.0)
+                logger.info("Outbox Relay Engine stopped gracefully.")
+            except (TimeoutError, asyncio.CancelledError):
+                logger.warning("Outbox Relay shutdown timed out (5s); cancelling task.")
+                _outbox_relay_task.cancel()
+                try:
+                    await _outbox_relay_task
+                except asyncio.CancelledError:
+                    cur_task = asyncio.current_task()
+                    if cur_task is not None and cur_task.cancelling():
+                        raise
+                except Exception as e:  # noqa: BLE001
+                    logger.debug("Outbox Relay cancel warning: %s", e)
+            _outbox_relay_task = None
 
-    # 5. Drain detached `queue_audit_event()` tasks BEFORE closing DB pools (Audit H10 — zero lost WORM logs)
-    try:
-        from services.audit import drain_pending_audit_events
+        # Cancel Vault background secret renewal loop cleanly to prevent leaked tasks
+        try:
+            from services.vault_loader import VaultSecretsLoader
+            renewal_task = getattr(VaultSecretsLoader, "_renewal_task", None)
+            if renewal_task and not renewal_task.done():
+                renewal_task.cancel()
+                try:
+                    await renewal_task
+                except asyncio.CancelledError:
+                    cur_task = asyncio.current_task()
+                    if cur_task is not None and cur_task.cancelling():
+                        raise
+                except Exception as e:  # noqa: BLE001
+                    logger.debug("Vault renewal task cancel warning: %s", e)
+                VaultSecretsLoader._renewal_task = None
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Vault renewal cleanup warning: %s", e)
 
-        audit_timeout = float(getattr(settings, "audit_shutdown_drain_timeout_seconds", 5.0))
-        audit_stats = await drain_pending_audit_events(timeout=audit_timeout)
-        if audit_stats["drained"] or audit_stats["timed_out"] or audit_stats["errors"]:
-            logger.info("Detached audit shutdown drain summary: %s", audit_stats)
-    except Exception as e:  # noqa: BLE001
-        logger.debug("Detached audit drain warning: %s", e)
+        # 5. Drain detached `queue_audit_event()` tasks BEFORE closing DB pools (Audit H10 — zero lost WORM logs)
+        try:
+            from services.audit import drain_pending_audit_events
 
-    await shutdown_db_clients()
+            audit_timeout = float(getattr(settings, "audit_shutdown_drain_timeout_seconds", 5.0))
+            audit_stats = await drain_pending_audit_events(timeout=audit_timeout)
+            if audit_stats["drained"] or audit_stats["timed_out"] or audit_stats["errors"]:
+                logger.info("Detached audit shutdown drain summary: %s", audit_stats)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Detached audit drain warning: %s", e)
+
+        await shutdown_db_clients()
 
 
 is_hardened_env = getattr(settings, "is_hardened", settings.is_production)
@@ -712,7 +719,7 @@ def _load_asset_manifest() -> dict:
             data = json.load(fh)
         _ASSET_MANIFEST_CACHE["mtime"] = mtime
         _ASSET_MANIFEST_CACHE["data"] = data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+    except (OSError, TypeError, ValueError) as exc:
         logger.warning(f"Failed to load frontend asset manifest {_ASSET_MANIFEST_PATH}: {exc}")
         return {}
     return _ASSET_MANIFEST_CACHE["data"]

@@ -143,9 +143,9 @@ def get_redis_client():
             _redis_client = redis.Redis(**kwargs)
             _redis_client.ping()
             logger.info("Redis connection established.")
-        except Exception as e:
+        except Exception:
             _redis_client = None
-            logger.error("Failed to connect to Redis: %s", e)
+            logger.exception("Failed to connect to Redis")
             raise
     return _redis_client
 
@@ -183,7 +183,7 @@ async def get_async_redis_client():
                 sentinel_kwargs: dict = {"socket_timeout": 1.0, "socket_connect_timeout": 1.0, **tls_kwargs}
                 if pwd:
                     sentinel_kwargs["password"] = pwd
-                sentinel = Sentinel(
+                sentinel_client = Sentinel(
                     sentinel_nodes,
                     sentinel_kwargs=sentinel_kwargs,
                     decode_responses=True,
@@ -194,7 +194,7 @@ async def get_async_redis_client():
                     **({"password": pwd} if pwd else {}),
                     **tls_kwargs,
                 )
-                _async_redis_client = sentinel.master_for(master_name)
+                _async_redis_client = sentinel_client.master_for(master_name)
                 await _async_redis_client.ping()
                 _async_redis_loop = current_loop
                 logger.info(
@@ -220,10 +220,10 @@ async def get_async_redis_client():
                 await _async_redis_client.ping()
                 _async_redis_loop = current_loop
                 logger.info("Async Redis connection established.")
-        except Exception as e:
+        except Exception:
             _async_redis_client = None
             _async_redis_loop = None
-            logger.error("Failed to connect to Async Redis: %s", e)
+            logger.exception("Failed to connect to Async Redis")
             raise
     return _async_redis_client
 

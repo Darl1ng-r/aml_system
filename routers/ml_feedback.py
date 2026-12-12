@@ -157,7 +157,7 @@ async def get_alert_explainability(
         if raw_payload:
             try:
                 parsed = json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
-            except (json.JSONDecodeError, TypeError, ValueError):
+            except (TypeError, ValueError):
                 parsed = {}
 
         score = float(row["ai_risk_score"] or 0.75)
@@ -193,7 +193,7 @@ def _load_model_report_artifact() -> dict:
     try:
         with open(report_path, "r", encoding="utf-8") as fh:
             return json.load(fh)
-    except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
+    except (OSError, TypeError, ValueError) as e:
         logger.warning("Could not read models/model_report.json: %s", e)
         return {}
 

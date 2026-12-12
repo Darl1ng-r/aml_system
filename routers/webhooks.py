@@ -375,7 +375,7 @@ async def replay_webhook_delivery(
         if isinstance(raw_payload, str):
             try:
                 envelope = json.loads(raw_payload)
-            except (json.JSONDecodeError, TypeError, ValueError):
+            except (TypeError, ValueError):
                 envelope = {"event_type": row["event_type"], "data": {}}
         elif isinstance(raw_payload, dict):
             envelope = dict(raw_payload)

@@ -68,7 +68,7 @@ class VaultClient:
                 from config import settings as _cfg
 
                 if getattr(_cfg, "is_hardened", _cfg.is_production) or getattr(_cfg, "strict_mtls", False):
-                    logger.error("VaultClient: mandatory custom TLS/mTLS context failed (fail-closed): %s", exc)
+                    logger.exception("VaultClient: mandatory custom TLS/mTLS context failed (fail-closed)")
                     raise
                 logger.warning("VaultClient: could not load custom TLS context (%s); using system trust store.", exc)
 

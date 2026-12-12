@@ -178,7 +178,7 @@ async def try_reserve_db_idempotency(
                 if isinstance(body, str):
                     try:
                         body = json.loads(body)
-                    except (json.JSONDecodeError, TypeError, ValueError):
+                    except (TypeError, ValueError):
                         body = {}
                 return "COMPLETED", {
                     "status": "COMPLETED",

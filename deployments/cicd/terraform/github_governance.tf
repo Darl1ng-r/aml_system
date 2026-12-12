@@ -81,7 +81,6 @@ provider "github" {
 # 1. Repository Security Features (Secret Scanning, Push Protection, Dependabot Alerts)
 resource "github_repository" "aml_system" {
   name                        = var.repository_name
-  vulnerability_alerts        = true
   delete_branch_on_merge      = true
   allow_squash_merge          = true
   allow_merge_commit          = false

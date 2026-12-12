@@ -135,7 +135,7 @@ def clear_auth_cookies(response: Response):
         samesite="strict",
         secure=is_secure,
     )
-    # TODO: Remove legacy path="/" refresh_token clear once max legacy cookie TTL (refresh_token_expire_days) has elapsed.
+    # Legacy compatibility: also clear path="/" refresh_token cookie from pre-hardening sessions.
     response.delete_cookie(
         key="refresh_token",
         path="/",
@@ -1391,7 +1391,7 @@ async def refresh_access_token(
             except Exception as sess_err:
                 if getattr(settings, "is_hardened", settings.is_production):
                     clear_auth_cookies(response)
-                    logger.error("Session activity verification failed in hardened mode (fail-closed): %s", sess_err)
+                    logger.exception("Session activity verification failed in hardened mode (fail-closed)")
                     raise credentials_exception from sess_err
                 logger.debug("Session activity touch skipped (non-fatal for legacy/mock session): %s", sess_err)
 
@@ -1830,7 +1830,7 @@ async def mfa_setup(
         raise
     except Exception as db_err:  # noqa: BLE001
         if getattr(settings, "is_hardened", settings.is_production):
-            logger.error("MFA existing-state check failed (fail-closed): %s", db_err)
+            logger.exception("MFA existing-state check failed (fail-closed)")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Unable to verify existing MFA enrollment state; please retry.",
@@ -2395,13 +2395,13 @@ async def request_password_reset(
     user_row = await find_user_for_password_reset_repo(identifier=clean_id)
     if not user_row:
         # Constant-time dummy work to narrow timing side-channels
-        hashlib.pbkdf2_hmac("sha256", clean_id.encode("utf-8"), b"reset-timing-pad", 20_000)
+        hashlib.pbkdf2_hmac("sha256", clean_id.encode("utf-8"), secrets.token_bytes(16), 100_000)
         return {"detail": uniform_msg}
 
     raw_email = str(user_row.get("email") or "").strip()
     if not raw_email or "@" not in raw_email:
         # Never fabricate an external `@aml.com` recipient when email is absent (Audit H9)
-        hashlib.pbkdf2_hmac("sha256", clean_id.encode("utf-8"), b"reset-timing-pad", 20_000)
+        hashlib.pbkdf2_hmac("sha256", clean_id.encode("utf-8"), secrets.token_bytes(16), 100_000)
         logger.info("Password reset suppressed for user without registered email address.")
         return {"detail": uniform_msg}
 

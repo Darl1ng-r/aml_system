@@ -169,6 +169,7 @@ def upload_archive_to_s3_worm(
     retention_days: int = DEFAULT_RETENTION_DAYS,
     endpoint_url: str | None = None,
     region_name: str | None = None,
+    expected_bucket_owner: str | None = None,
 ) -> list[str]:
     """Uploads archive + manifest to S3 with Object Lock COMPLIANCE retention."""
     import boto3
@@ -183,6 +184,7 @@ def upload_archive_to_s3_worm(
     retain_until = datetime.now(UTC) + timedelta(days=max(DEFAULT_RETENTION_DAYS, int(retention_days)))
     uploaded_keys: list[str] = []
     clean_prefix = prefix.strip("/")
+    owner_account_id = (expected_bucket_owner or os.getenv("AUDIT_ARCHIVE_S3_EXPECTED_BUCKET_OWNER") or "").strip()
 
     for file_path, content_type in (
         (archive_path, "application/gzip"),
@@ -190,15 +192,19 @@ def upload_archive_to_s3_worm(
     ):
         key = f"{clean_prefix}/{file_path.name}" if clean_prefix else file_path.name
         with file_path.open("rb") as fh:
-            s3.put_object(
-                Bucket=bucket,
-                Key=key,
-                Body=fh.read(),
-                ContentType=content_type,
-                ObjectLockMode="COMPLIANCE",
-                ObjectLockRetainUntilDate=retain_until,
-                ServerSideEncryption="aws:kms",
-            )
+            put_kwargs: dict[str, Any] = {
+                "Bucket": bucket,
+                "Key": key,
+                "Body": fh.read(),
+                "ContentType": content_type,
+                "ObjectLockMode": "COMPLIANCE",
+                "ObjectLockRetainUntilDate": retain_until,
+                "ServerSideEncryption": "aws:kms",
+            }
+            if owner_account_id:
+                s3.put_object(**put_kwargs, ExpectedBucketOwner=owner_account_id)
+            else:
+                s3.put_object(**put_kwargs)
         uploaded_keys.append(key)
     return uploaded_keys
 
@@ -280,6 +286,7 @@ async def _run_export(args: argparse.Namespace) -> int:
                     retention_days=retention_days,
                     endpoint_url=os.getenv("EVIDENCE_S3_ENDPOINT") or None,
                     region_name=os.getenv("EVIDENCE_S3_REGION") or None,
+                    expected_bucket_owner=args.s3_expected_bucket_owner or None,
                 )
                 entry["s3_keys"] = keys
 
@@ -308,6 +315,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", default="./audit_archives", help="Local output directory for .ndjson.gz and .manifest.json.")
     parser.add_argument("--s3-bucket", default="", help="Optional S3 bucket with Object Lock enabled for COMPLIANCE archival.")
     parser.add_argument("--s3-prefix", default="audit-archives", help="S3 key prefix for uploaded audit archives.")
+    parser.add_argument(
+        "--s3-expected-bucket-owner",
+        default=os.getenv("AUDIT_ARCHIVE_S3_EXPECTED_BUCKET_OWNER", ""),
+        help="Optional AWS Account ID passed as ExpectedBucketOwner for S3 uploads.",
+    )
     parser.add_argument("--execute", action="store_true", help="Actually export archives (omit for safe --dry-run).")
     parser.add_argument("--detach-verified", action="store_true", help="Detach partition CONCURRENTLY only after verified SHA-256 export.")
     args = parser.parse_args(argv)

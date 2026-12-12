@@ -121,7 +121,7 @@ def _decode_envelope(raw: Any) -> tuple[bool, bool, Any, float, float]:
     text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
     try:
         parsed = json.loads(text)
-    except (json.JSONDecodeError, TypeError, ValueError):
+    except (TypeError, ValueError):
         return False, False, None, 0.0, 0.0
 
     if isinstance(parsed, dict) and parsed.get("__sentinel__") == NEGATIVE_SENTINEL:

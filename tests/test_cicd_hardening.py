@@ -41,8 +41,8 @@ TPL_GH = ROOT / "deployments" / "cicd" / "templates" / "github"
 def test_sec12_all_workflows_valid_yaml_zero_cost_defaults_and_40char_sha_pinned():
     active_wf_dir = ROOT / ".github" / "workflows"
     tpl_wf_dir = TPL_GH / "workflows"
-    assert {"ci.yml", "load-and-chaos.yml"} == {p.name for p in active_wf_dir.glob("*.yml")}
-    assert {"codeql.yml", "dast.yml", "security-scheduled.yml"} == {p.name for p in tpl_wf_dir.glob("*.yml")}
+    assert {p.name for p in active_wf_dir.glob("*.yml")} == {"ci.yml", "load-and-chaos.yml"}
+    assert {p.name for p in tpl_wf_dir.glob("*.yml")} == {"codeql.yml", "dast.yml", "security-scheduled.yml"}
 
     ok, violations = audit_workflow_supply_chain([active_wf_dir, tpl_wf_dir])
     assert ok, f"Workflow supply-chain violations found: {violations}"

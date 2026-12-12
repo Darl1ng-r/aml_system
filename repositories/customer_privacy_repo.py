@@ -314,7 +314,12 @@ async def onboard_individual_account_repo(
 
         from services.encryption import encrypt_pii
 
-        dob_iso = dob_val.isoformat() if dob_val is not None and hasattr(dob_val, "isoformat") else (str(dob_val) if dob_val else None)
+        if dob_val is not None and hasattr(dob_val, "isoformat"):
+            dob_iso = dob_val.isoformat()
+        elif dob_val:
+            dob_iso = str(dob_val)
+        else:
+            dob_iso = None
         dob_enc = (
             encrypt_pii(dob_iso, tenant_id=str(authorized_tenant_id), aad=f"{authorized_tenant_id}:accounts:date_of_birth")
             if dob_iso

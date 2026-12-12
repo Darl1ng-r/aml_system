@@ -72,9 +72,9 @@ def get_neo4j_driver():
             norm_uri, kwargs = _normalize_neo4j_uri_and_kwargs(uri, user, pw)
             _driver = GraphDatabase.driver(norm_uri, **kwargs)
             logger.info("Neo4j driver initialized successfully.")
-        except Exception as e:
+        except Exception:
             _driver = None
-            logger.error("Failed to create Neo4j driver: %s", e)
+            logger.exception("Failed to create Neo4j driver")
             raise
     return _driver
 
@@ -95,9 +95,9 @@ async def get_async_neo4j_driver():
             norm_uri, kwargs = _normalize_neo4j_uri_and_kwargs(uri, user, pw)
             _async_driver = AsyncGraphDatabase.driver(norm_uri, **kwargs)
             logger.info("Async Neo4j driver initialized successfully.")
-        except Exception as e:
+        except Exception:
             _async_driver = None
-            logger.error("Failed to create Async Neo4j driver: %s", e)
+            logger.exception("Failed to create Async Neo4j driver")
             raise
     return _async_driver
 

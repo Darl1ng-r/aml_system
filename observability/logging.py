@@ -51,8 +51,8 @@ SENSITIVE_KEY_PATTERNS = {
     "x_vault_token", "vault_token", "splunk_token", "ticket", "ws_ticket",
     "mfa_ticket", "sso_state",
 }
-BEARER_TOKEN_REGEX = re.compile(r"((?:Bearer|Splunk)\s+)[-A-Za-z0-9_.+/=]+", re.IGNORECASE)
-BASIC_AUTH_REGEX = re.compile(r"(Basic\s+)[A-Za-z0-9+/=]{6,}", re.IGNORECASE)
+BEARER_TOKEN_REGEX = re.compile(r"((?:Bearer|Splunk)\s+)[-A-Z0-9_.+/=]+", re.IGNORECASE)
+BASIC_AUTH_REGEX = re.compile(r"(Basic\s+)[A-Z0-9+/=]{6,}", re.IGNORECASE)
 JWT_TOKEN_REGEX = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
 APP_TOKEN_REGEX = re.compile(
     r"\b(?:rfi|aud)_[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{8,}\b"

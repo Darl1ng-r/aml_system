@@ -157,8 +157,8 @@ async def scan_bytes_for_malware(
                 await writer.wait_closed()
             except Exception as close_exc:  # noqa: BLE001
                 logger.debug("ClamAV writer close ignored: %s", close_exc)
-    except Exception as exc:  # noqa: BLE001
-        logger.error("ClamAV scan connection failed (%s:%s): %s", host, port, exc)
+    except Exception:  # noqa: BLE001
+        logger.exception("ClamAV scan connection failed (%s:%s)", host, port)
         if is_hardened:
             record_malware_scan("error", "clamav_unavailable_fail_closed")
             return False, "SCAN_UNAVAILABLE_FAIL_CLOSED"

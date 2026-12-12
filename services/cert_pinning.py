@@ -85,7 +85,7 @@ def parse_pin_config(raw_json: str | None) -> dict[str, tuple[str, ...]]:
         return {}
     try:
         parsed = json.loads(text)
-    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+    except (TypeError, ValueError) as exc:
         logger.warning("Invalid OUTBOUND_CERT_PINS_JSON ignored: %s", exc)
         return {}
     if not isinstance(parsed, dict):

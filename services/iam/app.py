@@ -122,42 +122,43 @@ async def iam_lifespan(app: FastAPI):
         if not allow_offline:
             raise
 
-    yield
-
-    mark_iam_draining()
-    logger.info("IAM Microservice entering graceful drain mode (/health/ready -> 503)...")
     try:
-        from services.audit import drain_pending_audit_events
-
-        audit_stats = await drain_pending_audit_events(
-            timeout=float(getattr(settings, "audit_shutdown_drain_timeout_seconds", 5.0))
-        )
-        if audit_stats["drained"] or audit_stats["timed_out"]:
-            logger.info("IAM detached audit drain completed: %s", audit_stats)
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("IAM audit drain skipped: %s", exc)
-    for closer in (close_http_client, close_db_pool, close_redis_client):
+        yield
+    finally:
+        mark_iam_draining()
+        logger.info("IAM Microservice entering graceful drain mode (/health/ready -> 503)...")
         try:
-            await closer()
+            from services.audit import drain_pending_audit_events
+
+            audit_stats = await drain_pending_audit_events(
+                timeout=float(getattr(settings, "audit_shutdown_drain_timeout_seconds", 5.0))
+            )
+            if audit_stats["drained"] or audit_stats["timed_out"]:
+                logger.info("IAM detached audit drain completed: %s", audit_stats)
         except Exception as exc:  # noqa: BLE001
-            logger.debug("IAM shutdown closer %s failed: %s", getattr(closer, "__name__", closer), exc)
-    try:
-        from services.vault_loader import VaultSecretsLoader
-        await VaultSecretsLoader.shutdown()
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("IAM VaultSecretsLoader shutdown skipped: %s", exc)
-    try:
-        from observability.tracing import shutdown_tracer
+            logger.debug("IAM audit drain skipped: %s", exc)
+        for closer in (close_http_client, close_db_pool, close_redis_client):
+            try:
+                await closer()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("IAM shutdown closer %s failed: %s", getattr(closer, "__name__", closer), exc)
+        try:
+            from services.vault_loader import VaultSecretsLoader
+            await VaultSecretsLoader.shutdown()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("IAM VaultSecretsLoader shutdown skipped: %s", exc)
+        try:
+            from observability.tracing import shutdown_tracer
 
-        shutdown_tracer()
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("IAM tracer shutdown skipped: %s", exc)
-    try:
-        from observability.error_tracking import flush_error_tracking
+            shutdown_tracer()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("IAM tracer shutdown skipped: %s", exc)
+        try:
+            from observability.error_tracking import flush_error_tracking
 
-        flush_error_tracking()
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("IAM Sentry flush skipped: %s", exc)
+            flush_error_tracking()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("IAM Sentry flush skipped: %s", exc)
 
 
 _is_hardened = getattr(settings, "is_hardened", settings.is_production)

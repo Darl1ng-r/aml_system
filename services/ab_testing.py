@@ -128,7 +128,12 @@ def compute_experiment_results(
             stats_map[v_key]["conversions"] = count_val
             stats_map[v_key]["metric_sum"] = float(row.get("metric_sum") or 0.0)
 
-    control_key = "control" if "control" in stats_map else (ordered_keys[0] if ordered_keys else "control")
+    if "control" in stats_map:
+        control_key = "control"
+    elif ordered_keys:
+        control_key = ordered_keys[0]
+    else:
+        control_key = "control"
     ctrl_exp = stats_map.get(control_key, {}).get("exposures", 0)
     ctrl_conv = stats_map.get(control_key, {}).get("conversions", 0)
     ctrl_rate = (ctrl_conv / ctrl_exp) if ctrl_exp > 0 else 0.0
@@ -148,7 +153,12 @@ def compute_experiment_results(
             z_score, p_value, uplift_pct, is_sig = 0.0, 1.0, 0.0, False
         else:
             z_score, p_value = _two_proportion_z_test(ctrl_conv, ctrl_exp, conv_n, exp_n)
-            uplift_pct = ((rate - ctrl_rate) / ctrl_rate * 100.0) if ctrl_rate > 0 else (rate * 100.0 if rate > 0 else 0.0)
+            if ctrl_rate > 0:
+                uplift_pct = (rate - ctrl_rate) / ctrl_rate * 100.0
+            elif rate > 0:
+                uplift_pct = rate * 100.0
+            else:
+                uplift_pct = 0.0
             is_sig = (
                 p_value < 0.05
                 and exp_n >= min_sample_per_variant

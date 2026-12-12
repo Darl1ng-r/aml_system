@@ -48,13 +48,24 @@ _SCHEMAS_FORBIDDEN = frozenset({"routers", "repositories", "database", "services
 _SERVICES_FORBIDDEN = frozenset({"routers", "main"})
 _REPOSITORIES_FORBIDDEN = frozenset({"routers", "main"})
 
-_SQL_LITERAL_RE = re.compile(
-    r"\b(SELECT\s+.+\s+FROM|INSERT\s+INTO|UPDATE\s+[a-z_]+\s+SET|DELETE\s+FROM)\b",
-    re.IGNORECASE | re.DOTALL,
+_SQL_DML_RE = re.compile(
+    r"\b(?:INSERT\s+INTO|UPDATE\s+[a-z_]+\s+SET|DELETE\s+FROM)\b",
+    re.IGNORECASE,
 )
+_SQL_SELECT_KW_RE = re.compile(r"\bSELECT\b", re.IGNORECASE)
+_SQL_FROM_KW_RE = re.compile(r"\bFROM\b", re.IGNORECASE)
 _DIRECT_DB_RE = re.compile(
-    r"(async\s+with\s+.*get_async_db_|conn\.(fetch|fetchrow|fetchval|execute|transaction)\s*\()"
+    r"(?:get_async_db_\w*\s*\(|conn\.(?:fetch|fetchrow|fetchval|execute|transaction)\s*\()"
 )
+
+
+def _contains_raw_sql_literal(val: str) -> bool:
+    if _SQL_DML_RE.search(val):
+        return True
+    sel_match = _SQL_SELECT_KW_RE.search(val)
+    if sel_match and _SQL_FROM_KW_RE.search(val, sel_match.end()):
+        return True
+    return val.strip().upper() == "SELECT 1"
 
 
 def _extract_top_level_imports(py_file: pathlib.Path) -> list[tuple[int, str]]:
@@ -100,7 +111,7 @@ def check_routers_zero_sql(root_dir: pathlib.Path = ROOT) -> list[str]:
                 val = node.value
                 if "MATCH " in val or "MERGE " in val:
                     continue
-                if _SQL_LITERAL_RE.search(val) or val.strip().upper() == "SELECT 1":
+                if _contains_raw_sql_literal(val):
                     violations.append(f"routers/{py_file.name}:{node.lineno} contains raw SQL literal")
         for idx, line in enumerate(src.splitlines(), start=1):
             if line.strip().startswith("#"):

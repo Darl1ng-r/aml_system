@@ -82,7 +82,7 @@ def install_shutdown_signal_handlers(
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:
             loop.add_signal_handler(sig, _on_signal, sig.name)
-        except (NotImplementedError, RuntimeError):
+        except RuntimeError:
             with contextlib.suppress(ValueError, OSError):
                 signal.signal(sig, lambda _s, _f, name=sig.name: _on_signal(name))
 

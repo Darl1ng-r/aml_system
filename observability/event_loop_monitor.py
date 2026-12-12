@@ -74,7 +74,9 @@ class EventLoopLagMonitor:
                 try:
                     await self._task
                 except asyncio.CancelledError:
-                    pass
+                    cur_task = asyncio.current_task()
+                    if cur_task is not None and cur_task.cancelling():
+                        raise
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("EventLoopLagMonitor stop warning: %s", exc)
             self._task = None

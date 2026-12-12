@@ -42,11 +42,7 @@ def extract_row_field(row: Any, key: str) -> Any:
 
 
 def sar_draft_etag(draft: Any) -> str:
-    updated = (
-        draft["updated_at"]
-        if (draft.get("updated_at"))
-        else (draft["created_at"] if (draft.get("created_at")) else "")
-    )
+    updated = draft.get("updated_at") or draft.get("created_at") or ""
     return build_entity_etag("sar-draft", draft["id"], updated, draft["status"])
 
 
@@ -655,15 +651,18 @@ async def review_sar_draft_atomic(
             break_glass_allowed = bool(getattr(settings, "allow_sar_break_glass", False))
             cleaned_bg = (break_glass_reason or "").strip()
             if not (break_glass_allowed and caller_role == "SUPER_ADMIN" and len(cleaned_bg) >= 20):
-                reason_msg = (
-                    "Segregation of Duties Violation: SAR draft lacks a recorded author (`drafted_by`) and cannot be approved."
-                    if is_missing_author
-                    else (
-                        "Segregation of Duties Violation: Reviewer cannot approve a SAR draft they substantively modified."
-                        if (is_self_editor and not is_self_author)
-                        else "Segregation of Duties Violation: Reviewer cannot approve a SAR draft they authored."
+                if is_missing_author:
+                    reason_msg = (
+                        "Segregation of Duties Violation: SAR draft lacks a recorded author (`drafted_by`) and cannot be approved."
                     )
-                )
+                elif is_self_editor and not is_self_author:
+                    reason_msg = (
+                        "Segregation of Duties Violation: Reviewer cannot approve a SAR draft they substantively modified."
+                    )
+                else:
+                    reason_msg = (
+                        "Segregation of Duties Violation: Reviewer cannot approve a SAR draft they authored."
+                    )
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=reason_msg,

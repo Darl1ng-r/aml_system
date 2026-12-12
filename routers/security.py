@@ -124,7 +124,7 @@ async def ingest_csp_report(
 
     try:
         parsed = json.loads(raw.decode("utf-8", errors="replace"))
-    except (json.JSONDecodeError, ValueError):
+    except ValueError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Malformed CSP report JSON.",

@@ -36,7 +36,12 @@ def evaluate_pkyc_material_delta(
     Any newly detected sanctions hit on an account below 0.95 ALWAYS triggers material_delta.
     """
     prior_dec = Decimal(str(prior_risk or 0.0))
-    target_dec = Decimal("0.95") if sanc_hit else (Decimal("0.78") if pep_hit else prior_dec)
+    if sanc_hit:
+        target_dec = Decimal("0.95")
+    elif pep_hit:
+        target_dec = Decimal("0.78")
+    else:
+        target_dec = prior_dec
     new_dec = max(prior_dec, target_dec)
     newly_sanctioned = bool(sanc_hit and prior_dec < Decimal("0.95"))
     material_delta = newly_sanctioned or (

@@ -252,7 +252,9 @@ class VaultSecretsLoader:
             try:
                 await cls._renewal_task
             except asyncio.CancelledError:
-                pass
+                cur_task = asyncio.current_task()
+                if cur_task is not None and cur_task.cancelling():
+                    raise
         if cls._client is not None:
             await cls._client.aclose()
         cls._renewal_task = None

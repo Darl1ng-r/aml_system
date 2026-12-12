@@ -166,11 +166,12 @@ async def batch_screen_sanctions_and_pep(
                 pep_res = await perform_pep_search(item.name, item.threshold, es, tenant_id=tenant_id)
                 has_sanctions = sanctions_res.get("match_found", False)
                 has_pep = pep_res.get("match_found", False)
-                source_list_val = (
-                    sanctions_res.get("source_list")
-                    if has_sanctions
-                    else (pep_res.get("source_list") if has_pep else "Clean")
-                )
+                if has_sanctions:
+                    source_list_val = sanctions_res.get("source_list")
+                elif has_pep:
+                    source_list_val = pep_res.get("source_list")
+                else:
+                    source_list_val = "Clean"
                 return {
                     "query_name": item.name,
                     "threshold": item.threshold,

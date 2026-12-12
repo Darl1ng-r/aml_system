@@ -415,11 +415,10 @@ async def dispatch_webhook_outbox_event(event: dict[str, Any]) -> tuple[bool, st
                     tenant_id=str(tenant_id),
                     aad=f"{tenant_id}:tenant_webhooks:signing_secret_enc",
                 ) or ""
-            except Exception as dec_err:  # noqa: BLE001
-                logger.error(
-                    "Webhook signing secret decryption failed (fail-closed) for hook %s: %s",
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "Webhook signing secret decryption failed (fail-closed) for hook %s",
                     hook_id_str,
-                    dec_err,
                 )
                 secret_plain = ""
             if not secret_plain:

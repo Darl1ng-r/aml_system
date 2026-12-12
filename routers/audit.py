@@ -197,7 +197,7 @@ async def verify_audit_hash_chain(
             if isinstance(raw_details, str):
                 try:
                     raw_details = json.loads(raw_details)
-                except (json.JSONDecodeError, TypeError, ValueError):
+                except (TypeError, ValueError):
                     logger.debug("Audit record %s details is non-JSON string; hashing raw string", r["id"])
             created_iso = r["created_at"].isoformat() if r["created_at"] else ""
             is_v2 = isinstance(raw_details, dict) and raw_details.get("_hv") == 2
@@ -480,7 +480,7 @@ def _parse_json_field(val: Any) -> Any:
     if isinstance(val, str):
         try:
             return json.loads(val)
-        except (json.JSONDecodeError, TypeError, ValueError):
+        except (TypeError, ValueError):
             return val
     return val
 

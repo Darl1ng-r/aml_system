@@ -179,7 +179,7 @@ async def freeze_account_atomic(
                 )
         except Exception as audit_err:
             if getattr(_cfg, "is_hardened", _cfg.is_production):
-                logger.error("Mandatory WORM audit log failed in freeze_account (rolling back): %s", audit_err)
+                logger.exception("Mandatory WORM audit log failed in freeze_account (rolling back)")
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail="Failed to write mandatory regulatory audit trail for account freeze.",
@@ -291,7 +291,7 @@ async def unfreeze_account_atomic(
                 logger.debug("Four-Eyes audit lookup mock exhausted in unit test")
             except Exception as fe_err:
                 if getattr(_cfg, "is_hardened", _cfg.is_production) and stored_frozen_by is None:
-                    logger.error("Four-Eyes unfreeze audit lookup failed (fail-closed): %s", fe_err)
+                    logger.exception("Four-Eyes unfreeze audit lookup failed (fail-closed)")
                     raise HTTPException(
                         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                         detail="Cannot verify Four-Eyes freeze provenance; please retry.",

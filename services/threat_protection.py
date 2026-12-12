@@ -329,7 +329,7 @@ async def is_ip_banned(ip_str: str) -> tuple[bool, str]:
                 try:
                     data = json.loads(text)
                     reason = str(data.get("reason", "ip_banned")) if isinstance(data, dict) else "ip_banned"
-                except (json.JSONDecodeError, ValueError):
+                except ValueError:
                     reason = "ip_banned"
                 return True, reason
     except Exception as exc:  # noqa: BLE001
@@ -342,15 +342,18 @@ async def list_banned_ips() -> list[dict[str, Any]]:
     now = time.time()
     merged: dict[str, dict[str, Any]] = {}
     with _state_lock:
-        for ip, info in list(_local_bans.items()):
+        expired_ips: list[str] = []
+        for ip, info in _local_bans.items():
             if info["expires_at"] <= now:
-                del _local_bans[ip]
+                expired_ips.append(ip)
             else:
                 merged[ip] = {
                     "ip": ip,
                     "reason": info["reason"],
                     "ttl_remaining_seconds": max(0, int(info["expires_at"] - now)),
                 }
+        for ip in expired_ips:
+            _local_bans.pop(ip, None)
     return sorted(merged.values(), key=lambda x: x["ip"])
 
 

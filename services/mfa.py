@@ -129,7 +129,7 @@ def _recovery_hmac_keys() -> list[tuple[str, bytes]]:
         from config import settings
 
         if getattr(settings, "is_hardened", settings.is_production):
-            logger.error("CRITICAL: MFA recovery HMAC key derivation failed in hardened mode: %s", exc)
+            logger.exception("CRITICAL: MFA recovery HMAC key derivation failed in hardened mode")
             raise RuntimeError(
                 "MFA recovery code pepper key unavailable in hardened environment (fail-closed)."
             ) from exc

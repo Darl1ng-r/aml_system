@@ -55,7 +55,7 @@ def _extract_trace_context(headers):
             for key, value in headers:
                 carrier[key] = value.decode("utf-8") if isinstance(value, bytes) else value
         return extract(carrier)
-    except (ImportError, UnicodeDecodeError, ValueError, TypeError, KeyError, AttributeError):
+    except (ImportError, ValueError, TypeError, KeyError, AttributeError):
         return None
 
 
@@ -252,7 +252,7 @@ def _decode_sync_payload(raw_value) -> tuple[dict | None, str | None]:
         if not isinstance(parsed, dict):
             return None, f"Expected JSON object payload, got {type(parsed).__name__}"
         return parsed, None
-    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+    except (TypeError, ValueError) as exc:
         return None, f"Malformed JSON poison-pill payload: {type(exc).__name__}: {exc}"
 
 

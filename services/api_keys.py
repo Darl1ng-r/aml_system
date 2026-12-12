@@ -70,7 +70,7 @@ def _parse_scopes(raw: Any) -> list[str]:
             parsed = json.loads(raw)
             if isinstance(parsed, list):
                 return [str(s) for s in parsed if str(s) in ALLOWED_M2M_SCOPES]
-        except (json.JSONDecodeError, TypeError, ValueError):
+        except (TypeError, ValueError):
             pass
         return [raw] if raw in ALLOWED_M2M_SCOPES else []
     return []

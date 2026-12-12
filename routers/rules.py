@@ -323,6 +323,12 @@ async def patch_rule(
             )
 
             new_etag = build_version_etag("rule", new_version)
+            if isinstance(new_shadow, dict):
+                parsed_shadow = new_shadow
+            elif new_shadow:
+                parsed_shadow = json.loads(new_shadow)
+            else:
+                parsed_shadow = None
             body = {
                 "status": "UPDATED",
                 "rule_name": rule_name,
@@ -331,7 +337,7 @@ async def patch_rule(
                 "enabled": new_enabled,
                 "mode": new_mode,
                 "config": new_config,
-                "shadow_config": new_shadow if isinstance(new_shadow, dict) else (json.loads(new_shadow) if new_shadow else None),
+                "shadow_config": parsed_shadow,
             }
             if response is not None:
                 response.headers["ETag"] = new_etag
@@ -500,14 +506,14 @@ async def update_legacy_rules_config(
                     conn_factory=_get_db,
                 )
                 db_ok = True
-            except Exception as dbe:  # noqa: BLE001
-                logger.error("Failed to persist rules to PostgreSQL: %s", dbe)
+            except Exception:  # noqa: BLE001
+                logger.exception("Failed to persist rules to PostgreSQL")
 
             try:
                 await asyncio.to_thread(_write_config_sync, CONFIG_PATH, payload)
                 disk_ok = True
-            except (OSError, TypeError, ValueError) as fe:
-                logger.error("Failed to write local rules file: %s", fe)
+            except (OSError, TypeError, ValueError):
+                logger.exception("Failed to write local rules file")
 
             if not db_ok and not disk_ok:
                 raise HTTPException(

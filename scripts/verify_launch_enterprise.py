@@ -101,7 +101,7 @@ async def run_gate() -> int:
         and stats["winning_variant"] == "treatment"
         and treat_row["is_significant"] is True
         and treat_row["p_value"] < 0.001
-        and treat_row["uplift_pct"] == 100.0
+        and abs(treat_row["uplift_pct"] - 100.0) < 1e-9
     )
     results.append(
         _check(

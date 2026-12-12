@@ -60,7 +60,7 @@ async def repair_chain(tenant_id: str = DEFAULT_TENANT) -> None:
             if isinstance(raw_details, str):
                 try:
                     raw_details = json.loads(raw_details)
-                except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                except (TypeError, ValueError) as exc:
                     print(f"[WARN] Non-JSON audit details on id={r['id']}: {exc}")
             created_iso = r["created_at"].isoformat() if r["created_at"] else ""
             new_hash = compute_audit_record_hash(

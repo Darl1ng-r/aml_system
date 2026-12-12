@@ -113,7 +113,7 @@ async def store_sso_state(state_token: str, payload: dict[str, Any]) -> None:
         raise
     except Exception as exc:
         if is_hardened:
-            logger.error("Fail-closed: Redis SSO state write failed in hardened mode: %s", exc)
+            logger.exception("Fail-closed: Redis SSO state write failed in hardened mode")
             raise SSOStateStoreUnavailableError(
                 "Distributed State Redis unavailable; cannot persist OIDC state in hardened mode."
             ) from exc
@@ -165,7 +165,7 @@ async def consume_sso_state(state_token: str) -> dict[str, Any] | None:
         raise
     except Exception as exc:
         if is_hardened:
-            logger.error("Fail-closed: Redis SSO state consume failed in hardened mode: %s", exc)
+            logger.exception("Fail-closed: Redis SSO state consume failed in hardened mode")
             raise SSOStateStoreUnavailableError(
                 "Distributed State Redis unavailable; cannot validate OIDC state in hardened mode."
             ) from exc

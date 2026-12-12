@@ -96,7 +96,7 @@ def run_healthcheck(*, port: int = 8000, path: str = "/health/live", timeout: fl
         # Hardcoded loopback 127.0.0.1 HTTP liveness probe only
         with urllib.request.urlopen(req, timeout=max(0.5, float(timeout))) as resp:  # nosec B310
             return 0 if int(getattr(resp, "status", 0)) == 200 else 1
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except OSError:
         return 1
 
 

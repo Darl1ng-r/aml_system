@@ -34,12 +34,12 @@ def _serialize_job_row(row: Any) -> dict[str, Any]:
     if isinstance(payload, str):
         try:
             payload = json.loads(payload)
-        except (json.JSONDecodeError, TypeError, ValueError):
+        except (TypeError, ValueError):
             payload = {}
     if isinstance(result_meta, str):
         try:
             result_meta = json.loads(result_meta)
-        except (json.JSONDecodeError, TypeError, ValueError):
+        except (TypeError, ValueError):
             result_meta = {}
     return {
         "job_id": str(row["id"]),

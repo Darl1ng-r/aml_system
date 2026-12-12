@@ -30,7 +30,7 @@ TS_SCHEMA_OUT = ROOT / "src" / "api" / "schema.d.ts"
 
 
 def _sanitize_ts_identifier(name: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", name)
+    cleaned = re.sub(r"\W", "_", name)
     if cleaned and cleaned[0].isdigit():
         cleaned = f"_{cleaned}"
     return cleaned or "UnnamedSchema"
@@ -128,9 +128,7 @@ def render_typescript_definitions(spec: dict[str, Any]) -> str:
         ts_type = _schema_to_ts(schemas[raw_name], indent=2)
         lines.append(f"  {ts_name}: {ts_type};")
 
-    lines.append("}")
-    lines.append("")
-    lines.append("export type ApiEndpoints = {")
+    lines.extend(["}", "", "export type ApiEndpoints = {"])
     for path in sorted(paths.keys()):
         methods = sorted(
             m.upper()

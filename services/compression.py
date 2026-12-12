@@ -62,7 +62,7 @@ def _select_encoding(accept_encoding: str) -> str | None:
 
     br_q = prefs.get("br", 0.0) if _brotli is not None else 0.0
     gz_q = prefs.get("gzip", 0.0)
-    if br_q == 0.0 and gz_q == 0.0 and prefs.get("*", 0.0) > 0.0:
+    if br_q <= 0.0 and gz_q <= 0.0 and prefs.get("*", 0.0) > 0.0:
         return "br" if _brotli is not None else "gzip"
     if br_q > 0.0 and br_q >= gz_q:
         return "br"

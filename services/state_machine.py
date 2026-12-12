@@ -56,7 +56,7 @@ def _translate_fsm_call(fn, current_status: str, target_status: str) -> None:
     try:
         fn(current_status, target_status)
     except CorruptedDomainStateError as exc:
-        logger.error("Corrupted or unrecognized current %s state: %s", exc.entity_type, exc.current_state)
+        logger.exception("Corrupted or unrecognized current %s state: %s", exc.entity_type, exc.current_state)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
@@ -88,7 +88,7 @@ def validate_sar_draft_transition(
     try:
         validate_sar_draft_transition_pure(current_status, target_status, allow_noop=allow_noop)
     except CorruptedDomainStateError as exc:
-        logger.error("Corrupted or unrecognized current %s state: %s", exc.entity_type, exc.current_state)
+        logger.exception("Corrupted or unrecognized current %s state: %s", exc.entity_type, exc.current_state)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),

@@ -39,7 +39,7 @@ def _parse_json(val: Any, default: Any) -> Any:
     if isinstance(val, str):
         try:
             return json.loads(val)
-        except (json.JSONDecodeError, TypeError, ValueError):
+        except (TypeError, ValueError):
             return default
     return default
 

@@ -102,6 +102,9 @@ async def run_dast_smoke_checks(client: httpx.AsyncClient) -> list[tuple[bool, s
     )
 
     # 5. Active SQLi, path-traversal, and XSS probes must not 500 or leak tracebacks
+    import secrets
+
+    probe_invalid_secret = secrets.token_hex(8)
     probe_responses: list[tuple[str, httpx.Response]] = [
         ("sqli_path", await client.get("/api/v1/cases/'%20OR%20'1'='1")),
         ("traversal_path", await client.get("/api/v1/cases/..%2f..%2fetc%2fpasswd")),
@@ -109,7 +112,7 @@ async def run_dast_smoke_checks(client: httpx.AsyncClient) -> list[tuple[bool, s
             "xss_login_body",
             await client.post(
                 "/api/v1/auth/login",
-                json={"username": "<script>alert(1)</script>", "password": "invalid"},
+                json={"username": "<script>alert(1)</script>", "password": probe_invalid_secret},
             ),
         ),
     ]
@@ -134,7 +137,7 @@ async def run_dast_smoke_checks(client: httpx.AsyncClient) -> list[tuple[bool, s
     login_csrf_resp = await client.post(
         "/api/v1/auth/login",
         headers={"Origin": evil_origin, "Sec-Fetch-Site": "cross-site"},
-        json={"username": "probe", "password": "invalid"},
+        json={"username": "probe", "password": probe_invalid_secret},
     )
     csrf_ok = csrf_resp.status_code == 403 and login_csrf_resp.status_code == 403
     record(

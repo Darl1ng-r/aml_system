@@ -220,7 +220,12 @@ async def batch_correlate_alerts(
         label = row["owner_name"] or row["account_number"] or str(subj or row["alert_id"])[:8]
         title = f"Entity Investigation: {label} ({row['rule_name'] or 'AML_ALERT'})"
         raw_threat = str(row["threat_level"] or "HIGH").upper().strip()
-        mapped_priority = "LOW" if raw_threat == "NONE" else (raw_threat if raw_threat in PRIORITY_RANK else "HIGH")
+        if raw_threat == "NONE":
+            mapped_priority = "LOW"
+        elif raw_threat in PRIORITY_RANK:
+            mapped_priority = raw_threat
+        else:
+            mapped_priority = "HIGH"
         res = await correlate_alert_to_entity_case(
             conn=conn,
             tenant_id=tenant_id,

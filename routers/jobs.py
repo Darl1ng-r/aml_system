@@ -41,7 +41,7 @@ logger = logging.getLogger("aml.jobs.router")
 router = APIRouter(prefix="/api/v1/jobs", tags=["Async Jobs & Exports"])
 
 
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_EMAIL_RE = re.compile(r"^[^@\s]+@(?:[^@\s.]+\.)+[^@\s.]+$")
 _MAX_JOB_PAYLOAD_KEYS = 32
 _MAX_JOB_PAYLOAD_DEPTH = 4
 _MAX_JOB_PAYLOAD_BYTES = 32 * 1024

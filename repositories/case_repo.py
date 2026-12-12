@@ -28,11 +28,7 @@ SELECT_CASE_BY_ID_AND_TENANT = "SELECT * FROM cases WHERE id = $1 AND tenant_id 
 
 
 def _case_row_etag(case_row: Any) -> str:
-    updated_val = (
-        case_row["updated_at"]
-        if (case_row.get("updated_at"))
-        else (case_row["created_at"] if (case_row.get("created_at")) else "")
-    )
+    updated_val = case_row.get("updated_at") or case_row.get("created_at") or ""
     return build_entity_etag("case", case_row["id"], updated_val, case_row["status"])
 
 

@@ -350,7 +350,7 @@ def verify_grounded_monetary_figures(generated_text: str, allowed_amounts: list[
     allowed_set = [round(float(a), 2) for a in allowed_amounts if a is not None]
     # Also allow statutory BSA thresholds commonly referenced in narratives ($10,000, $3,000, $5,000, $1,000)
     statutory_constants = {1000.0, 3000.0, 5000.0, 10000.0}
-    matches = _re.findall(r"(?:\$|USD\s+)([0-9][0-9,]*(?:\.[0-9]{1,2})?)", generated_text)
+    matches = _re.findall(r"(?:\$|USD\s+)(\d[\d,]*(?:\.\d{1,2})?)", generated_text)
     ungrounded: list[str] = []
     for raw_num in matches:
         try:

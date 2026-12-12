@@ -70,7 +70,7 @@ class CSRFProtectionMiddleware:
     def __init__(self, app: ASGIApp, exempt_paths: set[str] | None = None):
         self.app = app
         raw_exempt = exempt_paths or self.EXEMPT_PATHS
-        self.exempt_paths = {p.rstrip("/") or "/" for p in raw_exempt}
+        self._normalized_exempt_paths = {p.rstrip("/") or "/" for p in raw_exempt}
 
     @staticmethod
     def _allowed_origins(request: Request) -> set[str]:
@@ -117,7 +117,7 @@ class CSRFProtectionMiddleware:
             return None
 
         # Login-CSRF protection on exempt auth endpoints (P2-08)
-        if normalized_path in self.exempt_paths:
+        if normalized_path in self._normalized_exempt_paths:
             if self._is_cross_site_browser_auth_attempt(request):
                 return "CSRF validation failed: cross-site Origin rejected on authentication endpoint."
             return None

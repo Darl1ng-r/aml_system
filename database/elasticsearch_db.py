@@ -49,9 +49,9 @@ def get_elasticsearch_client():
                 logger.info("Elasticsearch connection established.")
             else:
                 logger.warning("Elasticsearch ping failed.")
-        except Exception as e:
+        except Exception:
             _es_client = None
-            logger.error("Failed to connect to Elasticsearch: %s", e)
+            logger.exception("Failed to connect to Elasticsearch")
             raise
     return _es_client
 
@@ -74,9 +74,9 @@ async def get_async_elasticsearch_client():
                 logger.info("Async Elasticsearch connection established.")
             else:
                 logger.warning("Async Elasticsearch ping failed.")
-        except Exception as e:
+        except Exception:
             _async_es_client = None
-            logger.error("Failed to connect to Async Elasticsearch: %s", e)
+            logger.exception("Failed to connect to Async Elasticsearch")
             raise
     return _async_es_client
 

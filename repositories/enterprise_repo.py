@@ -62,7 +62,7 @@ def _parse_json_obj(val: Any, default: Any) -> Any:
         try:
             parsed = json.loads(val)
             return parsed
-        except (json.JSONDecodeError, TypeError, ValueError):
+        except (TypeError, ValueError):
             return default
     return default
 
@@ -592,9 +592,12 @@ async def update_tenant_atomic(
 
         new_name = name.strip() if name is not None else before["name"]
         new_region = data_region.strip().lower() if data_region is not None else before["data_region"]
-        new_org = organization_id if organization_id is not None else (
-            str(before["organization_id"]) if before["organization_id"] else None
-        )
+        if organization_id is not None:
+            new_org = organization_id
+        elif before["organization_id"]:
+            new_org = str(before["organization_id"])
+        else:
+            new_org = None
         new_settings = settings_json if settings_json is not None else _parse_json_obj(before["settings_json"], {})
 
         row = await conn.fetchrow(
@@ -872,11 +875,12 @@ async def update_tenant_subscription_atomic(
             str(tenant_id),
         )
         eff_seats = min(int(seat_limit), int(plan["max_seats"])) if seat_limit else int(plan["max_seats"])
-        eff_cancel = (
-            bool(cancel_at_period_end)
-            if cancel_at_period_end is not None
-            else (bool(before["cancel_at_period_end"]) if before else False)
-        )
+        if cancel_at_period_end is not None:
+            eff_cancel = bool(cancel_at_period_end)
+        elif before:
+            eff_cancel = bool(before["cancel_at_period_end"])
+        else:
+            eff_cancel = False
         sub_status = "CANCELED" if (eff_cancel and before and before["status"] == "CANCELED") else "ACTIVE"
 
         if before:

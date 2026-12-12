@@ -75,15 +75,11 @@ def collect_live_prometheus_metrics() -> set[str]:
     for fam in REGISTRY.collect():
         valid.add(fam.name)
         if fam.type == "counter":
-            valid.add(f"{fam.name}_total")
-            valid.add(f"{fam.name}_created")
+            valid.update({f"{fam.name}_total", f"{fam.name}_created"})
         elif fam.type == "histogram":
-            valid.add(f"{fam.name}_bucket")
-            valid.add(f"{fam.name}_sum")
-            valid.add(f"{fam.name}_count")
+            valid.update({f"{fam.name}_bucket", f"{fam.name}_sum", f"{fam.name}_count"})
         elif fam.type == "summary":
-            valid.add(f"{fam.name}_sum")
-            valid.add(f"{fam.name}_count")
+            valid.update({f"{fam.name}_sum", f"{fam.name}_count"})
     return valid
 
 

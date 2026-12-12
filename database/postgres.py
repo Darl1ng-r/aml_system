@@ -372,7 +372,7 @@ async def close_db_pool():
             logger.debug("Error closing dedicated outbox pool: %s", exc)
     db_outbox_pool = None
     closed_ids: set[int] = set()
-    for r_pool in list(db_replica_pools):
+    for r_pool in db_replica_pools:
         if r_pool and r_pool is not db_pool and id(r_pool) not in closed_ids:
             await r_pool.close()
             closed_ids.add(id(r_pool))

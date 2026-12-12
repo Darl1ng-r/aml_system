@@ -333,7 +333,7 @@ async def submit_sar_to_fincen(
         raise
     except BaseException as db_err:
         if isinstance(db_err, Exception):
-            logger.error("Pre-flight FinCEN compliance verification failed (fail-closed): %s", db_err)
+            logger.exception("Pre-flight FinCEN compliance verification failed (fail-closed)")
         await clear_idempotency_key(idemp_key, tenant_id=tenant_str)
         if not isinstance(db_err, Exception):
             raise

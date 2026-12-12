@@ -214,11 +214,12 @@ async def screen_live_adverse_media(
     cache_hash = hashlib.sha256(raw_cache_str.encode("utf-8")).hexdigest()[:16]
 
     def _score_articles(articles: list[dict[str, Any]], fetch_had_error: bool) -> dict[str, Any]:
-        source_label = (
-            "GDELT_2_0_UNAVAILABLE"
-            if fetch_had_error
-            else ("GDELT_2_0_LIVE" if articles else "GDELT_2_0_LIVE_NO_HITS")
-        )
+        if fetch_had_error:
+            source_label = "GDELT_2_0_UNAVAILABLE"
+        elif articles:
+            source_label = "GDELT_2_0_LIVE"
+        else:
+            source_label = "GDELT_2_0_LIVE_NO_HITS"
         adverse_hits: list[dict[str, Any]] = []
         suppressed_count = 0
         highest_risk = 0.0

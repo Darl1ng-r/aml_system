@@ -107,7 +107,7 @@ def _load_json_dict(raw: str, cache: dict[str, Any], label: str) -> dict[str, An
     try:
         data = json.loads(cleaned)
         parsed = data if isinstance(data, dict) else {}
-    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+    except (TypeError, ValueError) as exc:
         logger.warning("Invalid %s JSON configuration ignored: %s", label, exc)
         parsed = {}
     cache["raw"] = cleaned

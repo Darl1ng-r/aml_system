@@ -53,7 +53,7 @@ def _canonical_audit_json(value: Any, *, none_literal: str = "null") -> str:
             return none_literal
         try:
             parsed = json.loads(stripped)
-        except (json.JSONDecodeError, TypeError, ValueError):
+        except (TypeError, ValueError):
             return json.dumps(value, separators=(",", ":"))
     normalized = json.loads(json.dumps(parsed, default=str))
     return json.dumps(normalized, sort_keys=True, separators=(",", ":"))
@@ -362,7 +362,7 @@ async def drain_pending_audit_events(timeout: float = 5.0) -> dict[str, int]:
     BEFORE database pools close so regulatory WORM audit records are never dropped
     on SIGTERM (Audit H10).
     """
-    pending = {t for t in list(_audit_tasks) if not t.done()}
+    pending = {t for t in _audit_tasks.copy() if not t.done()}
     if not pending:
         return {"drained": 0, "timed_out": 0, "errors": 0}
 

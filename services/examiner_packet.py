@@ -84,7 +84,7 @@ def verify_examiner_packet_signature(
         sig_bytes = base64.b64decode(signature_b64.strip())
         pub_key.verify(sig_bytes, manifest_bytes, padding.PKCS1v15(), hashes.SHA256())
         return True
-    except (InvalidSignature, UnsupportedAlgorithm, binascii.Error, ValueError, TypeError, AttributeError):
+    except (InvalidSignature, UnsupportedAlgorithm, ValueError, TypeError, AttributeError):
         return False
 
 
