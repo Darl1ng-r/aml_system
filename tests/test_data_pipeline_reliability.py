@@ -345,14 +345,16 @@ async def test_v03_siem_forward_event_writes_outbox_and_dispatches_https():
          patch("services.siem_forwarder.validate_siem_destination_url", side_effect=lambda u: u), \
          patch("services.siem_forwarder.httpx.AsyncClient", return_value=mock_http):
         ok, err = await dispatch_siem_outbox_event(event)
-        assert ok is True and err is None
+        assert ok is True
+        assert err is None
         assert mock_http.post.call_args.kwargs["headers"]["X-Correlation-ID"] == "cid-siem-99"
         assert any("UPDATE siem_configs" in c[0][0] for c in cfg_conn.execute.call_args_list)
 
     # Also verify OutboxRelayEngine routes SIEM_DISPATCH
     with patch("services.siem_forwarder.dispatch_siem_outbox_event", new_callable=AsyncMock, return_value=(True, None)) as mock_route:
         _eid, ok, err = await OutboxRelayEngine._publish_single_event(event)
-        assert ok is True and err is None
+        assert ok is True
+        assert err is None
         mock_route.assert_awaited_once_with(event)
 
 
@@ -684,7 +686,8 @@ async def test_t04_webhook_retry_skips_already_delivered_subscriber():
     with patch("services.webhooks.get_async_db_conn", return_value=_mock_db_ctx(mock_conn)), \
          patch("services.webhooks.deliver_single_webhook", new_callable=AsyncMock, return_value=(True, 200, None)) as mock_deliver:
         ok, err = await dispatch_webhook_outbox_event(event)
-        assert ok is True and err is None
+        assert ok is True
+        assert err is None
         # Only Hook B should be delivered on retry; Hook A must NOT receive a duplicate!
         assert mock_deliver.await_count == 1
         assert mock_deliver.call_args.kwargs["webhook_id"] == str(hook_b_id)

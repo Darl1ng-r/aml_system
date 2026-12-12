@@ -317,7 +317,8 @@ async def test_sec16_live_api_blueprint_event_sourcing_and_sagas():
                 r_list = await client.get("/api/v1/architecture/sagas", headers=hdrs)
                 assert r_list.status_code == 200
                 ids = {s["saga_id"] for s in r_list.json()}
-                assert s_ok["saga_id"] in ids and s_comp["saga_id"] in ids
+                assert s_ok["saga_id"] in ids
+                assert s_comp["saga_id"] in ids
     finally:
         # Clean up mutable saga_executions rows (domain_events is append-only WORM)
         if created_saga_ids:

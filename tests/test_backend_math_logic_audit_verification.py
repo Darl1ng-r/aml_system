@@ -174,13 +174,16 @@ class TestRulesAndScoringBoundaries:
         bene = {"name": "Bob Jones", "account_number": "US12345678"}
 
         ok_below_eur, missing_below = evaluate_travel_rule_pure(Decimal("999.99"), "EUR", "SEPA", {}, {})
-        assert ok_below_eur is True and missing_below == []
+        assert ok_below_eur is True
+        assert missing_below == []
 
         ok_at_eur, missing_at = evaluate_travel_rule_pure(Decimal("1000.00"), "EUR", "SEPA", {}, {})
-        assert ok_at_eur is False and "originator_name" in missing_at
+        assert ok_at_eur is False
+        assert "originator_name" in missing_at
 
         ok_complete, missing_ok = evaluate_travel_rule_pure(Decimal("3000.00"), "USD", "WIRE", orig, bene)
-        assert ok_complete is True and missing_ok == []
+        assert ok_complete is True
+        assert missing_ok == []
 
     def test_dynamic_risk_efficiency_axiom_under_hostile_and_floor_inputs(self):
         # NaN / Inf inputs sanitized cleanly without poisoning score
@@ -221,13 +224,18 @@ class TestRulesAndScoringBoundaries:
 
     def test_classify_transaction_decision_boundaries(self):
         d_clean = classify_transaction_decision(Decimal("0.7499"), [])
-        assert d_clean.alert_triggered is False and d_clean.threat_level == "NONE"
+        assert d_clean.alert_triggered is False
+        assert d_clean.threat_level == "NONE"
 
         d_high = classify_transaction_decision(Decimal("0.75"), [])
-        assert d_high.alert_triggered is True and d_high.threat_level == "HIGH" and d_high.decision == "APPROVED"
+        assert d_high.alert_triggered is True
+        assert d_high.threat_level == "HIGH"
+        assert d_high.decision == "APPROVED"
 
         d_hold = classify_transaction_decision(Decimal("0.91"), ["SANCTIONS_HIT"])
-        assert d_hold.decision == "HELD" and d_hold.tx_status == "HELD" and d_hold.threat_level == "CRITICAL"
+        assert d_hold.decision == "HELD"
+        assert d_hold.tx_status == "HELD"
+        assert d_hold.threat_level == "CRITICAL"
 
 
 class TestAlgorithmsGraphMLAndInfraMath:
@@ -266,18 +274,22 @@ class TestAlgorithmsGraphMLAndInfraMath:
         X = np.array([[100.0, 0.1, 0.1, 10, 0], [float("nan"), float("inf"), float("-inf"), 12, 1], [500.0, 0.2, 0.2, 14, 0]])
         model = IsolationForestScratch(n_estimators=10, max_samples=3, seed=42).fit(X)
         s = model.compute_anomaly_score(np.array([float("nan"), float("inf"), 0.0, 0, 0]))
-        assert 0.0 <= s <= 1.0 and not math.isnan(s)
+        assert 0.0 <= s <= 1.0
+        assert not math.isnan(s)
 
     def test_tarjan_scc_deep_cycle_no_recursion_error_and_brandes_simple_chain(self):
         # 1,500-node cycle exceeds default Python recursion limit (~1000)
         deep_graph = {f"N{i}": [f"N{(i + 1) % 1500}"] for i in range(1500)}
         sccs = tarjan_scc(deep_graph)
-        assert len(sccs) == 1 and len(sccs[0]) == 1500
+        assert len(sccs) == 1
+        assert len(sccs[0]) == 1500
 
         chain = {"A": ["B"], "B": ["C"], "C": []}
         cb = compute_betweenness_centrality(chain)
         # Directed Brandes scale = (n-1)*(n-2) = 2; 1 directed shortest path (A->C) through B => 1/2 = 0.5
-        assert cb["B"] == 0.5 and cb["A"] == 0.0 and cb["C"] == 0.0
+        assert cb["B"] == 0.5
+        assert cb["A"] == 0.0
+        assert cb["C"] == 0.0
 
     def test_circular_hour_midnight_wrap_and_single_row_variance(self):
         avg_h, disp = _compute_circular_hour_stats([23, 1])
@@ -329,7 +341,8 @@ class TestAlgorithmsGraphMLAndInfraMath:
         ts = datetime(2026, 6, 1, 15, 30, 0, tzinfo=UTC)
         cursor = encode_keyset_cursor(ts, uid)
         dec_ts, dec_uid = decode_keyset_cursor(cursor)
-        assert dec_ts == ts and dec_uid == uid
+        assert dec_ts == ts
+        assert dec_uid == uid
 
         with pytest.raises(HTTPException) as exc:
             decode_keyset_cursor("not-valid-base64!!!")
@@ -412,7 +425,8 @@ class TestConfirmedAuditBugCounterexamples:
         fan_in, fan_out = _compute_degree_fallback(g)
         # Normalized centrality must never exceed 1.0; 1 unique source must not trigger Fan-In (>=3 unique sources)
         assert cb["B"] <= 1.0
-        assert fan_in == [] and fan_out == []
+        assert fan_in == []
+        assert fan_out == []
 
     def test_bug06_ubo_duplicate_edge_double_counts_equity(self):
         dup_edges = [

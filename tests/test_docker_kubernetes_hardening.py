@@ -69,11 +69,14 @@ def test_sec11_container_entrypoint_args_multiproc_dir_and_healthcheck(monkeypat
     monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "10.244.0.0/16")
     args = build_uvicorn_args(app_target="services.iam.app:app")
     assert args[0] == "services.iam.app:app"
-    assert "--port" in args and args[args.index("--port") + 1] == "8001"
-    assert "--workers" in args and args[args.index("--workers") + 1] == "4"
+    assert "--port" in args
+    assert args[args.index("--port") + 1] == "8001"
+    assert "--workers" in args
+    assert args[args.index("--workers") + 1] == "4"
     assert "--no-server-header" in args
     assert "--proxy-headers" in args
-    assert "--forwarded-allow-ips" in args and args[args.index("--forwarded-allow-ips") + 1] == "10.244.0.0/16"
+    assert "--forwarded-allow-ips" in args
+    assert args[args.index("--forwarded-allow-ips") + 1] == "10.244.0.0/16"
 
     # Healthcheck succeeds on 200 and fails cleanly on error
     fake_resp = MagicMock()
@@ -146,9 +149,12 @@ def test_sec11_all_k8s_workloads_enforce_restricted_pss_ro_fs_seccomp_apparmor_a
         # Pod SecurityContext: non-root UID/GID/fsGroup + Seccomp + AppArmor
         psc = pod_spec.get("securityContext") or {}
         assert psc.get("runAsNonRoot") is True, f"{label} missing runAsNonRoot"
-        assert isinstance(psc.get("runAsUser"), int) and psc["runAsUser"] > 0, f"{label} bad runAsUser"
-        assert isinstance(psc.get("runAsGroup"), int) and psc["runAsGroup"] > 0, f"{label} bad runAsGroup"
-        assert isinstance(psc.get("fsGroup"), int) and psc["fsGroup"] > 0, f"{label} bad fsGroup"
+        assert isinstance(psc.get("runAsUser"), int), f"{label} bad runAsUser"
+        assert psc["runAsUser"] > 0, f"{label} bad runAsUser"
+        assert isinstance(psc.get("runAsGroup"), int), f"{label} bad runAsGroup"
+        assert psc["runAsGroup"] > 0, f"{label} bad runAsGroup"
+        assert isinstance(psc.get("fsGroup"), int), f"{label} bad fsGroup"
+        assert psc["fsGroup"] > 0, f"{label} bad fsGroup"
         assert (psc.get("seccompProfile") or {}).get("type") in ("RuntimeDefault", "Localhost"), f"{label} missing seccomp"
         assert (psc.get("appArmorProfile") or {}).get("type") in ("RuntimeDefault", "Localhost"), f"{label} missing appArmor"
 
@@ -162,7 +168,7 @@ def test_sec11_all_k8s_workloads_enforce_restricted_pss_ro_fs_seccomp_apparmor_a
             assert csc.get("readOnlyRootFilesystem") is True, f"{cname} readOnlyRootFilesystem"
             caps = csc.get("capabilities") or {}
             assert "ALL" in (caps.get("drop") or []), f"{cname} missing drop ALL"
-            assert not (caps.get("add") or []), f"{cname} adds Linux capabilities"
+            assert not caps.get("add"), f"{cname} adds Linux capabilities"
 
             res = c.get("resources") or {}
             for section in ("requests", "limits"):
@@ -195,7 +201,8 @@ def test_sec11_network_policies_pss_rbac_secrets_and_admission_controllers():
     netpols = {d["metadata"]["name"]: d for d in by_kind["NetworkPolicy"]}
     assert "default-deny-all" in netpols
     fastapi_eg = yaml.safe_dump(netpols["allow-fastapi-egress"])
-    assert "aml-clamav" in fastapi_eg and "3310" in fastapi_eg
+    assert "aml-clamav" in fastapi_eg
+    assert "3310" in fastapi_eg
     assert "allow-ingress-to-iam" in netpols
     assert "allow-iam-egress" in netpols
     assert "allow-redis-sentinel" in netpols
@@ -238,7 +245,9 @@ def test_sec11_network_policies_pss_rbac_secrets_and_admission_controllers():
     seccomp = json.loads((ROOT / "deployments/security/seccomp-aml-api.json").read_text(encoding="utf-8"))
     assert seccomp["defaultAction"] == "SCMP_ACT_ERRNO"
     apparmor = (ROOT / "deployments/security/apparmor-aml-api.profile").read_text(encoding="utf-8")
-    assert "deny ptrace," in apparmor and "deny mount," in apparmor and "deny /bin/sh x," in apparmor
+    assert "deny ptrace," in apparmor
+    assert "deny mount," in apparmor
+    assert "deny /bin/sh x," in apparmor
 
 
 # ── 4 & Launch Gate ───────────────────────────────────────────────────────────

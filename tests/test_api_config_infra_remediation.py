@@ -210,7 +210,9 @@ async def test_p0_09_rate_limiter_supports_per_api_key_buckets():
     req.scope = {"route": MagicMock(path="/api/v1/transactions/ingest")}
 
     uid, tid, key_hash = _extract_identity(req)
-    assert uid is None and tid is None and key_hash is not None
+    assert uid is None
+    assert tid is None
+    assert key_hash is not None
     rl_key, route_tpl = _build_rate_limit_key(req, "198.51.100.1", uid, tid, key_hash)
     assert rl_key.startswith(f"rate_limit:apikey:{key_hash}:")
     assert route_tpl == "/api/v1/transactions/ingest"
@@ -235,7 +237,8 @@ async def test_p0_09_redis_lua_atomic_rejection_does_not_add_member():
 
         async def eval(self, script, numkeys, *args):
             self.eval_calls += 1
-            assert "ZCARD" in script and "if count >= limit then" in script
+            assert "ZCARD" in script
+            assert "if count >= limit then" in script
             if self.eval_calls <= 2:
                 return [1, self.eval_calls]
             return [0, 2]
@@ -334,7 +337,8 @@ async def test_p1_15_api_responses_emit_cache_control_no_store_and_jwks_supports
         r_jwks = await ac.get("/.well-known/jwks.json")
         assert r_jwks.status_code == 200
         etag = r_jwks.headers.get("etag")
-        assert etag and "max-age=300" in r_jwks.headers.get("cache-control", "")
+        assert etag
+        assert "max-age=300" in r_jwks.headers.get("cache-control", "")
 
         r_304 = await ac.get("/.well-known/jwks.json", headers={"If-None-Match": etag})
         assert r_304.status_code == 304

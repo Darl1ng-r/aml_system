@@ -16,7 +16,7 @@ body {
   background-color: #FFFFFF;
   border: 1px solid #DAD3C3;
   box-shadow: 0 4px 16px -2px rgba(27, 31, 43, 0.05);
-  transition: all 0.25s ease;
+  transition: background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease, box-shadow 0.25s ease, transform 0.25s ease;
 }
 .panel-card:hover {
   border-color: #3D5A80;

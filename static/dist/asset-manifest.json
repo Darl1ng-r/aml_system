@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "build_hash": "v-158773bdd692",
+  "build_hash": "v-5654bfd70dcb",
   "total_raw_bytes": 497340,
   "total_min_bytes": 328135,
   "saved_bytes": 169205,
@@ -116,13 +116,13 @@
       "gzip_bytes": 3033
     },
     "style.css": {
-      "dist": "dist/style.931519a4.min.css",
-      "url": "/static/dist/style.931519a4.min.css",
-      "hash": "931519a4",
-      "sha256": "931519a4e6a2663c0159ec9328fb44810c6d682d24d0113579de716339404674",
+      "dist": "dist/style.01846cc1.min.css",
+      "url": "/static/dist/style.01846cc1.min.css",
+      "hash": "01846cc1",
+      "sha256": "01846cc11d83512b0936afbd6dce6f7735a03678c8824c588e0b857487c7da9e",
       "raw_bytes": 65640,
       "min_bytes": 48393,
-      "brotli_bytes": 8640,
+      "brotli_bytes": 8645,
       "gzip_bytes": 9757
     },
     "landing.css": {

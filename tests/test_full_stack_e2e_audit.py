@@ -94,7 +94,8 @@ async def test_audit_live_pg_worm_triggers_mfa_text_and_api_keys_rls():
             tenant_id="00000000-0000-0000-0000-000000000001",
             aad="00000000-0000-0000-0000-000000000001:users:u1:mfa_secret",
         )
-        assert enc_totp is not None and len(enc_totp) > 64
+        assert enc_totp is not None
+        assert len(enc_totp) > 64
 
         # Phase 4 RLS: overlapping api_keys_tenant_isolation ALL policy removed
         api_policies = {
@@ -475,7 +476,8 @@ async def test_audit_account_unfreeze_and_edd_four_eyes_and_status_guards():
         )
     # Verify restored status parameter passed to UPDATE accounts was 'EDD_REQUIRED'
     update_call_args = [call.args for call in c2.execute.await_args_list if "UPDATE accounts" in str(call.args[0])]
-    assert update_call_args and "EDD_REQUIRED" in update_call_args[0]
+    assert update_call_args
+    assert "EDD_REQUIRED" in update_call_args[0]
 
     # EDD self-approval blocked -> 403
     c3 = AsyncMock()
@@ -581,8 +583,10 @@ def test_audit_idempotency_key_no_truncation_collision_and_aad_binding():
     scope = f"fincen:sar_draft:review:{uuid.uuid4()}"
     s1, p1 = _split_scope_and_key(f"{scope}:{k1}")
     s2, p2 = _split_scope_and_key(f"{scope}:{k2}")
-    assert s1 == s2 and len(s1) <= 64
-    assert p1 != p2 and len(p1) == 128
+    assert s1 == s2
+    assert len(s1) <= 64
+    assert p1 != p2
+    assert len(p1) == 128
 
     # AAD cross-table ciphertext transplant MUST fail even with allow_legacy_unbound=True
     tid = "00000000-0000-0000-0000-000000000001"
@@ -651,7 +655,8 @@ def test_audit_log_scrubber_prometheus_path_and_strict_schemas():
         assert leaked not in scrubbed
     assert mask_dict_data({"X-API-Key": "secret"})["X-API-Key"] == "[REDACTED]"
     norm = _normalize_scope_path({"path": "/api/v1/rfi/public/rfi_12345678.secretValue99/submit"})
-    assert "secretValue99" not in norm and "{token}" in norm
+    assert "secretValue99" not in norm
+    assert "{token}" in norm
 
     # StrictBaseModel extra="forbid" on UBOEdgeCreateRequest & UBO sum <= 100%
     with pytest.raises(ValidationError):
@@ -683,7 +688,8 @@ def test_audit_log_scrubber_prometheus_path_and_strict_schemas():
     with patch("database.neo4j_db.get_ssl_context", return_value=object()):
         norm_uri, kw = _normalize_neo4j_uri_and_kwargs("bolt+s://neo4j.internal:7687", "neo4j", "pw")
         assert norm_uri == "bolt://neo4j.internal:7687"
-        assert kw["encrypted"] is True and kw["ssl_context"] is not None
+        assert kw["encrypted"] is True
+        assert kw["ssl_context"] is not None
 
 
 @pytest.mark.anyio
@@ -827,7 +833,8 @@ async def test_audit_logs_keyset_pagination_emits_non_null_next_cursor():
             assert r.status_code == 200, r.text
             body = r.json()
             assert body["has_more"] is True
-            assert body["next_cursor"] is not None and len(body["next_cursor"]) > 8
+            assert body["next_cursor"] is not None
+            assert len(body["next_cursor"]) > 8
             assert r.headers.get("X-Next-Cursor") == body["next_cursor"]
             assert len(body["items"]) == 2
 

@@ -171,7 +171,8 @@ def test_column_encryption_aad_binding_prevents_ciphertext_swapping(monkeypatch)
 
     tenant = str(uuid.uuid4())
     ct = encrypt_pii("123-45-6789", tenant_id=tenant, aad="accounts:row-1:tax_id")
-    assert ct is not None and ct.startswith("enc:v1:")
+    assert ct is not None
+    assert ct.startswith("enc:v1:")
     assert "123-45-6789" not in ct
 
     # Correct AAD decrypts cleanly
@@ -217,7 +218,8 @@ def test_blind_index_determinism_and_tenant_isolation(monkeypatch):
     h_other_tenant = compute_blind_index("alice@example.com", tenant_id=t2, context="rfi_requests.recipient_email")
     h_other_ctx = compute_blind_index("alice@example.com", tenant_id=t1, context="accounts.tax_id")
 
-    assert h1 is not None and len(h1) == 64
+    assert h1 is not None
+    assert len(h1) == 64
     assert h1 == h2
     assert h1 != h_other_tenant
     assert h1 != h_other_ctx
@@ -415,11 +417,14 @@ def test_masking_helpers_and_payload_preserves_operational_keys():
     assert masked["actor_username"] == "mlro_jane"
     assert masked["status"] == "OPEN"
     assert masked["owner_name"] != "Johnathan Doe"
-    assert masked["account_number"].endswith("1234") and "*" in masked["account_number"]
-    assert masked["tax_id"] != "123-45-6789" and "*" in masked["tax_id"]
+    assert masked["account_number"].endswith("1234")
+    assert "*" in masked["account_number"]
+    assert masked["tax_id"] != "123-45-6789"
+    assert "*" in masked["tax_id"]
     assert masked["recipient_email"] == "j***@example.com"
     assert masked["date_of_birth"] == "1984-**-**"
-    assert masked["phone"].endswith("0199") and "*" in masked["phone"]
+    assert masked["phone"].endswith("0199")
+    assert "*" in masked["phone"]
     assert masked["actor_ip"] == "10.20.***.***"
     assert masked["nested"][0]["tenant_id"] == "22222222-2222-2222-2222-222222222222"
     assert masked["nested"][0]["passport_number"] != "P99887766"

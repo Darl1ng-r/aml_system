@@ -41,7 +41,8 @@ async def test_public_pages_serve_hashed_minified_assets_self_hosted_fonts_and_n
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
         r1 = await ac.get("/", headers={"Accept": "text/html"})
         r2 = await ac.get("/", headers={"Accept": "text/html"})
-        assert r1.status_code == 200 and r2.status_code == 200
+        assert r1.status_code == 200
+        assert r2.status_code == 200
 
         html = r1.text
         # Hashed minified assets rewritten transparently on live HTML

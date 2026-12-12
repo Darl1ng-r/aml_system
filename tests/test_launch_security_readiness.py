@@ -78,7 +78,8 @@ async def test_sec1_rfc9116_well_known_security_txt():
         body = resp.text
         assert "Contact:" in body
         assert "Preferred-Languages: en" in body
-        assert "Canonical:" in body and "/.well-known/security.txt" in body
+        assert "Canonical:" in body
+        assert "/.well-known/security.txt" in body
         exp_match = re.search(r"^Expires:\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$", body, flags=re.MULTILINE)
         assert exp_match is not None, f"Invalid RFC 9116 Expires line in security.txt:\n{body}"
         exp_dt = datetime.fromisoformat(exp_match.group(1))

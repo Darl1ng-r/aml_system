@@ -146,7 +146,8 @@ def test_custom_email_transport_registration():
 
 def test_jwt_kid_header_matches_jwks_and_cookie_path_domain():
     kid = get_active_jwt_kid()
-    assert kid is not None and kid.startswith("aml-rsa-")
+    assert kid is not None
+    assert kid.startswith("aml-rsa-")
 
     jwks_doc = get_jwks()
     jwks_kids = {k["kid"] for k in jwks_doc["keys"]}
@@ -170,9 +171,13 @@ def test_jwt_kid_header_matches_jwks_and_cookie_path_domain():
         set_cookies = [v.decode() for k, v in resp.raw_headers if k.lower() == b"set-cookie"]
         access_hdr = next(c for c in set_cookies if c.startswith("access_token="))
         refresh_hdr = next(c for c in set_cookies if c.startswith("refresh_token="))
-        assert "Path=/" in access_hdr and "HttpOnly" in access_hdr and "SameSite=strict" in access_hdr
-        assert "Domain=aml.acme.bank" in access_hdr and "Secure" in access_hdr
-        assert "Path=/api/v1/auth" in refresh_hdr and "Domain=aml.acme.bank" in refresh_hdr
+        assert "Path=/" in access_hdr
+        assert "HttpOnly" in access_hdr
+        assert "SameSite=strict" in access_hdr
+        assert "Domain=aml.acme.bank" in access_hdr
+        assert "Secure" in access_hdr
+        assert "Path=/api/v1/auth" in refresh_hdr
+        assert "Domain=aml.acme.bank" in refresh_hdr
 
         clear_resp = Response()
         clear_auth_cookies(clear_resp)
@@ -188,9 +193,12 @@ def test_role_differentiated_session_timeout_policy():
     analyst_abs, analyst_idle = get_session_timeout_policy("ANALYST")
     mlro_abs, mlro_idle = get_session_timeout_policy("MLRO")
     admin_abs, admin_idle = get_session_timeout_policy("SUPER_ADMIN")
-    assert analyst_abs == 12 * 3600 and analyst_idle == 60 * 60
-    assert mlro_abs == 8 * 3600 and mlro_idle == 30 * 60
-    assert admin_abs == 8 * 3600 and admin_idle == 30 * 60
+    assert analyst_abs == 12 * 3600
+    assert analyst_idle == 60 * 60
+    assert mlro_abs == 8 * 3600
+    assert mlro_idle == 30 * 60
+    assert admin_abs == 8 * 3600
+    assert admin_idle == 30 * 60
 
 
 @pytest.mark.anyio
@@ -480,7 +488,8 @@ async def test_email_verification_flow_and_legacy_grace_enforcement():
 
         with patch("routers.auth.consume_email_token_and_verify_atomic", side_effect=fake_atomic_verify) as mock_verify:
             r_ok = await ac.post("/api/v1/auth/email/verify/confirm", json={"token": raw_tok})
-            assert r_ok.status_code == 200 and r_ok.json()["email_verified"] is True
+            assert r_ok.status_code == 200
+            assert r_ok.json()["email_verified"] is True
             assert mock_verify.await_count == 1
             # Replay rejected
             r_replay = await ac.post("/api/v1/auth/email/verify/confirm", json={"token": raw_tok})

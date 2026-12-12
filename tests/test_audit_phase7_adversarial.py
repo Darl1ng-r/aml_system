@@ -323,7 +323,8 @@ async def test_audit_high05_webhook_decrypt_error_must_not_deliver_with_empty_se
         )
         # Must fail closed — NEVER dispatch a compliance webhook signed with an empty HMAC key
         assert ok is False
-        assert err and "Signing secret decryption failed" in err
+        assert err
+        assert "Signing secret decryption failed" in err
         mock_deliver.assert_not_called()
 
 

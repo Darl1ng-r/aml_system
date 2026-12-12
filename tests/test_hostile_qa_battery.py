@@ -434,7 +434,8 @@ class TestLayer1HostileUnitBattery:
         assert "<script>" not in cleaned["matrix"][0][0], (
             f"sanitize_model_dict failed to recurse into nested lists: {cleaned!r}"
         )
-        assert "\u202e" not in cleaned["matrix"][0][1] and "\x00" not in cleaned["matrix"][0][1]
+        assert "\u202e" not in cleaned["matrix"][0][1]
+        assert "\x00" not in cleaned["matrix"][0][1]
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1259,7 +1260,8 @@ async def test_L3_03_auth_unauthenticated_sweep_cross_tenant_idor_and_rbac():
                 assert resp.status_code in (403, 404), (
                     f"CROSS-TENANT BREACH on {method} {path}: got {resp.status_code} ({resp.text[:200]})"
                 )
-                assert "TenantA Secret" not in resp.text and "TenantA Top Secret" not in resp.text
+                assert "TenantA Secret" not in resp.text
+                assert "TenantA Top Secret" not in resp.text
 
             # Tenant B list endpoints must contain ZERO Tenant A IDs
             for list_path in ("/api/v1/alerts", "/api/v1/cases", "/api/v1/transactions"):

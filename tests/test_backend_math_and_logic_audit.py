@@ -29,7 +29,8 @@ def test_fx_rates_identity_cross_currency_and_boundaries():
     assert math.isclose(eur_to_gbp, 1.08 / 1.27, rel_tol=1e-6)
     # Zero amount and unknown currency fallback
     amt_zero, rate_zero = convert_to_base_currency_sync(0.0, "EUR", "USD")
-    assert amt_zero == 0.0 and rate_zero == 1.08
+    assert amt_zero == 0.0
+    assert rate_zero == 1.08
     # Unknown currency fails closed instead of silently assuming 1:1 USD parity
     with pytest.raises(FxRateUnavailableError):
         get_fallback_fx_rate("ZZZ", "USD")
@@ -125,7 +126,8 @@ def test_dynamic_scorer_hostile_nan_inf_and_negative_inputs():
         taint_risk=float("inf"),
     )
     score = res["dynamic_risk_score"]
-    assert not math.isnan(score) and not math.isinf(score)
+    assert not math.isnan(score)
+    assert not math.isinf(score)
     assert 0.0 <= score <= 1.0
     assert res["explainability"]["efficiency_axiom_verified"] is True
 
@@ -167,7 +169,8 @@ def test_isolation_forest_handles_nan_and_inf_in_fit_and_score():
     ])
     model = IsolationForestScratch(n_estimators=10, max_samples=4).fit(X)
     score = model.compute_anomaly_score(np.array([float("nan"), 0.5, float("inf"), 10.0, 0.0]))
-    assert math.isfinite(score) and 0.0 <= score <= 1.0
+    assert math.isfinite(score)
+    assert 0.0 <= score <= 1.0
 
 
 def test_rule_backtest_zero_base_usd_does_not_fallback_to_raw_amount():

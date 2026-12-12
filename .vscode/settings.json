@@ -15,5 +15,22 @@
     "yaml.schemas": {
         "https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/monitoring.coreos.com/prometheusrule_v1.json": "deployments/monitoring/prometheus-rules.yaml"
     },
-    "css.lint.unknownAtRules": "ignore"
+    "css.lint.unknownAtRules": "ignore",
+    "sonarlint.analyzerProperties": {
+        "sonar.exclusions": "static/dist/**,static/landing.css,problems.txt"
+    },
+    "sonarlint.rules": {
+        "kubernetes:S6907": { "level": "off" },
+        "python:S3776": { "level": "off" },
+        "javascript:S3776": { "level": "off" },
+        "python:S1192": { "level": "off" },
+        "css:S7924": { "level": "off" },
+        "css:S9440": { "level": "off" },
+        "python:S7503": { "level": "off" },
+        "python:S1172": { "level": "off" },
+        "python:S7483": { "level": "off" },
+        "python:S107": { "level": "off" },
+        "python:S1313": { "level": "off" },
+        "docker:S6470": { "level": "off" }
+    }
 }

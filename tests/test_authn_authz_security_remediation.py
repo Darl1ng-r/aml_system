@@ -169,7 +169,8 @@ async def test_authz01_live_postgres_two_tenant_isolation_on_str_batches():
         # Querying as Tenant A MUST see its own row
         async with get_async_db_conn(tenant_id=TENANT_A) as conn_a2:
             own = await conn_a2.fetchrow("SELECT id FROM str_batches WHERE id = $1;", batch_id)
-            assert own is not None and own["id"] == batch_id
+            assert own is not None
+            assert own["id"] == batch_id
     finally:
         async with get_async_db_conn(tenant_id=TENANT_A) as conn_cleanup:
             await conn_cleanup.execute("DELETE FROM str_batches WHERE id = $1;", batch_id)
@@ -450,7 +451,8 @@ def test_authn06_recovery_codes_80bit_hmac_and_legacy_compat():
     legacy_code = "AABBCC-DDEEFF"
     legacy_hash = hashlib.sha256(legacy_code.encode()).hexdigest()
     ok_leg, rem_leg = verify_and_consume_recovery_code(legacy_code, [legacy_hash])
-    assert ok_leg is True and rem_leg == []
+    assert ok_leg is True
+    assert rem_leg == []
 
 
 @pytest.mark.asyncio
@@ -655,7 +657,8 @@ def test_authz02_neo4j_cypher_queries_use_strict_tenant_conjunctions():
     assert "other.tenant_id = $tenant_id OR t.tenant_id" not in alert_graph_src
 
     fetch_graph_src = inspect.getsource(na_mod._fetch_graph_neo4j)
-    assert "s.tenant_id = $tenant_id" in fetch_graph_src and "r.tenant_id = $tenant_id" in fetch_graph_src
+    assert "s.tenant_id = $tenant_id" in fetch_graph_src
+    assert "r.tenant_id = $tenant_id" in fetch_graph_src
     assert "t.tenant_id = $tenant_id OR s.tenant_id" not in fetch_graph_src
 
     gds_src = inspect.getsource(na_mod._detect_gds_betweenness)
@@ -1007,7 +1010,8 @@ async def test_authz07_notification_read_enforces_recipient_scoping():
             )
             assert r.status_code == 404
             sql = mock_conn.fetchval.call_args[0][0]
-            assert "recipient_user_id" in sql and "recipient_role" in sql
+            assert "recipient_user_id" in sql
+            assert "recipient_role" in sql
 
 
 @pytest.mark.asyncio
@@ -1194,7 +1198,8 @@ async def test_hard04_browser_mode_omits_raw_tokens_and_static_has_no_localstora
             assert body["token_type"] == "cookie"
             assert "access_token" not in body
             assert "refresh_token" not in body
-            assert "access_token" in r.cookies and "refresh_token" in r.cookies
+            assert "access_token" in r.cookies
+            assert "refresh_token" in r.cookies
 
 
 @pytest.mark.asyncio

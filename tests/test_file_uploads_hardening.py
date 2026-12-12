@@ -177,13 +177,16 @@ def test_sec10_filename_sanitization_defeats_rtlo_ads_crlf_traversal_and_reserve
 
     # Windows reserved device names neutralized
     safe_con, ext_con = sanitize_upload_filename("CON.pdf")
-    assert safe_con == "file_CON.pdf" and ext_con == ".pdf"
+    assert safe_con == "file_CON.pdf"
+    assert ext_con == ".pdf"
     safe_nul, _ = sanitize_upload_filename("nul.csv")
     assert safe_nul == "file_nul.csv"
 
     # Long filename truncates stem WITHOUT chopping off extension (and still blocks .exe!)
     long_safe, long_ext = sanitize_upload_filename(("x" * 240) + ".pdf")
-    assert long_ext == ".pdf" and long_safe.endswith(".pdf") and len(long_safe) <= 120
+    assert long_ext == ".pdf"
+    assert long_safe.endswith(".pdf")
+    assert len(long_safe) <= 120
     with pytest.raises(HTTPException):
         sanitize_upload_filename(("x" * 240) + ".exe")
 
@@ -222,7 +225,8 @@ def test_sec10_deep_container_ooxml_pdf_flate_json_depth_and_headerless_text():
     # JSON nesting depth bomb blocked
     deep_json = (b'{"a":' * 25) + b"1" + (b"}" * 25)
     ok_dj, reason_dj = inspect_upload_payload(deep_json, filename="deep.json", content_type="application/json", strict_magic_bytes=True)
-    assert ok_dj is False and "ExcessiveJSONComplexity" in reason_dj
+    assert ok_dj is False
+    assert "ExcessiveJSONComplexity" in reason_dj
 
     # WebP magic validated
     assert inspect_upload_payload(_make_webp(), filename="id.webp", content_type="image/webp", strict_magic_bytes=True)[0] is True
@@ -245,7 +249,8 @@ def test_sec10_deep_container_ooxml_pdf_flate_json_depth_and_headerless_text():
         content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         strict_magic_bytes=True,
     )
-    assert ok_cross is False and "OOXMLTypeMismatch" in r_cross
+    assert ok_cross is False
+    assert "OOXMLTypeMismatch" in r_cross
 
     # OOXML XXE declaration blocked
     xxe_buf = io.BytesIO()
@@ -257,7 +262,8 @@ def test_sec10_deep_container_ooxml_pdf_flate_json_depth_and_headerless_text():
         filename="xxe.docx",
         content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
-    assert ok_xxe is False and "XXE" in r_xxe
+    assert ok_xxe is False
+    assert "XXE" in r_xxe
 
     # OOXML external attachedTemplate relationship injection blocked
     rel_buf = io.BytesIO()
@@ -273,7 +279,8 @@ def test_sec10_deep_container_ooxml_pdf_flate_json_depth_and_headerless_text():
         filename="tpl.docx",
         content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
-    assert ok_rel is False and "ExternalTemplateInjection" in r_rel
+    assert ok_rel is False
+    assert "ExternalTemplateInjection" in r_rel
 
     # Spoofed central-directory + local-header ZIP bomb rejected (caught by header/CRC or streaming inflation)
     bomb_buf = io.BytesIO()
@@ -289,20 +296,23 @@ def test_sec10_deep_container_ooxml_pdf_flate_json_depth_and_headerless_text():
         filename="spoof_bomb.docx",
         content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
-    assert ok_spoof_small is False and r_spoof_small in ("BLOCKED:ZipBombRatio", "BLOCKED:MalformedZipContainer")
+    assert ok_spoof_small is False
+    assert r_spoof_small in ("BLOCKED:ZipBombRatio", "BLOCKED:MalformedZipContainer")
     # Case 2: Unpatched 2 MiB entry bypassing declared check via patched MIN_RATIO_CHECK or high inflation ratio
     ok_bomb, r_bomb = inspect_upload_payload(
         raw_zip,
         filename="real_bomb.docx",
         content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
-    assert ok_bomb is False and "ZipBomb" in r_bomb
+    assert ok_bomb is False
+    assert "ZipBomb" in r_bomb
 
     # PDF FlateDecode compressed stream hiding /JavaScript blocked
     compressed_js = zlib.compress(b"1 0 obj << /S /JavaScript /JS (this.exportDataObject()) >> endobj")
     obf_pdf = b"%PDF-1.7\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n" + compressed_js + b"\nendstream\nendobj\n"
     ok_pdf, r_pdf = inspect_upload_payload(obf_pdf, filename="obf.pdf", content_type="application/pdf")
-    assert ok_pdf is False and "ActivePDFContent" in r_pdf
+    assert ok_pdf is False
+    assert "ActivePDFContent" in r_pdf
 
     # Bad PDF version header rejected
     ok_bad_ver, _ = inspect_upload_payload(b"%PDF-9.9\nfake", filename="v.pdf", content_type="application/pdf", strict_magic_bytes=True)
@@ -341,7 +351,8 @@ def test_sec10_image_recompression_strips_exif_gps_trailing_bytes_and_blocks_bom
 
     # Clean static WebP passes; animated multi-frame WebP rejected
     res_webp = sanitize_and_recompress_image(_make_webp(), "image/webp")
-    assert res_webp.recompressed is True and res_webp.width == 6
+    assert res_webp.recompressed is True
+    assert res_webp.width == 6
     with pytest.raises(ImageSanitizationError) as anim_exc:
         sanitize_and_recompress_image(_make_webp(animated=True), "image/webp", reject_animated=True)
     assert anim_exc.value.code == "ANIMATED_IMAGE_REJECTED"

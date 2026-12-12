@@ -136,7 +136,8 @@ def test_high2_zero_base_http_middleware_in_app_stack():
 
     for cls in (TrustedProxyMiddleware, SecurityHeadersMiddleware, CSRFProtectionMiddleware):
         assert not issubclass(cls, BaseHTTPMiddleware), f"{cls.__name__} must not subclass BaseHTTPMiddleware"
-        assert "__call__" in cls.__dict__ and callable(cls.__dict__["__call__"])
+        assert "__call__" in cls.__dict__
+        assert callable(cls.__dict__["__call__"])
 
     for mw in app.user_middleware:
         cls = mw.cls
@@ -393,7 +394,8 @@ async def test_section4_compliance_reports_support_etag_304_with_no_store():
             r1 = await ac.get("/api/v1/reports/sar-summary", headers={"Authorization": f"Bearer {token}"})
             assert r1.status_code == 200
             etag = r1.headers.get("ETag")
-            assert etag and etag.startswith('"')
+            assert etag
+            assert etag.startswith('"')
             assert "no-store" in r1.headers.get("Cache-Control", "")
             assert r1.headers.get("CDN-Cache-Control") == "no-store"
 

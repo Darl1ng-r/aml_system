@@ -431,8 +431,10 @@ def test_client_pillar_frontend_and_contract_invariants():
     assert "applyOptimisticAlertPatch" in triage_html
     assert "esc(ownerName)" in triage_html
     assert "esc(b.rule_name)" in exec_html
-    assert "If-Match" in rules_html and "412" in rules_html
-    assert "If-Match" in sar_html and "412" in sar_html
+    assert "If-Match" in rules_html
+    assert "412" in rules_html
+    assert "If-Match" in sar_html
+    assert "412" in sar_html
 
     # OpenAPI & TypeScript contract files exist and match live schema
     assert (ROOT / "contracts" / "openapi.json").exists()

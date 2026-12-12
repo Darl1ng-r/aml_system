@@ -638,7 +638,7 @@ body:has(.graph-layout) {
 .sentinel-notif-body { font-size: 11.5px; color: #4B4F5A; line-height: 1.4; }
 .sentinel-notif-sev { font-family: var(--font-data); font-size: 10px; padding: 1px 6px; border-radius: 4px; font-weight: 600; }
 .sentinel-notif-sev.CRITICAL { background: #FDF2F1; color: #C13B33; }
-.sentinel-notif-sev.WARNING { background: #FEF8EC; color: #B87514; }
+.sentinel-notif-sev.WARNING { background: #FEF8EC; color: #9A5D0A; }
 .sentinel-notif-sev.INFO { background: #EEF8F3; color: #1F7A4D; }
 
 dialog.sentinel-cmdk-dialog {

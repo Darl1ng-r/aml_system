@@ -82,7 +82,8 @@ def test_sec12_sast_secret_dependency_container_sbom_and_cosign_contracts():
 
     # Secret scanning & Dependabot 5-ecosystem template (without invalid custom labels)
     gitleaks = (ROOT / ".gitleaks.toml").read_text(encoding="utf-8")
-    assert "aml-live-api-key" in gitleaks and "aml-vault-service-token" in gitleaks
+    assert "aml-live-api-key" in gitleaks
+    assert "aml-vault-service-token" in gitleaks
     dependabot = yaml.safe_load((TPL_GH / "dependabot.yml").read_text(encoding="utf-8"))
     updates = dependabot["updates"]
     ecosystems = {u["package-ecosystem"] for u in updates}
