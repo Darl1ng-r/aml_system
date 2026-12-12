@@ -7,7 +7,7 @@
 # - Shell-less pure-Python entrypoint & HEALTHCHECK (zero curl/bash in runtime)
 
 # Stage 1: Python Build & Dependencies
-FROM python:3.11.9-slim-bookworm AS builder
+FROM python:3.11-slim-bookworm AS builder
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 WORKDIR /build
@@ -42,7 +42,7 @@ COPY static ./static
 RUN node scripts/build_frontend_assets.mjs
 
 # Stage 3: Hardened Minimal Runtime Container (P1-05, P1-14, P3-01, P3-07, Section 11)
-FROM python:3.11.9-slim-bookworm AS runtime
+FROM python:3.11-slim-bookworm AS runtime
 
 LABEL org.opencontainers.image.title="AML Sentinel API & Workers" \
       org.opencontainers.image.description="Hardened minimal non-root AML compliance platform runtime" \
@@ -61,9 +61,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     WEB_CONCURRENCY=2 \
     TRUSTED_PROXY_CIDRS=127.0.0.1
 
-# Minimal runtime libs + unprivileged user 10001:10001 (/usr/sbin/nologin) + strip SUID/SGID & pip
-# hadolint ignore=DL3008
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Minimal runtime libs + Debian security patches + unprivileged user 10001:10001 (/usr/sbin/nologin) + strip SUID/SGID & pip
+# hadolint ignore=DL3005,DL3008
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     libpq5 \
     libgomp1 \
     && rm -rf /var/lib/apt/lists/* \

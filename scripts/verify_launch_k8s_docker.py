@@ -175,7 +175,8 @@ def main() -> int:
     # 6. Minimal base images & clean runtime
     hc_test = " ".join((compose_api.get("healthcheck") or {}).get("test") or [])
     check(
-        "python:3.11.9-slim-bookworm" in dockerfile
+        "python:3.11" in dockerfile
+        and "slim-bookworm" in dockerfile
         and "pip uninstall -y pip setuptools wheel" in dockerfile
         and "chmod a-s" in dockerfile
         and "curl" not in hc_test
