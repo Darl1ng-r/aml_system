@@ -53,16 +53,22 @@ regex = '''(?i)(?:PII_ENCRYPTION_KEY|FERNET_KEY|JWT_SECRET_KEY|METRICS_SECRET)\s
 tags = ["crypto", "pii", "critical"]
 
 [allowlist]
-description = "Narrowly scoped synthetic test fixtures and example templates"
+description = "Narrowly scoped synthetic test fixtures, public feed URLs, ExternalSecret path refs, and example templates"
 paths = [
   '''^\.env\.example$''',
   '''^\.env\.production\.example$''',
   '''^tests/''',
   '''^docs/''',
 ]
+regexes = [
+  '''token=dG9rZW4tMjAxNw''',
+  '''key:\s*aml/(?:encryption|observability|jwt|gateway|postgres|redis|neo4j|elasticsearch|fincen|watchlists)\b''',
+]
 stopwords = [
   "CHANGE_ME",
   "REPLACE_ME",
+  "REPLACE_WITH_",
   "SYNTHETIC_TEST_ONLY",
+  "SecretTestKey123456",
   "dev_local_only",
 ]
