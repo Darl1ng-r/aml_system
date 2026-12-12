@@ -202,6 +202,9 @@ def upgrade() -> None:
     # ── 5. Performance indexes for alert triage inbox ─────────────────────────
     op.execute(
         """
+        ALTER TABLE alerts
+            ADD COLUMN IF NOT EXISTS assigned_officer_id UUID;
+
         CREATE INDEX IF NOT EXISTS idx_alerts_tenant_status_severity
             ON alerts(tenant_id, status, threat_level, created_at DESC);
 
