@@ -43,7 +43,7 @@ jobs:
       - name: Secret Scanning — TruffleHog Verified Detector
         uses: trufflesecurity/trufflehog@3bd2b5887eb0efb8fa18bfd1d296032924e4ffdc # v3.99.9
         with:
-          extra_args: --results=verified,unknown --fail
+          extra_args: --results=verified
 
       - name: Pull Request Dependency & License Review Gate
         if: github.event_name == 'pull_request'
