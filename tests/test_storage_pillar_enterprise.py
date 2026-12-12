@@ -400,7 +400,8 @@ async def test_zero_n_plus_1_bulk_unnest_and_constant_query_counts():
     assert "unnest" in shadow_inserts[0].lower()
     # Verify lossless Decimal was passed (not float)
     execute_args = raw_shadow_conn.execute.call_args.args
-    assert isinstance(execute_args[4], Decimal) and execute_args[4] == Decimal("12345.6789")
+    assert isinstance(execute_args[4], Decimal)
+    assert execute_args[4] == Decimal("12345.6789")
 
     # C. sample_closed_false_positives_for_qa with 8 eligible rows -> ONE bulk INSERT into qa_reviews
     raw_qa_conn = AsyncMock()
@@ -448,7 +449,8 @@ async def test_zero_n_plus_1_bulk_unnest_and_constant_query_counts():
         cursor=cursor,
         read_conn_factory=_alert_read_factory,
     )
-    assert total_cnt == -1 and rows == []
+    assert total_cnt == -1
+    assert rows == []
     assert len(counting_alerts.queries) == 1
     assert "OFFSET" not in counting_alerts.queries[0].upper()
 
@@ -463,7 +465,8 @@ async def test_keyset_pagination_streaming_export_and_deep_offset_rejection():
     uid = uuid.uuid4()
     cur = encode_keyset_cursor(ts, uid)
     dec_ts, dec_uid = decode_keyset_cursor(cur)
-    assert dec_ts == ts and dec_uid == uid
+    assert dec_ts == ts
+    assert dec_uid == uid
 
     with pytest.raises(HTTPException) as exc_bad:
         decode_keyset_cursor("not-a-valid-base64-cursor!!!")
@@ -635,11 +638,13 @@ async def test_read_after_write_stickiness_and_replica_lag_auto_failover():
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         # Initial GET -> replica (False)
         r0 = await client.get("/items", headers=auth_hdr)
-        assert r0.status_code == 200 and seen_force_primary == [False]
+        assert r0.status_code == 200
+        assert seen_force_primary == [False]
 
         # Explicit X-Read-Consistency: strong -> primary (True)
         r_strong = await client.get("/items", headers={**auth_hdr, "X-Read-Consistency": "strong"})
-        assert r_strong.status_code == 200 and seen_force_primary == [False, True]
+        assert r_strong.status_code == 200
+        assert seen_force_primary == [False, True]
 
         # Mutating POST -> emits X-Read-Consistency-Window and sets 5s RAW marker
         r_mut = await client.post("/items", headers=auth_hdr)
@@ -648,7 +653,8 @@ async def test_read_after_write_stickiness_and_replica_lag_auto_failover():
 
         # Immediate follow-up GET with same session -> automatically sticks to Primary (True)!
         r_after = await client.get("/items", headers=auth_hdr)
-        assert r_after.status_code == 200 and seen_force_primary == [False, True, False, True]
+        assert r_after.status_code == 200
+        assert seen_force_primary == [False, True, False, True]
 
 
 # ── 9. Physical Cache vs. State Redis Separation & Timeout Enforcement ───────
@@ -659,7 +665,8 @@ async def test_cache_vs_state_redis_physical_separation_and_fast_timeouts():
     # A. Verify Docker Compose separates State Redis (noeviction) and Cache Redis (allkeys-lfu)
     compose = yaml.safe_load(pathlib.Path("docker-compose.yml").read_text(encoding="utf-8"))
     services = compose["services"]
-    assert "redis" in services and "redis-cache" in services
+    assert "redis" in services
+    assert "redis-cache" in services
     assert "--maxmemory-policy noeviction" in str(services["redis"]["command"])
     assert "--maxmemory-policy allkeys-lfu" in str(services["redis-cache"]["command"])
     assert "--appendonly no" in str(services["redis-cache"]["command"])
@@ -667,7 +674,9 @@ async def test_cache_vs_state_redis_physical_separation_and_fast_timeouts():
     # B. Verify Kubernetes manifest deploys separate aml-redis (noeviction) & aml-redis-cache (allkeys-lfu)
     k8s_docs = list(yaml.safe_load_all(pathlib.Path("deployments/kubernetes/redis.yaml").read_text(encoding="utf-8")))
     by_name = {d["metadata"]["name"]: d for d in k8s_docs if d and "metadata" in d}
-    assert "aml-redis" in by_name and "aml-redis-cache" in by_name and "aml-redis-cache-service" in by_name
+    assert "aml-redis" in by_name
+    assert "aml-redis-cache" in by_name
+    assert "aml-redis-cache-service" in by_name
     state_cmd = " ".join(by_name["aml-redis"]["spec"]["template"]["spec"]["containers"][0]["command"])
     cache_cmd = " ".join(by_name["aml-redis-cache"]["spec"]["template"]["spec"]["containers"][0]["command"])
     assert "--maxmemory-policy noeviction" in state_cmd
@@ -692,7 +701,9 @@ async def test_cache_aside_stampede_per_negative_failopen_and_outbox_invalidatio
     k = build_cache_key("metrics_exec", TENANT_ID, "summary", version="v2")
     assert k == f"v2:metrics_exec:{TENANT_ID}:summary"
     ttls = {compute_jittered_ttl(100, jitter_ratio=0.15) for _ in range(30)}
-    assert min(ttls) >= 100 and max(ttls) <= 115 and len(ttls) > 1
+    assert min(ttls) >= 100
+    assert max(ttls) <= 115
+    assert len(ttls) > 1
 
     # B. PER / XFetch probabilistic early refresh math
     now_ts = 1000.0
@@ -782,7 +793,9 @@ async def test_cache_aside_stampede_per_negative_failopen_and_outbox_invalidatio
         cache_none=True,
         negative_ttl=25,
     )
-    assert r1 is None and r2 is None and miss_loads == 1
+    assert r1 is None
+    assert r2 is None
+    assert miss_loads == 1
     neg_key = build_cache_key("acct_lookup", TENANT_ID, "nonexistent-999")
     assert NEGATIVE_SENTINEL in store[neg_key]
 
@@ -819,7 +832,8 @@ async def test_cache_aside_stampede_per_negative_failopen_and_outbox_invalidatio
                 "payload": {"keys": [target_key], "namespace": "stampede_test"},
             }
         )
-    assert ok is True and err is None
+    assert ok is True
+    assert err is None
     assert target_key not in store
 
 
@@ -835,8 +849,10 @@ async def test_storage_observability_collector_exports_postgres_and_redis_metric
     snapshot = await sample_storage_telemetry_once()
     assert snapshot["hot_tables_sampled"] >= 5
     assert isinstance(snapshot["replica_lag_seconds"], float)
-    assert snapshot["redis_state"] and "hit_ratio" in snapshot["redis_state"]
-    assert snapshot["redis_cache"] and "hit_ratio" in snapshot["redis_cache"]
+    assert snapshot["redis_state"]
+    assert "hit_ratio" in snapshot["redis_state"]
+    assert snapshot["redis_cache"]
+    assert "hit_ratio" in snapshot["redis_cache"]
 
     metrics_text = generate_metrics_text()
     required_metrics = (
