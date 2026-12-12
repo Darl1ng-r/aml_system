@@ -230,7 +230,8 @@ async def test_e2e_idempotency_sequential_replay_mismatch_422_and_concurrent_bur
                 DEFAULT_TENANT,
                 conc_flag_key,
             )
-            assert cnt1 == 1 and cnt2 == 1
+            assert cnt1 == 1
+            assert cnt2 == 1
     finally:
         async with get_async_db_conn(tenant_id=DEFAULT_TENANT) as conn:
             await conn.execute(
@@ -349,7 +350,8 @@ async def test_e2e_auth_cross_tenant_isolation_privilege_escalation_and_suspende
                     headers=super_hdrs,
                     json={"reason": "Hostile QA suspension enforcement check"},
                 )
-                assert r_susp.status_code == 200 and r_susp.json()["status"] == "SUSPENDED"
+                assert r_susp.status_code == 200
+                assert r_susp.json()["status"] == "SUSPENDED"
 
                 r_blocked = await client.get("/api/v1/enterprise/plans", headers=admin_b_hdrs)
                 assert r_blocked.status_code == 403, (

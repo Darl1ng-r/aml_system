@@ -288,7 +288,10 @@ class TestHostileFeatureFlagsAndQuotas:
         }
         for sneaky_id in ("rogue_user\u200b", "\u202erogue_user", "rogue_user\ufeff"):
             res = evaluate_flag(flag, subject_id=sneaky_id)
-            assert res["enabled"] is False and res["reason"] == "user_blocked", (
+            assert res["enabled"] is False, (
+                f"Denylist bypassed with invisible Unicode subject_id={sneaky_id!r}: {res}"
+            )
+            assert res["reason"] == "user_blocked", (
                 f"Denylist bypassed with invisible Unicode subject_id={sneaky_id!r}: {res}"
             )
 

@@ -228,7 +228,7 @@ async def enforce_ethical_wall(
                 logger.debug("Ethical-wall mock fetchrow exhausted; skipped in unit mock")
             except Exception as exc:
                 if is_hardened:
-                    logger.error("Ethical-wall linked_account_id lookup failed (fail-closed): %s", exc)
+                    logger.exception("Ethical-wall linked_account_id lookup failed (fail-closed)")
                     raise HTTPException(
                         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                         detail="Unable to verify ethical-wall policy; please retry.",
@@ -282,7 +282,7 @@ async def enforce_ethical_wall(
             acc_rows = []
         except Exception as exc:
             if is_hardened:
-                logger.error("Ethical-wall sensitivity_tier lookup failed (fail-closed): %s", exc)
+                logger.exception("Ethical-wall sensitivity_tier lookup failed (fail-closed)")
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail="Unable to verify entity sensitivity policy; please retry.",
@@ -376,7 +376,7 @@ async def enforce_resource_ethical_wall(
         raise
     except Exception as exc:
         if getattr(settings, "is_hardened", settings.is_production):
-            logger.error("Resource ethical-wall check failed (fail-closed): %s", exc)
+            logger.exception("Resource ethical-wall check failed (fail-closed)")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Unable to verify entity sensitivity policy; please retry.",

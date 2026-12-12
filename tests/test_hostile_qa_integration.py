@@ -505,7 +505,8 @@ async def test_integration_mid_flight_redis_and_db_drops_fail_safe_and_fail_clos
     try:
         with patch("services.idempotency.get_async_redis_client", side_effect=ConnectionError("Redis connection reset")):
             is_cached, payload = await check_idempotency(idem_key, tenant_id=DEFAULT_TENANT, request_hash=req_hash)
-            assert is_cached is False and payload is None
+            assert is_cached is False
+            assert payload is None
 
             # Second concurrent attempt while L2 is IN_FLIGHT -> 409 Conflict even with Redis down!
             with pytest.raises(HTTPException) as exc_409:

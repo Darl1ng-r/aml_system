@@ -50,12 +50,14 @@ resource "cloudflare_load_balancer_pool" "cell_us_east_1" {
   minimum_origins = 1
   check_regions   = ["ENAM", "WNAM"]
 
-  origins {
-    name    = "us-east-1-ingress"
-    address = var.us_east_1_origin_address
-    enabled = true
-    weight  = 1.0
-  }
+  origins = [
+    {
+      name    = "us-east-1-ingress"
+      address = var.us_east_1_origin_address
+      enabled = true
+      weight  = 1.0
+    },
+  ]
 }
 
 resource "cloudflare_load_balancer_pool" "cell_eu_west_1" {
@@ -66,12 +68,14 @@ resource "cloudflare_load_balancer_pool" "cell_eu_west_1" {
   minimum_origins = 1
   check_regions   = ["WEU", "EEU"]
 
-  origins {
-    name    = "eu-west-1-ingress"
-    address = var.eu_west_1_origin_address
-    enabled = true
-    weight  = 1.0
-  }
+  origins = [
+    {
+      name    = "eu-west-1-ingress"
+      address = var.eu_west_1_origin_address
+      enabled = true
+      weight  = 1.0
+    },
+  ]
 }
 
 resource "cloudflare_load_balancer" "aml_global_geo_lb" {
@@ -81,39 +85,26 @@ resource "cloudflare_load_balancer" "aml_global_geo_lb" {
   proxied          = true
   steering_policy  = "geo"
   session_affinity = "none" # Stateless REST APIs; /ws affinity handled at ingress-ws
-  fallback_pool_id = cloudflare_load_balancer_pool.cell_us_east_1.id
-  default_pool_ids = [
+  fallback_pool    = cloudflare_load_balancer_pool.cell_us_east_1.id
+  default_pools = [
     cloudflare_load_balancer_pool.cell_us_east_1.id,
     cloudflare_load_balancer_pool.cell_eu_west_1.id,
   ]
 
-  region_pools {
-    region = "WEU"
-    pool_ids = [
+  region_pools = {
+    WEU = [
       cloudflare_load_balancer_pool.cell_eu_west_1.id,
       cloudflare_load_balancer_pool.cell_us_east_1.id,
     ]
-  }
-
-  region_pools {
-    region = "EEU"
-    pool_ids = [
+    EEU = [
       cloudflare_load_balancer_pool.cell_eu_west_1.id,
       cloudflare_load_balancer_pool.cell_us_east_1.id,
     ]
-  }
-
-  region_pools {
-    region = "ENAM"
-    pool_ids = [
+    ENAM = [
       cloudflare_load_balancer_pool.cell_us_east_1.id,
       cloudflare_load_balancer_pool.cell_eu_west_1.id,
     ]
-  }
-
-  region_pools {
-    region = "WNAM"
-    pool_ids = [
+    WNAM = [
       cloudflare_load_balancer_pool.cell_us_east_1.id,
       cloudflare_load_balancer_pool.cell_eu_west_1.id,
     ]
