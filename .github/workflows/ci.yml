@@ -287,19 +287,47 @@ jobs:
           AML_APP_PASSWORD: aml_app_password_test_2026
         run: |
           alembic upgrade head
+          python -c "
+          import os, pg8000
+          conn = pg8000.connect(
+              host=os.environ['POSTGRES_HOST'],
+              port=int(os.environ['POSTGRES_PORT']),
+              user=os.environ['POSTGRES_USER'],
+              password=os.environ['POSTGRES_PASSWORD'],
+              database=os.environ['POSTGRES_DB'],
+          )
+          conn.autocommit = True
+          cur = conn.cursor()
+          cur.execute(\"\"\"
+              INSERT INTO tenants (id, name)
+              VALUES ('00000000-0000-0000-0000-000000000001'::uuid, 'Default Tenant')
+              ON CONFLICT (id) DO NOTHING;
+          \"\"\")
+          cur.execute(\"\"\"
+              INSERT INTO users (id, tenant_id, username, role, password_hash)
+              VALUES (
+                  '00000000-0000-0000-0000-000000000010'::uuid,
+                  '00000000-0000-0000-0000-000000000001'::uuid,
+                  'admin',
+                  'ADMIN',
+                  'ci-test-non-login-placeholder'
+              )
+              ON CONFLICT (username) DO NOTHING;
+          \"\"\")
+          conn.close()
+          print('Seeded CI default tenant and baseline ADMIN user.')
+          "
 
       - name: Run Test Suite with Mandatory 70% Coverage Gate
         env:
           ENVIRONMENT: test
-          ENABLE_TLS: "false"
           STRICT_MTLS: "false"
-          RUN_EMBEDDED_WORKER: "false"
           OUTBOUND_EGRESS_ENABLED: "false"
           POSTGRES_HOST: localhost
           POSTGRES_PORT: 5432
           POSTGRES_DB: aml_compliance
-          POSTGRES_USER: aml_user
-          POSTGRES_PASSWORD: aml_password
+          POSTGRES_USER: aml_app
+          POSTGRES_PASSWORD: aml_app_password_test_2026
           REDIS_HOST: localhost
           REDIS_PORT: 6379
           AML_APP_PASSWORD: aml_app_password_test_2026
@@ -309,7 +337,6 @@ jobs:
       - name: Run Active In-Process DAST Smoke Probe & All Live Pre-Launch Gates
         env:
           ENVIRONMENT: test
-          ENABLE_TLS: "false"
           STRICT_MTLS: "false"
           RUN_EMBEDDED_WORKER: "false"
           OUTBOUND_EGRESS_ENABLED: "false"
@@ -317,8 +344,8 @@ jobs:
           POSTGRES_HOST: localhost
           POSTGRES_PORT: 5432
           POSTGRES_DB: aml_compliance
-          POSTGRES_USER: aml_user
-          POSTGRES_PASSWORD: aml_password
+          POSTGRES_USER: aml_app
+          POSTGRES_PASSWORD: aml_app_password_test_2026
           REDIS_HOST: localhost
           REDIS_PORT: 6379
           AML_APP_PASSWORD: aml_app_password_test_2026
