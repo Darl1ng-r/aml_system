@@ -150,7 +150,7 @@ jobs:
           bandit -r main.py config.py domain repositories routers services database workers observability scripts -ll -f sarif -o bandit-sast.sarif
 
       - name: Upload Bandit SAST SARIF to GitHub Security
-        if: always()
+        if: always() && hashFiles('bandit-sast.sarif') != ''
         uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
         with:
           sarif_file: "bandit-sast.sarif"
@@ -167,7 +167,7 @@ jobs:
             --error
 
       - name: Upload Semgrep SAST SARIF to GitHub Security
-        if: always()
+        if: always() && hashFiles('semgrep-sast.sarif') != ''
         uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
         with:
           sarif_file: "semgrep-sast.sarif"

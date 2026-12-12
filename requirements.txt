@@ -47,7 +47,7 @@ yarl==1.25.1
 rapidfuzz==3.14.5
 # ML / Risk Scoring
 xgboost==2.1.4
-lightgbm==4.5.0
+lightgbm==4.6.0
 shap==0.46.0
 scikit-learn==1.6.1
 joblib==1.4.2
