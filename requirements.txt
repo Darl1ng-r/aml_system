@@ -21,7 +21,7 @@ h11==0.16.0
 idna==3.21
 multidict==7.2.1
 neo4j==5.16.0
-numpy==2.5.1
+numpy==2.4.6
 packaging==26.4
 pg8000==1.31.8
 propcache==0.5.4
