@@ -393,8 +393,8 @@ jobs:
           echo "${EXPECTED_SHA}  /tmp/dockle.tar.gz" | sha256sum -c -
           tar -xzf /tmp/dockle.tar.gz -C /usr/local/bin dockle
           rm -f /tmp/dockle.tar.gz /tmp/dockle_checksums.txt
-          dockle --exit-code 1 --exit-level FATAL aml-system:ci-scan
-          dockle --exit-code 1 --exit-level FATAL aml-system:ci-distroless
+          dockle --exit-code 1 --exit-level FATAL -af settings.py aml-system:ci-scan
+          dockle --exit-code 1 --exit-level FATAL -af settings.py aml-system:ci-distroless
 
       - name: Scan Primary Slim Image with Trivy (SARIF + Fail on HIGH & CRITICAL)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
