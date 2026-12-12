@@ -62,14 +62,25 @@ async def run_partition_maintenance(
                 "Refusing to run drop_expired_outbox_partitions() under a NOBYPASSRLS role: "
                 "RLS would hide unpublished tenant outbox events."
             )
-        outbox_created = await conn.fetchval(
-            "SELECT ensure_outbox_weekly_partitions(2, $1);",
-            int(outbox_weeks_ahead),
-        )
-        audit_created = await conn.fetchval(
-            "SELECT ensure_audit_monthly_partitions(2, $1);",
-            int(audit_months_ahead),
-        )
+        outbox_created = 0
+        audit_created = 0
+        try:
+            outbox_created = await conn.fetchval(
+                "SELECT ensure_outbox_weekly_partitions(2, $1);",
+                int(outbox_weeks_ahead),
+            )
+            audit_created = await conn.fetchval(
+                "SELECT ensure_audit_monthly_partitions(2, $1);",
+                int(audit_months_ahead),
+            )
+        except asyncpg.InsufficientPrivilegeError as ddl_exc:
+            if can_see_all_tenants or enforce_drop_priv:
+                raise
+            logger.warning(
+                "Skipping partition pre-creation DDL in non-hardened dev mode under unprivileged "
+                "role (%s); configure OUTBOX_DATABASE_URL (aml_outbox_worker) for full maintenance.",
+                ddl_exc,
+            )
         tx_archive_created = 0
         try:
             tx_archive_created = await conn.fetchval(

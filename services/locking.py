@@ -149,32 +149,41 @@ async def _persist_and_validate_db_lock(
                     "expires_at": existing_row["expires_at"].isoformat() if existing_row["expires_at"] else None,
                 }
 
-        acquired_owner = await conn.fetchval(
-            """
-            INSERT INTO resource_locks (
-                resource_type, resource_id, locked_by, locked_by_name,
-                tenant_id, locked_at, expires_at, lock_token, released_at, force_broken_by
+        try:
+            acquired_owner = await conn.fetchval(
+                """
+                INSERT INTO resource_locks (
+                    resource_type, resource_id, locked_by, locked_by_name,
+                    tenant_id, locked_at, expires_at, lock_token, released_at, force_broken_by
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, NULL)
+                ON CONFLICT (resource_type, resource_id) DO UPDATE
+                SET locked_by = EXCLUDED.locked_by,
+                    locked_by_name = EXCLUDED.locked_by_name,
+                    locked_at = EXCLUDED.locked_at,
+                    expires_at = EXCLUDED.expires_at,
+                    lock_token = EXCLUDED.lock_token,
+                    released_at = NULL,
+                    force_broken_by = NULL
+                WHERE resource_locks.tenant_id = EXCLUDED.tenant_id
+                  AND (
+                      resource_locks.expires_at <= NOW()
+                      OR resource_locks.released_at IS NOT NULL
+                      OR resource_locks.locked_by = EXCLUDED.locked_by
+                  )
+                RETURNING locked_by;
+                """,
+                res_type, uuid.UUID(str(resource_id)), uuid.UUID(str(user_id)), username,
+                uuid.UUID(str(tenant_id)), now, expires_at, uuid.UUID(lock_token)
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, NULL)
-            ON CONFLICT (resource_type, resource_id) DO UPDATE
-            SET locked_by = EXCLUDED.locked_by,
-                locked_by_name = EXCLUDED.locked_by_name,
-                locked_at = EXCLUDED.locked_at,
-                expires_at = EXCLUDED.expires_at,
-                lock_token = EXCLUDED.lock_token,
-                released_at = NULL,
-                force_broken_by = NULL
-            WHERE resource_locks.tenant_id = EXCLUDED.tenant_id
-              AND (
-                  resource_locks.expires_at <= NOW()
-                  OR resource_locks.released_at IS NOT NULL
-                  OR resource_locks.locked_by = EXCLUDED.locked_by
-              )
-            RETURNING locked_by;
-            """,
-            res_type, uuid.UUID(str(resource_id)), uuid.UUID(str(user_id)), username,
-            uuid.UUID(str(tenant_id)), now, expires_at, uuid.UUID(lock_token)
-        )
+        except Exception as rls_exc:
+            # Under FORCE ROW LEVEL SECURITY (NOBYPASSRLS), PostgreSQL raises SQLSTATE 42501
+            # (InsufficientPrivilegeError) when ON CONFLICT DO UPDATE collides with a row owned
+            # by another tenant whose USING clause hides it. Fail closed without leaking tenant info.
+            if getattr(rls_exc, "sqlstate", None) == "42501" or "row-level security policy" in str(rls_exc):
+                acquired_owner = None
+            else:
+                raise
         if acquired_owner is None:
             # Atomic conditional UPSERT lost a concurrent race to another active holder
             holder_row = await conn.fetchrow(
