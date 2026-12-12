@@ -175,7 +175,7 @@ class SiemForwarderService:
                         severity=severity,
                         formatted_envelope=formatted,
                     )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("Failed to durably enqueue SIEM event %s for tenant %s", event_type, resolved_tenant)
                 return False
 

@@ -598,7 +598,12 @@
             });
           }
           flows.forEach(c => {
-            const members = Array.isArray(c) ? c : (Array.isArray(c?.cycle) ? c.cycle : []);
+            let members = [];
+            if (Array.isArray(c)) {
+              members = c;
+            } else if (Array.isArray(c?.cycle)) {
+              members = c.cycle;
+            }
             members.forEach(m => {
               const resolved = accToNodeId[String(m)] || String(m);
               cycleNodeIds.add(resolved);

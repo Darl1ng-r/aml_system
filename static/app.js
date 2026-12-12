@@ -1,6 +1,6 @@
 // Handle unhandled Promise rejections globally to prevent silent failures
 window.addEventListener('unhandledrejection', (event) => {
-    if (event.reason && event.reason.name === 'AbortError') return;
+    if (event.reason?.name === 'AbortError') return;
     console.error('Unhandled Promise Rejection:', event.reason);
 });
 
@@ -1133,11 +1133,11 @@ function _esc(val) {
     if (typeof window.escapeHtml === 'function') return window.escapeHtml(val);
     if (val === null || val === undefined) return '';
     return String(val)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
 }
 
 function _handleCaseLockConflict(data, banner, textEl, timerEl, forceBtn) {
@@ -1577,7 +1577,7 @@ async function fetchAndRenderAlertDetails(id, alert, signal = undefined) {
         });
         if (!response.ok) return;
         const details = await response.json();
-        if (signal && signal.aborted) return;
+        if (signal?.aborted) return;
 
         _renderKycSnapshotDetails(details.entity);
 
@@ -1600,7 +1600,7 @@ async function fetchAndRenderAlertDetails(id, alert, signal = undefined) {
             _renderLinkedEntitiesList(details.linked_entities);
         }
     } catch (e) {
-        if (e && e.name === 'AbortError') return;
+        if (e?.name === 'AbortError') return;
         console.warn("Could not load enhanced alert details:", e);
     }
 }
@@ -1692,7 +1692,7 @@ async function loadGraphData(alertId, alert) {
         const graphData = await response.json();
         renderVisNetworkGraph(graphData, alert);
     } catch (e) {
-        if (e && e.name === 'AbortError') return;
+        if (e?.name === 'AbortError') return;
         log(`Failed to fetch graph data: ${e.message}.`, 'warn');
         renderVisNetworkGraph({ nodes: [], edges: [] }, alert);
     }

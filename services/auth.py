@@ -631,7 +631,7 @@ async def _verify_token_version(
     except ValueError:
         if settings.is_hardened:
             raise credentials_exception
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception("Token version verification failed in both Redis and PostgreSQL")
         if settings.is_hardened:
             raise credentials_exception

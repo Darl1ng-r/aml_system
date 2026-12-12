@@ -63,7 +63,7 @@ export function setup() {
   );
   check(loginRes, { 'authenticated load test session': (r) => r.status === 200 });
   const body = loginRes.json();
-  return { token: body && body.access_token ? body.access_token : '' };
+  return { token: body?.access_token ?? '' };
 }
 
 export default function runLoadTest(data) {

@@ -1,19 +1,19 @@
 {
   "version": 1,
-  "build_hash": "v-8fbc44b04ef7",
-  "total_raw_bytes": 497556,
-  "total_min_bytes": 328137,
-  "saved_bytes": 169419,
+  "build_hash": "v-158773bdd692",
+  "total_raw_bytes": 497340,
+  "total_min_bytes": 328135,
+  "saved_bytes": 169205,
   "assets": {
     "app.js": {
-      "dist": "dist/app.0dc60fcf.min.js",
-      "url": "/static/dist/app.0dc60fcf.min.js",
-      "hash": "0dc60fcf",
-      "sha256": "0dc60fcfdf426e421ac1a5c4212653a9328b03a3edca920a5f334f6faa0cbd79",
-      "raw_bytes": 103820,
-      "min_bytes": 67009,
-      "brotli_bytes": 16874,
-      "gzip_bytes": 19607
+      "dist": "dist/app.2716d08d.min.js",
+      "url": "/static/dist/app.2716d08d.min.js",
+      "hash": "2716d08d",
+      "sha256": "2716d08da01cb3867d31e4b8d048dd7d2923ca32d2c1ff70492e4a2613352f48",
+      "raw_bytes": 103798,
+      "min_bytes": 67004,
+      "brotli_bytes": 16870,
+      "gzip_bytes": 19603
     },
     "sentinel-i18n.js": {
       "dist": "dist/sentinel-i18n.371854a6.min.js",
@@ -116,14 +116,14 @@
       "gzip_bytes": 3033
     },
     "style.css": {
-      "dist": "dist/style.386bd6cf.min.css",
-      "url": "/static/dist/style.386bd6cf.min.css",
-      "hash": "386bd6cf",
-      "sha256": "386bd6cf7c6942c2e5d1bb04833351d73a0483c676cf0f8cb005d47473bf066c",
-      "raw_bytes": 65834,
-      "min_bytes": 48390,
-      "brotli_bytes": 8654,
-      "gzip_bytes": 9766
+      "dist": "dist/style.931519a4.min.css",
+      "url": "/static/dist/style.931519a4.min.css",
+      "hash": "931519a4",
+      "sha256": "931519a4e6a2663c0159ec9328fb44810c6d682d24d0113579de716339404674",
+      "raw_bytes": 65640,
+      "min_bytes": 48393,
+      "brotli_bytes": 8640,
+      "gzip_bytes": 9757
     },
     "landing.css": {
       "dist": "dist/landing.465a2bad.min.css",

@@ -596,7 +596,7 @@
           throw new Error(data.detail || `Simulation failed (HTTP ${res.status})`);
         }
         const resultsDiv = document.getElementById('sim-results');
-        const esc = window.escapeHtml || ((s) => String(s));
+        const esc = window.escapeHtml || String;
 
         if (data.is_suspicious) {
           resultsDiv.innerHTML = `

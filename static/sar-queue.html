@@ -451,7 +451,12 @@
         let deadlineBadge = '';
         if (d.status !== 'FILED' && d.days_until_deadline !== null && d.days_until_deadline !== undefined) {
           const days = Number(d.days_until_deadline);
-          const color = days < 0 ? '#B91C1C' : (days <= 7 ? '#B45309' : '#4B5563');
+          let color = '#4B5563';
+          if (days < 0) {
+            color = '#B91C1C';
+          } else if (days <= 7) {
+            color = '#B45309';
+          }
           const label = days < 0 ? `OVERDUE (${Math.abs(days)}d)` : `BSA D-${days}`;
           deadlineBadge = `<div class="mono" style="font-size:0.68rem; margin-top:3px; color:${color}; font-weight:600;">${label}</div>`;
         }

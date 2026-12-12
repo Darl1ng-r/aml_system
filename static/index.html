@@ -121,7 +121,9 @@
                 bar.style.display = 'inline-flex';
               }
             }
-          } catch (_) {}
+          } catch (_) {
+            // Storage unavailable in restricted/private mode
+          }
         })();
       </script>
 
@@ -865,11 +867,11 @@
         }
         function _escEvidenceHtml(val) {
           return String(val ?? '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;')
+            .replaceAll('"', '&quot;')
+            .replaceAll("'", '&#39;');
         }
         const safeCaseId = encodeURIComponent(String(caseId || ''));
         container.innerHTML = items.map(ev => {
@@ -932,7 +934,7 @@
       };
       const dotIdx = selectedFile.name.lastIndexOf('.');
       const fileExt = dotIdx >= 0 ? selectedFile.name.slice(dotIdx).toLowerCase() : '';
-      if (!Object.prototype.hasOwnProperty.call(_EV_LIMITS_MB, fileExt)) {
+      if (!Object.hasOwn(_EV_LIMITS_MB, fileExt)) {
         await window.SentinelDialog.alert('Unsupported file extension. Permitted: PDF, PNG, JPG, JPEG, WEBP, TXT, CSV, JSON, DOCX, XLSX.', { title: 'Upload Rejected' });
         return;
       }

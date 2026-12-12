@@ -188,6 +188,7 @@
             showBanner('success', 'This documentation request has already been submitted. Thank you.');
           }
         } catch (err) {
+          console.warn('RFI portal metadata fetch failed:', err);
           formWrap.style.display = 'none';
           showBanner('error', 'Unable to connect to verification server.');
         }
@@ -210,7 +211,7 @@
             const limitsMb = { '.pdf': 25, '.png': 10, '.jpg': 10, '.jpeg': 10, '.csv': 10, '.txt': 5 };
             const di = f.name.lastIndexOf('.');
             const fExt = di >= 0 ? f.name.slice(di).toLowerCase() : '';
-            if (!Object.prototype.hasOwnProperty.call(limitsMb, fExt)) {
+            if (!Object.hasOwn(limitsMb, fExt)) {
               throw new Error('Unsupported document type. Permitted: PDF, PNG, JPG, JPEG, TXT, CSV.');
             }
             if (f.size === 0) {

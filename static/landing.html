@@ -537,12 +537,12 @@
   <!-- ===================================================================== -->
   <!-- ACCESSIBLE PLATFORM OVERVIEW MODAL (#video-walkthrough-modal)         -->
   <!-- ===================================================================== -->
-  <div
+  <dialog
     id="video-walkthrough-modal"
     class="ms-modal-backdrop hidden"
-    role="dialog"
     aria-modal="true"
     aria-labelledby="walkthrough-modal-title"
+    style="border:none; width:100%; height:100%; max-width:none; max-height:none; margin:0;"
   >
     <div class="ms-modal-card">
       <div class="ms-modal-head">
@@ -588,7 +588,7 @@
         </div>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Deferred Landing Page Controller -->
   <script src="/static/landing.js?v=20261119-v4" defer></script>

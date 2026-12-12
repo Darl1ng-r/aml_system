@@ -13,7 +13,6 @@ Cryptographically Signed Examiner Packet & Time-Boxed Auditor Room Service (P2-3
 """
 
 import base64
-import binascii
 import csv
 import hashlib
 import html

@@ -2333,16 +2333,6 @@ table tbody tr:focus-visible,
   outline-offset: -2px;
 }
 
-/* 4. Mobile Core Navigation Fallback inside Modules Dropdown */
-.sentinel-mobile-core-nav {
-  display: none;
-}
-@media (max-width: 768px) {
-  .sentinel-mobile-core-nav {
-    display: block;
-  }
-}
-
 /* 5. Formatted Compliance Report Metric Grids */
 .ops-metric-grid {
   display: grid;
@@ -2369,7 +2359,7 @@ table tbody tr:focus-visible,
   font-size: 16px;
   font-weight: 700;
   color: #141517;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 .ops-raw-details {
   margin-top: 6px;

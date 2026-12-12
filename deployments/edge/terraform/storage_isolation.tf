@@ -45,6 +45,12 @@ variable "backup_bucket_name" {
   default     = "aml-pitr-backups-worm-prod"
 }
 
+variable "access_logs_bucket_name" {
+  type        = string
+  description = "Dedicated S3 server access logs bucket for regulatory evidence bucket audit logging."
+  default     = "aml-s3-access-logs-prod"
+}
+
 resource "aws_s3_bucket" "evidence_locker" {
   bucket              = var.evidence_bucket_name
   object_lock_enabled = true
@@ -55,6 +61,12 @@ resource "aws_s3_bucket" "evidence_locker" {
     Compliance     = "BSA-5YR-WORM"
     ManagedBy      = "terraform"
   }
+}
+
+resource "aws_s3_bucket_logging" "evidence_locker" {
+  bucket        = aws_s3_bucket.evidence_locker.id
+  target_bucket = var.access_logs_bucket_name
+  target_prefix = "s3-access-logs/evidence-locker/"
 }
 
 resource "aws_s3_bucket_ownership_controls" "evidence_locker" {

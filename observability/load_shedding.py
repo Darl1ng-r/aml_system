@@ -57,7 +57,7 @@ _in_flight_drained_events: list[Any] = []
 
 def _notify_in_flight_drained() -> None:
     if _in_flight_requests <= 0 and _in_flight_drained_events:
-        for ev in list(_in_flight_drained_events):
+        for ev in _in_flight_drained_events:
             ev.set()
 
 

@@ -452,8 +452,8 @@
         <div class="kafka-card">
           <div class="ent-kpi-label" style="margin-bottom:0.8rem;">Feature Flags & Rollouts</div>
           <form id="entNewFlagForm" class="ent-inline-form">
-            <input class="ent-input" id="entFlagKey" placeholder="flag_key (e.g. ml_v2_scoring)" required>
-            <input class="ent-input" id="entFlagName" placeholder="Display Name" required>
+            <input class="ent-input" id="entFlagKey" placeholder="flag_key (e.g. ml_v2_scoring)" aria-label="Feature flag key" required>
+            <input class="ent-input" id="entFlagName" placeholder="Display Name" aria-label="Feature flag display name" required>
             <input class="ent-input" id="entFlagRollout" type="number" min="0" max="100" value="100" style="width:76px;" aria-label="Rollout percentage">
             <button type="submit" class="ent-btn-sm">Save Flag</button>
           </form>

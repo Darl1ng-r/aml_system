@@ -342,7 +342,7 @@ class RateLimiter:
                 return
         except HTTPException:
             raise
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if enforce_fail_closed:
                 logger.exception("Rate limiter fail-closed triggered due to Redis outage")
                 raise HTTPException(

@@ -322,7 +322,7 @@ async def _fetch_sanctions_and_geo_flags(
                 )
             ):
                 sanctions_hit = True
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("Sanctions screening failed within rules engine")
             record_rule_degraded("GEOGRAPHIC_SANCTIONS")
             sanctions_degraded = True

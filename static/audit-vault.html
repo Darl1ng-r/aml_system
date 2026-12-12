@@ -356,7 +356,7 @@
   </div>
 
   <!-- State Diff Slide-over Drawer -->
-  <dialog class="drawer-overlay" id="drawerOverlay" aria-label="State Diff Drawer" onkeydown="if(event.key==='Escape') closeDrawer(event)" onclick="closeDrawer(event)">
+  <dialog class="drawer-overlay" id="drawerOverlay" aria-label="State Diff Drawer">
     <div class="diff-drawer" id="diffDrawer">
       <div style="display:flex; justify-content:space-between; align-items:center;">
         <h3 style="font-size:1.1rem; font-weight:600;">Audit Event Detail</h3>
@@ -616,7 +616,16 @@
       }
     }
 
-    window.addEventListener('DOMContentLoaded', loadAuditLogs);
+    window.addEventListener('DOMContentLoaded', () => {
+      const overlay = document.getElementById('drawerOverlay');
+      if (overlay) {
+        overlay.addEventListener('click', closeDrawer);
+      }
+      window.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') closeDrawer(event);
+      });
+      loadAuditLogs();
+    });
   </script>
 </body>
 </html>

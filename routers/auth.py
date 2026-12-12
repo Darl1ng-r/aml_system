@@ -1828,7 +1828,7 @@ async def mfa_setup(
                 await enforce_step_up_auth(current_user, require_mfa=False)
     except HTTPException:
         raise
-    except Exception as db_err:  # noqa: BLE001
+    except Exception as db_err:
         if getattr(settings, "is_hardened", settings.is_production):
             logger.exception("MFA existing-state check failed (fail-closed)")
             raise HTTPException(

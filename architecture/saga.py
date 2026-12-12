@@ -138,7 +138,7 @@ class SagaOrchestrator:
                     try:
                         await done_step.compensate(ctx)
                         compensated_names.append(done_step.name)
-                    except Exception as comp_exc:  # noqa: BLE001
+                    except Exception as comp_exc:
                         logger.exception(
                             "Compensation failed for step '%s' in saga '%s'",
                             done_step.name,

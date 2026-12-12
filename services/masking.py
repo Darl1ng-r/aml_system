@@ -347,7 +347,7 @@ class PIIMaskingMiddleware:
                             final_body = json.dumps(masked, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                             headers["X-PII-Masked"] = "true"
                             headers["Content-Length"] = str(len(final_body))
-                        except Exception:  # noqa: BLE001
+                        except Exception:
                             logger.exception("JSON PII masking failed on 2xx response (fail-closed)")
                             err_body = json.dumps(
                                 {"detail": "Unable to apply mandatory PII masking to response."},

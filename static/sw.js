@@ -50,9 +50,38 @@ self.addEventListener('activate', (event) => {
     );
 });
 
+async function handleNavigateRequest(req) {
+    try {
+        return await fetch(req);
+    } catch (_err) {
+        const fallback = await caches.match(OFFLINE_URL);
+        if (fallback) return fallback;
+        return new Response(
+            '<!DOCTYPE html><html lang="en"><body><h1>Offline</h1><p>Reconnect to resume AML Sentinel.</p></body></html>',
+            { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
+    }
+}
+
+async function handleStaticAssetRequest(req) {
+    const cached = await caches.match(req);
+    if (cached) return cached;
+    const networkRes = await fetch(req);
+    if (networkRes?.ok && networkRes.type === 'basic') {
+        const clone = networkRes.clone();
+        try {
+            const cache = await caches.open(STATIC_CACHE);
+            await cache.put(req, clone);
+        } catch (_err) {
+            // Best-effort cache write; ignore quota/storage errors
+        }
+    }
+    return networkRes;
+}
+
 self.addEventListener('fetch', (event) => {
     const req = event.request;
-    if (!req || req.method !== 'GET') return;
+    if (req?.method !== 'GET') return;
 
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
@@ -64,12 +93,7 @@ self.addEventListener('fetch', (event) => {
 
     // Authenticated HTML navigations: strictly network-only, falling back to /offline only on network failure
     if (req.mode === 'navigate') {
-        event.respondWith(
-            fetch(req).catch(() => caches.match(OFFLINE_URL).then((res) => res || new Response(
-                '<!DOCTYPE html><html lang="en"><body><h1>Offline</h1><p>Reconnect to resume AML Sentinel.</p></body></html>',
-                { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
-            )))
-        );
+        event.respondWith(handleNavigateRequest(req));
         return;
     }
 
@@ -78,17 +102,6 @@ self.addEventListener('fetch', (event) => {
         || url.pathname === '/static/lucide.min.js';
 
     if (isStaticAsset) {
-        event.respondWith(
-            caches.match(req).then((cached) => {
-                if (cached) return cached;
-                return fetch(req).then((networkRes) => {
-                    if (networkRes && networkRes.ok && networkRes.type === 'basic') {
-                        const clone = networkRes.clone();
-                        caches.open(STATIC_CACHE).then((cache) => cache.put(req, clone)).catch(() => {});
-                    }
-                    return networkRes;
-                });
-            })
-        );
+        event.respondWith(handleStaticAssetRequest(req));
     }
 });

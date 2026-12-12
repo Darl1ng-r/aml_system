@@ -15,7 +15,7 @@
         var loc = localStorage.getItem('sentinel_locale') || 'en-US';
         document.documentElement.lang = loc;
         document.documentElement.dir = loc.toLowerCase().startsWith('ar') ? 'rtl' : 'ltr';
-      } catch (_) {}
+      } catch (_) { /* Storage unavailable in restricted/private mode */ }
     })();
   </script>
   <style>
@@ -150,9 +150,9 @@
       <p>
         AML Sentinel could not reach the compliance server. For BSA and privacy security, live case records are never stored offline on disk. Once your connection returns, this page will reconnect automatically.
       </p>
-      <div id="offline-status" class="status-note" role="status" aria-live="polite">
+      <output id="offline-status" class="status-note" aria-live="polite" style="display:block;">
         Waiting for network connection…
-      </div>
+      </output>
       <div class="actions">
         <button type="button" id="btn-offline-retry" class="btn btn-primary">Retry Connection</button>
         <a href="/dashboard" class="btn">Return to Workspace</a>

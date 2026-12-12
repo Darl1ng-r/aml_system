@@ -92,7 +92,7 @@ function collectUsedLucideIcons() {
   }
 
   walk(STATIC_DIR);
-  return [...used].sort();
+  return [...used].sort((a, b) => a.localeCompare(b));
 }
 
 async function buildTreeShakenLucide() {
@@ -114,7 +114,7 @@ async function buildTreeShakenLucide() {
     pascalIcons[toPascalCase(kebabName)] = svgChildren;
   }
 
-  const runtimeSource = `
+  const runtimeSource = String.raw`
 /**
  * @license lucide v1.44.0 (tree-shaken ${Object.keys(subset).length}-icon AML Sentinel subset) - ISC
  */
@@ -187,7 +187,7 @@ async function buildTreeShakenLucide() {
   function splitClasses(obj) {
     if (!obj || !obj.class) return [];
     if (Array.isArray(obj.class)) return obj.class;
-    return typeof obj.class === "string" ? obj.class.split(/\\s+/) : [];
+    return typeof obj.class === "string" ? obj.class.split(/\s+/) : [];
   }
 
   function combineClasses(...parts) {
@@ -281,29 +281,33 @@ async function buildMinifiedDist() {
   let totalRawBytes = 0;
   let totalMinBytes = 0;
 
-  for (const relPath of MANAGED_ASSETS) {
-    const srcPath = path.join(STATIC_DIR, relPath);
-    if (!fs.existsSync(srcPath)) continue;
+  const existingAssets = MANAGED_ASSETS.filter((relPath) =>
+    fs.existsSync(path.join(STATIC_DIR, relPath))
+  );
+  const transformedEntries = await Promise.all(
+    existingAssets.map(async (relPath) => {
+      const srcPath = path.join(STATIC_DIR, relPath);
+      const rawText = fs.readFileSync(srcPath, "utf8");
+      const rawBytes = Buffer.byteLength(rawText, "utf8");
+      const ext = path.extname(relPath).toLowerCase();
+      const loader = ext === ".css" ? "css" : "js";
+      const transformed = await esbuild.transform(rawText, {
+        loader,
+        minify: true,
+        target: loader === "js" ? ["es2020", "chrome100", "firefox100", "safari15"] : ["chrome100", "firefox100", "safari15"],
+        legalComments: "none",
+      });
+      return { relPath, rawBytes, ext, minText: transformed.code };
+    })
+  );
 
-    const rawText = fs.readFileSync(srcPath, "utf8");
-    const rawBytes = Buffer.byteLength(rawText, "utf8");
-    const ext = path.extname(relPath).toLowerCase();
-    const loader = ext === ".css" ? "css" : "js";
-
-    const transformed = await esbuild.transform(rawText, {
-      loader,
-      minify: true,
-      target: loader === "js" ? ["es2020", "chrome100", "firefox100", "safari15"] : ["chrome100", "firefox100", "safari15"],
-      legalComments: "none",
-    });
-
-    const minText = transformed.code;
+  for (const { relPath, rawBytes, ext, minText } of transformedEntries) {
     const minBytes = Buffer.byteLength(minText, "utf8");
     const sha256 = crypto.createHash("sha256").update(minText, "utf8").digest("hex");
     const shortHash = sha256.slice(0, 8);
     combinedHash.update(`${relPath}:${sha256}\n`);
 
-    const baseStem = relPath.replace(/\//g, "-").replace(/\.min\.(js|css)$/i, "").replace(/\.(js|css)$/i, "");
+    const baseStem = relPath.replaceAll("/", "-").replace(/\.min\.(js|css)$/i, "").replace(/\.(js|css)$/i, "");
     const distFilename = `${baseStem}.${shortHash}.min${ext}`;
     const distRelPath = `dist/${distFilename}`;
     const distAbsPath = path.join(DIST_DIR, distFilename);
@@ -372,7 +376,9 @@ async function main() {
   );
 }
 
-main().catch((err) => {
+try {
+  await main();
+} catch (err) {
   console.error("[assets] Build failed:", err);
   process.exit(1);
-});
+}

@@ -824,10 +824,13 @@
         const tx = a.transaction || {};
         const ownerName = a.owner_name || tx.sender_name || 'Account Holder';
         const subjectAcct = a.subject_account_id || tx.sender || 'ACC-****';
-        const amountVal = a.amount != null ? a.amount : (tx.amount != null ? tx.amount : 0);
-        const assigneeLabel = (a.assignee && a.assignee !== 'Unassigned')
-          ? a.assignee
-          : (a.assigned_officer_id ? 'Assigned' : null);
+        const amountVal = a.amount ?? tx.amount ?? 0;
+        let assigneeLabel = null;
+        if (a.assignee && a.assignee !== 'Unassigned') {
+          assigneeLabel = a.assignee;
+        } else if (a.assigned_officer_id) {
+          assigneeLabel = 'Assigned';
+        }
 
         const sevClass = esc((a.threat_level || 'LOW').toLowerCase());
         const score = Math.round(Number(a.ai_risk_score || 0) * 100);
@@ -883,7 +886,7 @@
 
     function toggleSelectAllAlerts(checked) {
       document.querySelectorAll('.triage-row-cb').forEach(cb => {
-        const id = cb.getAttribute('data-alert-id');
+        const id = cb.dataset.alertId;
         cb.checked = checked;
         if (id) {
           if (checked) selectedAlertIds.add(id);
@@ -1143,7 +1146,8 @@
       }
 
       if (workbenchData && workbenchData.alert) {
-        selectedAlert = Object.assign({}, selectedAlert, {
+        selectedAlert = {
+          ...selectedAlert,
           explainability: workbenchData.alert.explainability || selectedAlert.explainability,
           escalations: workbenchData.escalations || [],
           evidence_count: workbenchData.evidence_count || 0,
@@ -1193,7 +1197,7 @@
       }
 
       const tx = alert.transaction || {};
-      const drawerAmount = alert.amount != null ? alert.amount : (tx.amount != null ? tx.amount : 0);
+      const drawerAmount = alert.amount ?? tx.amount ?? 0;
       const drawerSender = alert.subject_account_id || tx.sender || 'N/A';
       const drawerReceiver = alert.counterparty_account_id || tx.receiver || 'N/A';
       const score = Math.round(Number(alert.ai_risk_score || 0) * 100);
@@ -1257,10 +1261,10 @@
     }
 
     function applyOptimisticAlertPatch(alertId, patchFields) {
-      const snapshot = allAlerts.map(a => Object.assign({}, a));
-      allAlerts = allAlerts.map(a => (a.id === alertId ? Object.assign({}, a, patchFields) : a));
+      const snapshot = allAlerts.map(a => ({ ...a }));
+      allAlerts = allAlerts.map(a => (a.id === alertId ? { ...a, ...patchFields } : a));
       if (selectedAlert && selectedAlert.id === alertId) {
-        selectedAlert = Object.assign({}, selectedAlert, patchFields);
+        selectedAlert = { ...selectedAlert, ...patchFields };
       }
       updateKPIs();
       renderAlertsTable();

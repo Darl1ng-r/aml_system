@@ -801,7 +801,13 @@
         const tierEl = document.getElementById('dossierRiskTier');
         tierEl.innerText = d.risk_tier;
         const tierUpper = String(d.risk_tier || '').toUpperCase();
-        tierEl.className = `status-pill ${tierUpper.includes('CRITICAL') || tierUpper.includes('HIGH') ? 'pill-red' : (tierUpper.includes('MED') ? 'pill-amber' : 'pill-green')}`;
+        let tierPillClass = 'pill-green';
+        if (tierUpper.includes('CRITICAL') || tierUpper.includes('HIGH')) {
+          tierPillClass = 'pill-red';
+        } else if (tierUpper.includes('MED')) {
+          tierPillClass = 'pill-amber';
+        }
+        tierEl.className = `status-pill ${tierPillClass}`;
 
         const isFrozen = d.status === 'FROZEN';
         const freezeBtn = document.getElementById('freezeBtn');

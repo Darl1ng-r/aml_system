@@ -506,7 +506,7 @@ async def update_legacy_rules_config(
                     conn_factory=_get_db,
                 )
                 db_ok = True
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("Failed to persist rules to PostgreSQL")
 
             try:

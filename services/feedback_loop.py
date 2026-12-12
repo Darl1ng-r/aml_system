@@ -365,7 +365,7 @@ class ActiveLearningFeedbackService:
                 logger.info(
                     "[Online Learning] Promoted tenant=%s Isolation Forest (%d baseline + %d FP*2; %d SAR anchors excluded from fit).",
                     tenant_id or "global",
-                    X_base.shape[0],
+                    x_base.shape[0],
                     len(fp_features),
                     len(sar_features),
                 )

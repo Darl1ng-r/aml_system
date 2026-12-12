@@ -78,7 +78,7 @@
     }
     .card-title { font-size: 0.9rem; font-weight: 600; margin-bottom: 0.85rem; color: var(--text-main); display: flex; justify-content: space-between; align-items: center; }
     .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.65rem; }
-    label { display: block; font-size: 0.72rem; color: var(--text-muted); margin-bottom: 0.25rem; }
+    label, .ops-report-title { display: block; font-size: 0.72rem; color: var(--text-muted); margin-bottom: 0.25rem; }
     input, select, textarea {
       width: 100%;
       background: var(--bg-card);
@@ -259,11 +259,11 @@
       <div class="card">
         <div class="card-title"><span>Live Regulatory Reports &amp; Watchlist Providers</span><button class="btn btn-primary" onclick="loadReportsAndWatchlist()">Refresh Live Snapshots</button></div>
         <div class="grid-2">
-          <div><label>Suspicious Activity Filings (30-Day Overview)</label><div id="repSar" class="ops-report-slot">Loading...</div></div>
-          <div><label>Currency Transaction Reports Summary</label><div id="repCtr" class="ops-report-slot">Loading...</div></div>
-          <div><label>Alert-to-SAR Conversion Funnel</label><div id="repConv" class="ops-report-slot">Loading...</div></div>
-          <div><label>KYC Verification Coverage</label><div id="repKyc" class="ops-report-slot">Loading...</div></div>
-          <div style="grid-column:1/-1;"><label>Sanctions &amp; Watchlist Data Feeds</label><div id="repWatchlist" class="ops-report-slot">Loading...</div></div>
+          <div><div class="ops-report-title">Suspicious Activity Filings (30-Day Overview)</div><div id="repSar" class="ops-report-slot">Loading...</div></div>
+          <div><div class="ops-report-title">Currency Transaction Reports Summary</div><div id="repCtr" class="ops-report-slot">Loading...</div></div>
+          <div><div class="ops-report-title">Alert-to-SAR Conversion Funnel</div><div id="repConv" class="ops-report-slot">Loading...</div></div>
+          <div><div class="ops-report-title">KYC Verification Coverage</div><div id="repKyc" class="ops-report-slot">Loading...</div></div>
+          <div style="grid-column:1/-1;"><div class="ops-report-title">Sanctions &amp; Watchlist Data Feeds</div><div id="repWatchlist" class="ops-report-slot">Loading...</div></div>
         </div>
       </div>
     </section>
@@ -274,7 +274,7 @@
         <div class="card">
           <div class="card-title">GDPR / CCPA DSAR Data Export</div>
           <div style="display:flex; gap:0.5rem; margin-bottom:0.75rem;">
-            <input id="dsarAccount" placeholder="Account Number (e.g. DE8937040044)">
+            <input id="dsarAccount" placeholder="Account Number (e.g. DE8937040044)" aria-label="Account Number for DSAR Export">
             <button class="btn btn-primary" onclick="runDsarExport()">Export DSAR</button>
           </div>
           <pre id="dsarOutput" class="json-box">Enter an account number to export data subject records.</pre>
@@ -288,7 +288,7 @@
             <div style="grid-column:1/-1;"><button type="submit" class="btn btn-danger">Place Legal Hold</button></div>
           </form>
           <div style="display:flex; gap:0.5rem;">
-            <input id="lhReleaseId" placeholder="Legal Hold UUID to release">
+            <input id="lhReleaseId" placeholder="Legal Hold UUID to release" aria-label="Legal Hold UUID to release">
             <button class="btn" onclick="releaseLegalHold()">Release Hold</button>
           </div>
         </div>
@@ -403,21 +403,30 @@
         return true;
       });
       if (!filtered.length) {
-        const msg = _caseStatusFilter === 'OPEN'
-          ? 'No open investigation cases.'
-          : (_caseStatusFilter === 'CLOSED' ? 'No closed cases found.' : 'No cases found.');
+        let msg = 'No cases found.';
+        if (_caseStatusFilter === 'OPEN') {
+          msg = 'No open investigation cases.';
+        } else if (_caseStatusFilter === 'CLOSED') {
+          msg = 'No closed cases found.';
+        }
         tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:1.25rem; color:var(--text-dim);">${msg}</td></tr>`;
         return;
       }
       tbody.innerHTML = filtered.map(c => {
         const st = String(c.status || 'OPEN').toUpperCase();
         const pr = String(c.priority || 'MEDIUM').toUpperCase();
-        const stCls = st === 'CLOSED'
-          ? 'status-draft'
-          : (st.includes('PENDING') ? 'status-pending' : 'status-approved');
-        const prCls = pr === 'CRITICAL'
-          ? 'badge-red'
-          : (pr === 'HIGH' ? 'badge-amber' : 'status-draft');
+        let stCls = 'status-approved';
+        if (st === 'CLOSED') {
+          stCls = 'status-draft';
+        } else if (st.includes('PENDING')) {
+          stCls = 'status-pending';
+        }
+        let prCls = 'status-draft';
+        if (pr === 'CRITICAL') {
+          prCls = 'badge-red';
+        } else if (pr === 'HIGH') {
+          prCls = 'badge-amber';
+        }
         const safeCid = safe(c.id || '');
         const actionsHtml = st !== 'CLOSED'
           ? `<button type="button" class="btn case-note-btn" style="padding:6px 12px; font-size:0.75rem;" data-case-id="${safeCid}">+ Add Note</button>
@@ -675,7 +684,7 @@
     // 5. Reports & Watchlists — Human-Readable Metric Cards + Collapsible Raw JSON
     function formatMetricLabel(key) {
       return String(key || '')
-        .replace(/_/g, ' ')
+        .replaceAll('_', ' ')
         .replace(/\bpct\b/gi, '%')
         .replace(/\bsar\b/gi, 'SAR')
         .replace(/\bctr\b/gi, 'CTR')
@@ -697,13 +706,14 @@
       const entries = (data && typeof data === 'object' && !Array.isArray(data))
         ? Object.entries(data).filter(([, v]) => v !== null && typeof v !== 'object')
         : [];
-      const cardsHtml = entries.length
-        ? `<div class="ops-metric-grid">${entries.slice(0, 6).map(([k, v]) => `
+      const metricCardItems = entries.slice(0, 6).map(([k, v]) => `
             <div class="ops-metric-card">
               <div class="ops-metric-label">${safe(formatMetricLabel(k))}</div>
               <div class="ops-metric-val">${safe(formatMetricValue(v))}</div>
             </div>
-          `).join('')}</div>`
+          `).join('');
+      const cardsHtml = entries.length
+        ? `<div class="ops-metric-grid">${metricCardItems}</div>`
         : '';
       el.innerHTML = `
         ${cardsHtml}

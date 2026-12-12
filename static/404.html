@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/landing.css">
   <script src="/static/lucide.min.js" defer></script>
   <script>
-    (function(){try{var m=localStorage.getItem('sentinel_theme')||'system';var d=m==='dark'||(m==='system'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light';document.documentElement.style.colorScheme=d?'dark':'light';}catch(_){}})();
+    (function(){try{var m=localStorage.getItem('sentinel_theme')||'system';var d=m==='dark'||(m==='system'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light';document.documentElement.style.colorScheme=d?'dark':'light';}catch(_){/* Storage unavailable in restricted/private mode */}})();
   </script>
   <style>
     html[data-theme="dark"] body { background: #0D0F12 !important; color: #F1F3F5 !important; }
