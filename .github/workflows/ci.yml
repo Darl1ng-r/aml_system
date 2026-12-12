@@ -300,7 +300,9 @@ jobs:
           cur = conn.cursor()
           cur.execute(\"\"\"
               INSERT INTO tenants (id, name)
-              VALUES ('00000000-0000-0000-0000-000000000001'::uuid, 'Default Tenant')
+              VALUES
+                  ('00000000-0000-0000-0000-000000000001'::uuid, 'Default Tenant'),
+                  ('00000000-0000-0000-0000-000000000002'::uuid, 'Secondary CI Tenant')
               ON CONFLICT (id) DO NOTHING;
           \"\"\")
           cur.execute(\"\"\"

@@ -51,6 +51,17 @@ async def run_partition_maintenance(
     dsn = outbox_dsn or get_postgres_dsn()
     conn = await asyncpg.connect(dsn=dsn, ssl=get_ssl_context(), timeout=15)
     try:
+        # Fail-closed RLS verification before running maintenance DDL or dropping ANY
+        # outbox partition: if the connected role lacks BYPASSRLS and is not a superuser,
+        # RLS would hide PENDING/PROCESSING tenant rows and cause silent data loss!
+        can_see_all_tenants = await conn.fetchval(
+            "SELECT COALESCE(rolbypassrls OR rolsuper, FALSE) FROM pg_roles WHERE rolname = current_user;"
+        )
+        if not can_see_all_tenants and enforce_drop_priv:
+            raise PermissionError(
+                "Refusing to run drop_expired_outbox_partitions() under a NOBYPASSRLS role: "
+                "RLS would hide unpublished tenant outbox events."
+            )
         outbox_created = await conn.fetchval(
             "SELECT ensure_outbox_weekly_partitions(2, $1);",
             int(outbox_weeks_ahead),
@@ -67,18 +78,7 @@ async def run_partition_maintenance(
             )
         except Exception as archive_exc:  # noqa: BLE001
             logger.warning("transactions_archive partition helper skipped: %s", archive_exc)
-        # Fail-closed RLS verification before dropping ANY outbox partition:
-        # if the connected role lacks BYPASSRLS and is not a superuser, RLS would hide
-        # PENDING/PROCESSING tenant rows and cause silent data loss!
-        can_see_all_tenants = await conn.fetchval(
-            "SELECT COALESCE(rolbypassrls OR rolsuper, FALSE) FROM pg_roles WHERE rolname = current_user;"
-        )
         if not can_see_all_tenants:
-            if enforce_drop_priv:
-                raise PermissionError(
-                    "Refusing to run drop_expired_outbox_partitions() under a NOBYPASSRLS role: "
-                    "RLS would hide unpublished tenant outbox events."
-                )
             logger.warning(
                 "Skipping drop_expired_outbox_partitions() in non-hardened dev mode because connected "
                 "PostgreSQL role lacks BYPASSRLS; configure OUTBOX_DATABASE_URL (aml_outbox_worker) "

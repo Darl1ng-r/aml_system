@@ -294,6 +294,13 @@ def upgrade() -> None:
                 PERFORM ensure_outbox_weekly_partitions(2, 8);
 
                 CREATE TABLE transactional_outbox_default PARTITION OF transactional_outbox DEFAULT;
+                ALTER TABLE transactional_outbox_default ENABLE ROW LEVEL SECURITY;
+                ALTER TABLE transactional_outbox_default FORCE ROW LEVEL SECURITY;
+                DROP POLICY IF EXISTS transactional_outbox_tenant_isolation ON transactional_outbox_default;
+                CREATE POLICY transactional_outbox_tenant_isolation ON transactional_outbox_default
+                FOR ALL
+                USING (tenant_id IS NULL OR tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+                WITH CHECK (tenant_id IS NULL OR tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
                 SELECT ih.inhrelid::regclass INTO child_idx
                 FROM pg_inherits ih
                 JOIN pg_index ix ON ix.indexrelid = ih.inhrelid
