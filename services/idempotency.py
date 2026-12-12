@@ -113,7 +113,7 @@ async def check_idempotency(
                         if request_hash and data.get("request_hash") and data["request_hash"] != request_hash:
                             record_idempotency_event("redis", "hash_mismatch_422")
                             raise HTTPException(
-                                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                                 detail="Idempotency-Key mismatch: payload differs from previous request with identical key.",
                             )
                         record_idempotency_event("redis", "hit")
@@ -166,7 +166,7 @@ async def check_idempotency(
             await _clear_redis_only(redis_key, redis_client)
         record_idempotency_event("postgres", "hash_mismatch_422")
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Idempotency-Key mismatch: payload differs from previous request with identical key.",
         )
 

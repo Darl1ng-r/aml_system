@@ -762,48 +762,52 @@ class VersionedStaticFiles(StaticFiles):
         from services.compression import _select_encoding
 
         normalized = path.lstrip("/")
-        resolved_path = normalized
-        assets = _load_asset_manifest().get("assets") or {}
-        entry = assets.get(normalized)
-        if entry and entry.get("dist"):
-            candidate = entry["dist"]
-            if self.directory is not None and os.path.exists(os.path.join(str(self.directory), candidate)):
-                resolved_path = candidate
+        def _resolve_static_fs() -> tuple[str, str | None, str | None]:
+            res_path = normalized
+            assets = _load_asset_manifest().get("assets") or {}
+            entry = assets.get(normalized)
+            if entry and entry.get("dist"):
+                candidate = entry["dist"]
+                if self.directory is not None and os.path.exists(os.path.join(str(self.directory), candidate)):
+                    res_path = candidate
 
-        # Negotiate build-time precompressed `.br` / `.gz` sidecar when available (strictly confined to static/dist/)
-        precompressed_encoding: str | None = None
-        precompressed_abs: str | None = None
-        if (
-            self.directory is not None
-            and resolved_path.startswith("dist/")
-            and "\x00" not in resolved_path
-            and "\\" not in resolved_path
-            and ".." not in resolved_path.split("/")
-        ):
-            raw_accept = ""
-            for h_name, h_val in scope.get("headers") or []:
-                if h_name.lower() == b"accept-encoding":
-                    raw_accept = h_val.decode("latin-1")
-                    break
-            chosen = _select_encoding(raw_accept)
-            real_dist_base = os.path.realpath(os.path.join(str(self.directory), "dist"))
-            for enc, ext in (("br", ".br"), ("gzip", ".gz")):
-                if chosen == enc or (chosen == "br" and enc == "gzip"):
-                    candidate_sidecar = os.path.join(str(self.directory), f"{resolved_path}{ext}")
-                    if os.path.islink(candidate_sidecar):
-                        continue
-                    real_sidecar = os.path.realpath(candidate_sidecar)
-                    try:
-                        within_dist = (
-                            os.path.commonpath([real_dist_base, real_sidecar]) == real_dist_base
-                            and real_sidecar != real_dist_base
-                        )
-                    except ValueError:
-                        within_dist = False
-                    if within_dist and os.path.isfile(real_sidecar):
-                        precompressed_encoding = enc
-                        precompressed_abs = real_sidecar
+            # Negotiate build-time precompressed `.br` / `.gz` sidecar when available (strictly confined to static/dist/)
+            pre_enc: str | None = None
+            pre_abs: str | None = None
+            if (
+                self.directory is not None
+                and res_path.startswith("dist/")
+                and "\x00" not in res_path
+                and "\\" not in res_path
+                and ".." not in res_path.split("/")
+            ):
+                raw_accept = ""
+                for h_name, h_val in scope.get("headers") or []:
+                    if h_name.lower() == b"accept-encoding":
+                        raw_accept = h_val.decode("latin-1")
                         break
+                chosen = _select_encoding(raw_accept)
+                real_dist_base = os.path.realpath(os.path.join(str(self.directory), "dist"))
+                for enc, ext in (("br", ".br"), ("gzip", ".gz")):
+                    if chosen == enc or (chosen == "br" and enc == "gzip"):
+                        candidate_sidecar = os.path.join(str(self.directory), f"{res_path}{ext}")
+                        if os.path.islink(candidate_sidecar):
+                            continue
+                        real_sidecar = os.path.realpath(candidate_sidecar)
+                        try:
+                            within_dist = (
+                                os.path.commonpath([real_dist_base, real_sidecar]) == real_dist_base
+                                and real_sidecar != real_dist_base
+                            )
+                        except ValueError:
+                            within_dist = False
+                        if within_dist and os.path.isfile(real_sidecar):
+                            pre_enc = enc
+                            pre_abs = real_sidecar
+                            break
+            return res_path, pre_enc, pre_abs
+
+        resolved_path, precompressed_encoding, precompressed_abs = await asyncio.to_thread(_resolve_static_fs)
 
         if precompressed_encoding and precompressed_abs:
             guessed_mime, _ = mimetypes.guess_type(resolved_path)
@@ -926,7 +930,7 @@ def _serve_public_html_page(
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     accept = request.headers.get("accept", "")
-    if exc.status_code == 404 and MIME_TEXT_HTML in accept and os.path.exists("static/404.html"):
+    if exc.status_code == 404 and MIME_TEXT_HTML in accept and await asyncio.to_thread(os.path.exists, "static/404.html"):
         return _serve_public_html_page(request, "static/404.html", status_code=404)
     correlation_id = correlation_id_var.get("")
     trace_id = get_current_trace_id()
@@ -963,7 +967,7 @@ async def global_exception_handler(request: Request, exc: Exception):
     except Exception as cap_exc:  # noqa: BLE001
         logger.debug("Error tracking capture skipped: %s", cap_exc)
     accept = request.headers.get("accept", "")
-    if MIME_TEXT_HTML in accept and os.path.exists("static/500.html"):
+    if MIME_TEXT_HTML in accept and await asyncio.to_thread(os.path.exists, "static/500.html"):
         err_headers = {"X-Correlation-ID": correlation_id}
         if trace_id:
             err_headers["X-Trace-ID"] = trace_id

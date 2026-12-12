@@ -163,7 +163,7 @@ async def append_case_domain_event(
     clean_case_id = case_id.strip()
     if not clean_case_id or len(clean_case_id) > 128:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="case_id must be between 1 and 128 characters.",
         )
 
@@ -210,7 +210,7 @@ async def replay_case_aggregate(
     clean_case_id = case_id.strip()
     if not clean_case_id or len(clean_case_id) > 128:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="case_id must be between 1 and 128 characters.",
         )
     parsed_as_of: datetime | None = None

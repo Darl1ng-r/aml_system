@@ -100,7 +100,7 @@ async def create_api_key_endpoint(
                 require_signing=payload.require_signing,
             )
         except ValueError as err:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(err))
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(err))
 
         log_audit_event(
             event_type="API_KEY_CREATED",

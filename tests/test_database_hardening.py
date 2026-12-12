@@ -560,10 +560,12 @@ async def test_live_postgres_migration_046_partitions_columns_and_dr_drill():
         pytest.skip("Live DB tests disabled")
 
     dsn = get_postgres_dsn()
+    conn = None
     try:
         conn = await asyncpg.connect(dsn=dsn, ssl=get_ssl_context(), timeout=5)
     except Exception as exc:  # noqa: BLE001
         pytest.skip(f"Local PostgreSQL unavailable: {exc}")
+    assert conn is not None
 
     try:
         # Verify transactions_archive is range-partitioned with FORCE RLS and child partitions

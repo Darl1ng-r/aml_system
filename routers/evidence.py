@@ -212,7 +212,7 @@ async def _scan_and_prepare_bytes(
             details={"filename": display_filename, "scan_status": scan_status},
         )
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Evidence upload rejected by security malware scan.",
         )
 
@@ -251,7 +251,7 @@ async def _scan_and_prepare_bytes(
                 },
             )
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Evidence image rejected by security sanitization ({img_err.code}).",
             )
         stored_bytes = img_res.data
@@ -373,7 +373,7 @@ async def upload_case_evidence(
         if declared_size > meta.max_bytes:
             _record_upload_metric("rejected", "size_limit_exceeded")
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail=(
                     f"Evidence file exceeds maximum allowed size of "
                     f"{_format_mb_limit(meta.max_bytes)} for {meta.canonical_mime}."
@@ -390,7 +390,7 @@ async def upload_case_evidence(
         if raw_size > meta.max_bytes:
             _record_upload_metric("rejected", "size_limit_exceeded")
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail=(
                     f"Evidence file exceeds maximum allowed size of "
                     f"{_format_mb_limit(meta.max_bytes)} for {meta.canonical_mime}."
@@ -539,7 +539,7 @@ async def presign_evidence_upload(
     if payload.file_size > meta.max_bytes:
         _record_upload_metric("rejected", "presign_size_limit_exceeded")
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=(
                 f"Declared file size ({payload.file_size} bytes) exceeds maximum allowed size of "
                 f"{_format_mb_limit(meta.max_bytes)} for {meta.canonical_mime}."
@@ -718,7 +718,7 @@ async def confirm_presigned_evidence_upload(
             if staged_len > meta.max_bytes:
                 _record_quarantine_metric("rejected")
                 raise HTTPException(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                     detail=(
                         f"Staged evidence file exceeds maximum allowed size of "
                         f"{_format_mb_limit(meta.max_bytes)} for {meta.canonical_mime}."
@@ -745,7 +745,7 @@ async def confirm_presigned_evidence_upload(
         if len(raw_bytes) > meta.max_bytes:
             _record_quarantine_metric("rejected")
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail=(
                     f"Staged evidence file exceeds maximum allowed size of "
                     f"{_format_mb_limit(meta.max_bytes)} for {meta.canonical_mime}."
@@ -757,7 +757,7 @@ async def confirm_presigned_evidence_upload(
             if not hmac.compare_digest(actual_raw_sha, payload.expected_sha256.lower()):
                 _record_quarantine_metric("rejected")
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Staged upload SHA-256 digest does not match expected_sha256.",
                 )
 

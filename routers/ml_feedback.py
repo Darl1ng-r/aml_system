@@ -6,6 +6,7 @@ SHAP waterfall explainability, and SR 11-7 model validation reports.
 All PostgreSQL SQL lives in `repositories/analytics_repo.py`.
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -204,12 +205,18 @@ async def get_model_inventory(
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
     """Returns inventory of active AML machine learning models grounded in live artifacts."""
-    report = _load_model_report_artifact()
+    report = await asyncio.to_thread(_load_model_report_artifact)
     model_file = os.path.join(os.path.dirname(os.path.dirname(__file__)), "models", "aml_model.joblib")
-    model_exists = os.path.exists(model_file)
+
+    def _stat_model_file(path: str) -> tuple[bool, float | None]:
+        if os.path.exists(path):
+            return True, os.path.getmtime(path)
+        return False, None
+
+    model_exists, model_mtime = await asyncio.to_thread(_stat_model_file, model_file)
     last_eval = (
-        datetime.fromtimestamp(os.path.getmtime(model_file), tz=UTC).isoformat()
-        if model_exists
+        datetime.fromtimestamp(model_mtime, tz=UTC).isoformat()
+        if model_exists and model_mtime is not None
         else datetime.now(UTC).isoformat()
     )
     xgb_auc = float(report.get("test_roc_auc", 0.0))

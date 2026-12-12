@@ -145,8 +145,11 @@ class VaultClient:
         """Authenticate using a projected Kubernetes ServiceAccount JWT (zero static secret_id)."""
         from pathlib import Path
 
+        def _read_sa_jwt(path_str: str) -> str:
+            return Path(path_str).read_text(encoding="utf-8").strip()
+
         try:
-            sa_jwt = Path(jwt_path).read_text(encoding="utf-8").strip()
+            sa_jwt = await asyncio.to_thread(_read_sa_jwt, jwt_path)
         except OSError as exc:
             raise VaultAuthError(f"VaultClient: could not read Kubernetes JWT at {jwt_path}: {exc}") from exc
         if not sa_jwt:

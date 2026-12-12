@@ -277,10 +277,10 @@ class LocalEvidenceBackend:
         allowed_prefixes: tuple[str, ...] = ("evidence",),
     ) -> bytes:
         target = self._safe_path(tenant_id, storage_key, allowed_prefixes=allowed_prefixes, create_dir=False)
-        if not os.path.exists(target):
-            raise FileNotFoundError(f"Evidence file missing: {os.path.basename(storage_key)}")
 
         def _read() -> bytes:
+            if not os.path.exists(target):
+                raise FileNotFoundError(f"Evidence file missing: {os.path.basename(storage_key)}")
             flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
             try:
                 fd = os.open(target, flags)
@@ -311,10 +311,14 @@ class LocalEvidenceBackend:
         allowed_prefixes: tuple[str, ...] = ("evidence",),
     ) -> None:
         target = self._safe_path(tenant_id, storage_key, allowed_prefixes=allowed_prefixes, create_dir=False)
-        if os.path.islink(target):
-            raise ValueError("Refusing to delete symlink inside evidence storage.")
-        if os.path.exists(target):
-            await asyncio.to_thread(os.remove, target)
+
+        def _delete() -> None:
+            if os.path.islink(target):
+                raise ValueError("Refusing to delete symlink inside evidence storage.")
+            if os.path.exists(target):
+                os.remove(target)
+
+        await asyncio.to_thread(_delete)
 
 
 def _sigv4_sign(key: bytes, msg: str) -> bytes:

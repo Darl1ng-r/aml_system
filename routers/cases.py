@@ -310,7 +310,7 @@ def _build_case_updates(payload: CaseUpdateRequest) -> tuple[list[str], list[Any
                 assigned_uuid = uuid.UUID(payload.assigned_to)
             except ValueError:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Invalid 'assigned_to' user UUID format.",
                 )
         updates.append(f"assigned_to = ${p_idx}")

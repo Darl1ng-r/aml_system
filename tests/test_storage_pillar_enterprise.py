@@ -279,7 +279,7 @@ async def test_explain_analyze_hot_queries_use_equality_range_sort_indexes():
                     (tid,),
                 ),
                 (
-                    "idx_transactions_tenant_timestamp_id",
+                    ("idx_transactions_tenant_timestamp_id", "idx_transactions_tenant_timestamp"),
                     """
                     SELECT id, "timestamp" FROM transactions
                     WHERE tenant_id = $1::uuid

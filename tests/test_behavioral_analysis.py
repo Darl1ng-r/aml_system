@@ -63,6 +63,7 @@ def test_dynamic_risk_scorer_blends():
 @pytest.mark.anyio
 async def test_integration_behavioral_baseline():
     """Integration test verifying customer baseline calculation when DB is available."""
+    account_id: str | None = None
     try:
         async with get_async_db_conn() as conn:
             row = await conn.fetchrow("SELECT id FROM accounts LIMIT 1;")
@@ -72,6 +73,7 @@ async def test_integration_behavioral_baseline():
     except (asyncpg.PostgresError, OSError, RuntimeError) as e:
         pytest.skip(f"PostgreSQL database connection unavailable: {e}")
 
+    assert account_id is not None
     from services.behavioral import calculate_customer_baseline
     baseline = await calculate_customer_baseline(account_id)
     assert "avg_amount" in baseline

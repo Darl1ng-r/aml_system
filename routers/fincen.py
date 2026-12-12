@@ -152,7 +152,7 @@ async def _execute_fincen_gateway_submission(
     sar_xml = payload.sar_xml
     if not sar_xml:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="SAR XML payload is required for FinCEN filing.",
         )
     try:
@@ -162,7 +162,7 @@ async def _execute_fincen_gateway_submission(
             alert_uuid=alert_uuid, tenant_id=tenant_id, conn_factory=get_async_db_conn
         )
         await clear_idempotency_key(idemp_key, tenant_id=str(tenant_id) if tenant_id else None)
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(ve))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(ve))
     except Exception:
         logger.exception("FinCEN SAR submission failed")
         try:
