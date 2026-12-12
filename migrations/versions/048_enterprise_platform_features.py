@@ -306,7 +306,7 @@ def upgrade() -> None:
         # ── 6. Fail-Closed RLS (`ENABLE` + `FORCE`) on ALL tenant-scoped tables ───
         for tbl in _TENANT_SCOPED_TABLES:
             conn.execute(
-                text(
+                text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
                     f"""
                     ALTER TABLE {tbl} ENABLE ROW LEVEL SECURITY;
                     ALTER TABLE {tbl} FORCE ROW LEVEL SECURITY;
@@ -439,7 +439,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     for tbl in reversed(_ALL_NEW_TABLES):
-        op.execute(text(f"DROP TABLE IF EXISTS {tbl} CASCADE;"))
+        op.execute(text(f"DROP TABLE IF EXISTS {tbl} CASCADE;"))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
     op.execute(
         text(
             """

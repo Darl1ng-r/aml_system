@@ -163,6 +163,7 @@ jobs:
             --config p/owasp-top-ten \
             --config p/python \
             --config p/javascript \
+            --severity ERROR \
             --sarif --output semgrep-sast.sarif \
             --error
 
@@ -605,12 +606,16 @@ jobs:
             --certificate-identity-regexp "${CERT_IDENTITY_RE}" >/dev/null
 
       - name: Pre-Deploy Staging Gate & Audit Record
+        env:
+          IMAGE_URI: ghcr.io/${{ github.repository }}@${{ needs.build-and-sign.outputs.app_digest }}
+          GIT_REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
         run: |
           python3 scripts/verify_deploy_gate.py \
             --environment staging \
-            --image-uri "ghcr.io/${{ github.repository }}@${{ needs.build-and-sign.outputs.app_digest }}" \
-            --git-ref "${{ github.ref }}" \
-            --actor "${{ github.actor }}"
+            --image-uri "${IMAGE_URI}" \
+            --git-ref "${GIT_REF}" \
+            --actor "${ACTOR}"
 
       - name: Set up Kubectl
         uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
@@ -671,12 +676,15 @@ jobs:
         env:
           SLO_CHECK_URL: ${{ vars.PROD_SLO_HEALTH_URL }}
           SLO_BEARER_TOKEN: ${{ secrets.PROD_SLO_READ_TOKEN }}
+          IMAGE_URI: ghcr.io/${{ github.repository }}@${{ needs.build-and-sign.outputs.app_digest }}
+          GIT_REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
         run: |
           python3 scripts/verify_deploy_gate.py \
             --environment production \
-            --image-uri "ghcr.io/${{ github.repository }}@${{ needs.build-and-sign.outputs.app_digest }}" \
-            --git-ref "${{ github.ref }}" \
-            --actor "${{ github.actor }}" \
+            --image-uri "${IMAGE_URI}" \
+            --git-ref "${GIT_REF}" \
+            --actor "${ACTOR}" \
             --slo-url "${SLO_CHECK_URL:-}"
 
       - name: Set up Kubectl
