@@ -12,7 +12,7 @@ import logging
 import os
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypedDict
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 
@@ -100,8 +100,16 @@ def _resolve_attributions(parsed: dict, row: Any) -> dict:
     return attributions
 
 
-def _build_waterfall_steps(attributions: dict, base_value: float) -> tuple[list, dict]:
-    waterfall_steps = []
+class _WaterfallStep(TypedDict):
+    feature: str
+    impact: float
+    direction: str
+    start_value: float
+    end_value: float
+
+
+def _build_waterfall_steps(attributions: dict, base_value: float) -> tuple[list[_WaterfallStep], dict[str, Any]]:
+    waterfall_steps: list[_WaterfallStep] = []
     cumulative = base_value
     for feat, val in attributions.items():
         if isinstance(val, (int, float)):
@@ -117,11 +125,11 @@ def _build_waterfall_steps(attributions: dict, base_value: float) -> tuple[list,
             )
             cumulative += v
 
-    top_driver = max(
-        waterfall_steps,
-        key=lambda s: abs(s["impact"]),
-        default={"feature": "Unavailable (No Recorded Attributions)", "impact": 0.0},
-    )
+    if waterfall_steps:
+        top_step = max(waterfall_steps, key=lambda s: abs(s["impact"]))
+        top_driver: dict[str, Any] = dict(top_step)
+    else:
+        top_driver = {"feature": "Unavailable (No Recorded Attributions)", "impact": 0.0}
     return waterfall_steps, top_driver
 
 
