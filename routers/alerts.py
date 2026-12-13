@@ -935,7 +935,7 @@ async def patch_alert(
     except ValueError:
         raise HTTPException(status_code=400, detail=INVALID_ALERT_ID)
 
-    enforce_tenant_data_scope(current_user)
+    tenant_id = enforce_tenant_data_scope(current_user)
 
     if payload.officer_username and payload.status in ["CLOSE_SAR", "CLOSE_FALSE_POSITIVE"]:
         from services.locking import enforce_resource_lock_ownership
@@ -944,7 +944,7 @@ async def patch_alert(
             resource_type="ALERT",
             resource_id=id,
             current_user=current_user,
-            request=request,
+            tenant_id=str(tenant_id),
         )
 
     if payload.officer_username:
