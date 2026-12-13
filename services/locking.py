@@ -55,6 +55,36 @@ end
 return -1
 """
 
+_LUA_COMPARE_AND_REFRESH = """
+local current = redis.call('GET', KEYS[1])
+if not current then
+    return {0, ''}
+end
+local ok, parsed = pcall(cjson.decode, current)
+if not ok or type(parsed) ~= 'table' then
+    return {-1, 'Malformed lock state'}
+end
+if tostring(parsed['locked_by']) ~= ARGV[1] then
+    return {-2, tostring(parsed['locked_by_name'] or '')}
+end
+if ARGV[2] ~= '' and parsed['lock_token'] and tostring(parsed['lock_token']) ~= ARGV[2] then
+    return {-3, 'Invalid lock token'}
+end
+parsed['expires_at'] = ARGV[3]
+parsed['ttl_seconds'] = tonumber(ARGV[4])
+local encoded = cjson.encode(parsed)
+redis.call('SET', KEYS[1], encoded, 'EX', tonumber(ARGV[4]))
+return {1, encoded}
+"""
+
+
+async def _safe_get_redis():
+    try:
+        return await get_async_redis_client()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Redis unavailable in pessimistic locking; failing over to PostgreSQL: %s", exc)
+        return None
+
 
 def _redis_key(resource_type: str, resource_id: str, tenant_id: str | None = None) -> str:
     scope = str(tenant_id).strip() if tenant_id else "global"
@@ -247,7 +277,7 @@ async def acquire_resource_lock(
     }
 
     # 1. Try acquiring in Redis first (tenant-namespaced key)
-    redis = await get_async_redis_client()
+    redis = await _safe_get_redis()
     key = _redis_key(res_type, resource_id, tenant_id=tenant_id)
 
     if redis:
@@ -320,6 +350,29 @@ async def _refresh_redis_lease(
     tenant_id: str | None = None,
 ) -> tuple[bool, tuple[bool, dict[str, Any]] | None]:
     try:
+        eval_fn: Any = getattr(redis, "eval", None)
+        if callable(eval_fn):
+            eval_res = await eval_fn(
+                _LUA_COMPARE_AND_REFRESH,
+                1,
+                key,
+                str(user_id),
+                str(lock_token or ""),
+                new_expires_at.isoformat(),
+                int(ttl_seconds),
+            )
+            if isinstance(eval_res, (list, tuple)) and len(eval_res) == 2:
+                rc, payload_str = int(eval_res[0]), eval_res[1]
+                if rc == 1:
+                    data = json.loads(payload_str)
+                    await _update_db_expiry(res_type, resource_id, new_expires_at, tenant_id=tenant_id, user_id=user_id)
+                    return True, (True, data)
+                if rc == -2:
+                    return True, (False, {"detail": "Lock held by different user", "current_holder": str(payload_str or "")})
+                if rc == -3:
+                    return True, (False, {"detail": "Invalid lock token"})
+                if rc == 0:
+                    return False, None
         raw = await redis.get(key)
         if raw:
             data = json.loads(raw)
@@ -329,7 +382,7 @@ async def _refresh_redis_lease(
                 data["expires_at"] = new_expires_at.isoformat()
                 data["ttl_seconds"] = ttl_seconds
                 await redis.set(key, json.dumps(data), ex=ttl_seconds)
-                await _update_db_expiry(res_type, resource_id, new_expires_at, tenant_id=tenant_id)
+                await _update_db_expiry(res_type, resource_id, new_expires_at, tenant_id=tenant_id, user_id=user_id)
                 return True, (True, data)
             return True, (False, {"detail": "Lock held by different user", "current_holder": data.get("locked_by_name")})
     except Exception as e:  # noqa: BLE001
@@ -408,7 +461,7 @@ async def refresh_resource_lock(
     now = datetime.now(UTC)
     new_expires_at = now + timedelta(seconds=ttl_seconds)
 
-    redis = await get_async_redis_client()
+    redis = await _safe_get_redis()
     key = _redis_key(res_type, resource_id, tenant_id=tenant_id)
 
     if redis:
@@ -432,26 +485,49 @@ async def _update_db_expiry(
     resource_id: str,
     new_expires_at: datetime,
     tenant_id: str | None = None,
+    user_id: str | None = None,
 ):
     try:
         async with get_async_db_conn(tenant_id=tenant_id) as conn:
-            if tenant_id:
+            res_uuid = uuid.UUID(str(resource_id))
+            if tenant_id and user_id:
                 await conn.execute(
                     """
                     UPDATE resource_locks
                     SET expires_at = $1
-                    WHERE resource_type = $2 AND resource_id = $3 AND tenant_id = $4;
+                    WHERE resource_type = $2 AND resource_id = $3 AND tenant_id = $4
+                      AND locked_by = $5 AND released_at IS NULL;
                     """,
-                    new_expires_at, resource_type, uuid.UUID(str(resource_id)), uuid.UUID(str(tenant_id))
+                    new_expires_at, resource_type, res_uuid, uuid.UUID(str(tenant_id)), uuid.UUID(str(user_id))
+                )
+            elif tenant_id:
+                await conn.execute(
+                    """
+                    UPDATE resource_locks
+                    SET expires_at = $1
+                    WHERE resource_type = $2 AND resource_id = $3 AND tenant_id = $4
+                      AND released_at IS NULL;
+                    """,
+                    new_expires_at, resource_type, res_uuid, uuid.UUID(str(tenant_id))
+                )
+            elif user_id:
+                await conn.execute(
+                    """
+                    UPDATE resource_locks
+                    SET expires_at = $1
+                    WHERE resource_type = $2 AND resource_id = $3
+                      AND locked_by = $4 AND released_at IS NULL;
+                    """,
+                    new_expires_at, resource_type, res_uuid, uuid.UUID(str(user_id))
                 )
             else:
                 await conn.execute(
                     """
                     UPDATE resource_locks
                     SET expires_at = $1
-                    WHERE resource_type = $2 AND resource_id = $3;
+                    WHERE resource_type = $2 AND resource_id = $3 AND released_at IS NULL;
                     """,
-                    new_expires_at, resource_type, uuid.UUID(str(resource_id))
+                    new_expires_at, resource_type, res_uuid
                 )
     except Exception as e:  # noqa: BLE001
         logger.debug("Failed to update DB lock expiry for %s/%s: %s", resource_type, resource_id, e)
@@ -470,7 +546,7 @@ async def release_resource_lock(
     If force=True, allows MLRO / ADMIN to break another analyst's lock within their tenant.
     """
     res_type = resource_type.upper()
-    redis = await get_async_redis_client()
+    redis = await _safe_get_redis()
     key = _redis_key(res_type, resource_id, tenant_id=tenant_id)
 
     if redis:
@@ -563,7 +639,7 @@ async def get_resource_lock_status(
     Never exposes secret lock_token to callers.
     """
     res_type = resource_type.upper()
-    redis = await get_async_redis_client()
+    redis = await _safe_get_redis()
     key = _redis_key(res_type, resource_id, tenant_id=tenant_id)
 
     if redis:

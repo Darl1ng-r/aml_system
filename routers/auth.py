@@ -84,6 +84,17 @@ def _hash_token_for_key(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
+async def _safe_get_auth_redis():
+    """Returns async Redis client or None without raising on transient connection failures."""
+    from database.redis_db import get_async_redis_client
+
+    try:
+        return await get_async_redis_client()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Redis unavailable during auth operation: %s", exc)
+        return None
+
+
 def _cookie_security_attrs() -> tuple[bool, str | None]:
     is_secure = bool(settings.cookie_secure or settings.enable_tls or settings.is_hardened)
     cookie_domain = (getattr(settings, "cookie_domain", "") or "").strip() or None
@@ -543,10 +554,8 @@ async def _handle_local_login_failure(
 async def _create_mfa_challenge_ticket(
     user_id: str, role: str, username: str, email: str, tenant_id: str
 ) -> dict:
-    from database.redis_db import get_async_redis_client
-
     mfa_ticket = f"mfa_{secrets.token_urlsafe(32)}"
-    redis = await get_async_redis_client()
+    redis = await _safe_get_auth_redis()
     if not redis:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -1144,6 +1153,15 @@ async def update_user_role(
     target_tenant = updated["target_tenant"]
 
     await revoke_user_sessions(user_id, tenant_id=target_tenant)
+    try:
+        uuid.UUID(user_id)
+        await revoke_all_user_sessions_repo(
+            user_id=user_id,
+            tenant_id=target_tenant or None,
+            reason="role_changed",
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Post-revocation DB session cleanup skipped: %s", exc)
 
     log_audit_event(
         event_type="USER_ROLE_CHANGED",
@@ -1325,7 +1343,6 @@ async def refresh_access_token(
     body: RefreshRequest | None = None,
     _rate_limit=Depends(RateLimiter(limit=30, window=60, fail_closed=True, ip_only=True)),
 ):
-    from database.redis_db import get_async_redis_client
     from services.auth import ALGORITHM
     from services.secrets_manager import decode_jwt_with_rotation
 
@@ -1361,7 +1378,7 @@ async def refresh_access_token(
         if not sub or not payload_role or not payload_tenant_id or token_version is None:
             raise credentials_exception
 
-        redis = await get_async_redis_client()
+        redis = await _safe_get_auth_redis()
         if redis and sid:
             is_sid_revoked = await redis.get(f"session:revoked:{sid}")
             if isinstance(is_sid_revoked, (str, bytes, int)) and str(is_sid_revoked) not in ("", "0", "b''", "b'0'"):
@@ -1486,7 +1503,6 @@ async def logout(
     body: RefreshRequest | None = None,
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
-    from database.redis_db import get_async_redis_client
     from services.auth import ALGORITHM
     from services.secrets_manager import decode_jwt_with_rotation
 
@@ -1497,38 +1513,35 @@ async def logout(
         auth_header[7:].strip() if auth_header.startswith("Bearer ") else None
     ) or request.cookies.get("access_token")
 
-    redis = None
-    try:
-        redis = await get_async_redis_client()
-    except Exception as e:  # noqa: BLE001
-        logger.warning("Redis unavailable during logout: %s", e)
+    redis = await _safe_get_auth_redis()
 
     revoked_sid: str | None = None
     revoked_sub: str | None = None
     revoked_tenant: str | None = None
 
-    if token_to_revoke and redis:
+    if token_to_revoke:
         try:
             payload = decode_jwt_with_rotation(token_to_revoke, algorithm=ALGORITHM)
             exp = payload.get("exp", 0)
             ttl = max(int(exp - datetime.now(UTC).timestamp()), 1)
-            await redis.setex(f"token:revoked:{_hash_token_for_key(token_to_revoke)}", ttl, "1")
             revoked_sid = payload.get("sid") or revoked_sid
             revoked_sub = payload.get("sub") or revoked_sub
             revoked_tenant = payload.get("tenant_id") or revoked_tenant
+            if redis:
+                await redis.setex(f"token:revoked:{_hash_token_for_key(token_to_revoke)}", ttl, "1")
         except jwt.PyJWTError:
             pass
         except Exception as e:  # noqa: BLE001
             logger.warning("Error revoking refresh token in Redis during logout: %s", e)
 
-    if active_access_token and redis:
+    if active_access_token:
         try:
             acc_payload = decode_jwt_with_rotation(active_access_token, algorithm=ALGORITHM)
             acc_jti = acc_payload.get("jti")
             revoked_sid = acc_payload.get("sid") or revoked_sid
             revoked_sub = acc_payload.get("sub") or revoked_sub
             revoked_tenant = acc_payload.get("tenant_id") or revoked_tenant
-            if acc_jti:
+            if acc_jti and redis:
                 acc_exp = acc_payload.get("exp", 0)
                 acc_ttl = max(int(acc_exp - datetime.now(UTC).timestamp()), 1)
                 await redis.setex(f"token:access_revoked:{acc_jti}", acc_ttl, "1")
@@ -1573,9 +1586,7 @@ async def issue_ws_ticket(
     current_user: dict = Depends(get_current_user),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
-    from database.redis_db import get_async_redis_client
-
-    redis = await get_async_redis_client()
+    redis = await _safe_get_auth_redis()
     if not redis:
         raise HTTPException(status_code=503, detail="WebSocket ticket store unavailable.")
     ticket = f"wst_{secrets.token_urlsafe(32)}"
@@ -1687,6 +1698,15 @@ async def admin_revoke_target_user_sessions(
 
     target_tenant = str(row.get("tenant_id") or tenant_id)
     new_ver = await revoke_user_sessions(user_id, tenant_id=target_tenant)
+    try:
+        uuid.UUID(user_id)
+        await revoke_all_user_sessions_repo(
+            user_id=user_id,
+            tenant_id=target_tenant or None,
+            reason="admin_revoked",
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Post-revocation DB session cleanup skipped: %s", exc)
 
     log_audit_event(
         event_type="USER_SESSIONS_REVOKED",
@@ -1778,7 +1798,6 @@ async def mfa_setup(
     current_user: dict = Depends(get_current_user),
     _rate_limit=Depends(RateLimiter(limit=10, window=300)),
 ):
-    from database.redis_db import get_async_redis_client
     from services.abac import enforce_step_up_auth
     from services.encryption import encrypt_pii
     from services.mfa import generate_recovery_codes, generate_totp_secret, get_totp_uri, verify_totp_code
@@ -1787,7 +1806,7 @@ async def mfa_setup(
     tenant_id = str(current_user.get("tenant_id") or "")
     username = current_user.get("username", "user")
 
-    redis = await get_async_redis_client()
+    redis = await _safe_get_auth_redis()
     if not redis:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -1886,7 +1905,6 @@ async def mfa_enable(
     current_user: dict = Depends(get_current_user),
     _rate_limit=Depends(RateLimiter(limit=10, window=300)),
 ):
-    from database.redis_db import get_async_redis_client
     from services.abac import enforce_step_up_auth
     from services.encryption import decrypt_pii, encrypt_pii
     from services.mfa import verify_totp_code
@@ -1895,7 +1913,7 @@ async def mfa_enable(
     tenant_id = str(current_user.get("tenant_id") or "")
     role = str(current_user.get("role") or "ANALYST")
     username = str(current_user.get("username") or "user")
-    redis = await get_async_redis_client()
+    redis = await _safe_get_auth_redis()
     if not redis:
         raise HTTPException(status_code=503, detail="Cache unavailable for MFA confirmation.")
 
@@ -2061,9 +2079,7 @@ async def mfa_verify(
     body: MFAVerifyRequest,
     _rate_limit=Depends(RateLimiter(limit=5, window=300, fail_closed=True, ip_only=True)),
 ):
-    from database.redis_db import get_async_redis_client
-
-    redis = await get_async_redis_client()
+    redis = await _safe_get_auth_redis()
     if not redis:
         raise HTTPException(status_code=503, detail="Cache service unavailable.")
 
@@ -2198,8 +2214,6 @@ async def mfa_disable(
     current TOTP/recovery code, revokes all active sessions via `token_version` bump,
     and clears auth cookies.
     """
-    from database.redis_db import get_async_redis_client
-
     user_id = str(current_user["id"])
     tenant_id = str(current_user.get("tenant_id") or "")
     username = current_user.get("username", "")
@@ -2207,7 +2221,7 @@ async def mfa_disable(
     if username:
         await check_account_lockout(username)
 
-    redis = await get_async_redis_client()
+    redis = await _safe_get_auth_redis()
     new_ver = await disable_user_mfa_atomic(
         user_id=user_id,
         tenant_id=tenant_id or None,
@@ -2418,13 +2432,17 @@ async def request_password_reset(
     user_row = await find_user_for_password_reset_repo(identifier=clean_id)
     if not user_row:
         # Constant-time dummy work to narrow timing side-channels
-        hashlib.pbkdf2_hmac("sha256", clean_id.encode("utf-8"), secrets.token_bytes(16), 100_000)
+        await asyncio.to_thread(
+            hashlib.pbkdf2_hmac, "sha256", clean_id.encode("utf-8"), secrets.token_bytes(16), 100_000
+        )
         return {"detail": uniform_msg}
 
     raw_email = str(user_row.get("email") or "").strip()
     if not raw_email or "@" not in raw_email:
         # Never fabricate an external `@aml.com` recipient when email is absent (Audit H9)
-        hashlib.pbkdf2_hmac("sha256", clean_id.encode("utf-8"), secrets.token_bytes(16), 100_000)
+        await asyncio.to_thread(
+            hashlib.pbkdf2_hmac, "sha256", clean_id.encode("utf-8"), secrets.token_bytes(16), 100_000
+        )
         logger.info("Password reset suppressed for user without registered email address.")
         return {"detail": uniform_msg}
 

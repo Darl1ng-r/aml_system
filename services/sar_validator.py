@@ -65,10 +65,13 @@ def _validate_fincen_single_report(report_root: ET.Element) -> list[str]:
     # Validate ISO-4217 currency codes & finite non-negative monetary values
     for elem in report_root.iter():
         local = _strip_ns(elem.tag)
-        if local in ("Currency", "CurrencyCode") and elem.text and elem.text.strip():
-            code = elem.text.strip().upper()
-            if not _ISO_CURRENCY_RE.match(code):
-                errors.append(f"Invalid ISO-4217 currency code '{code}' in <{local}>.")
+        if local in ("Currency", "CurrencyCode"):
+            if elem.text is None or not elem.text.strip():
+                errors.append(f"Empty ISO-4217 currency code in <{local}>.")
+            else:
+                code = elem.text.strip().upper()
+                if not _ISO_CURRENCY_RE.match(code):
+                    errors.append(f"Invalid ISO-4217 currency code '{code}' in <{local}>.")
         if local in _AMOUNT_TAGS:
             if elem.text is None or not elem.text.strip():
                 errors.append(f"Empty monetary value in <{local}>.")
@@ -170,22 +173,26 @@ def _validate_goaml_structure(root: ET.Element) -> list[str]:
             errors.append(f"goAML 5.0 XML missing required element <{req}>.")
 
     sub_code = _find_text_recursive(root, {"submission_code"})
-    if sub_code and sub_code not in ("E", "M"):
+    if not sub_code:
+        errors.append("goAML <submission_code> cannot be empty.")
+    elif sub_code not in ("E", "M"):
         errors.append(f"goAML <submission_code> must be 'E' or 'M', got '{sub_code}'.")
 
     curr = _find_text_recursive(root, {"currency_code_local"})
-    if curr and not _ISO_CURRENCY_RE.match(curr.upper()):
+    if not curr:
+        errors.append("goAML <currency_code_local> cannot be empty.")
+    elif not _ISO_CURRENCY_RE.match(curr.upper()):
         errors.append(f"goAML <currency_code_local> invalid ISO-4217 code '{curr}'.")
 
-    tx_node = next((c for c in root if _strip_ns(c.tag) == "transaction"), None)
-    if tx_node is not None:
+    tx_nodes = [c for c in root if _strip_ns(c.tag) == "transaction"]
+    for idx, tx_node in enumerate(tx_nodes, start=1):
         tx_children = {_strip_ns(c.tag): c for c in tx_node}
         for tx_req in ("transactionnumber", "date_transaction", "amount_local"):
             if tx_req not in tx_children:
-                errors.append(f"goAML <transaction> missing required element <{tx_req}>.")
+                errors.append(f"goAML <transaction> #{idx} missing required element <{tx_req}>.")
         amt_node = tx_children.get("amount_local")
         if amt_node is not None:
-            _, err = _parse_strict_non_negative_decimal(amt_node.text or "", "goAML <amount_local>")
+            _, err = _parse_strict_non_negative_decimal(amt_node.text or "", f"goAML <transaction> #{idx} <amount_local>")
             if err:
                 errors.append(err)
 

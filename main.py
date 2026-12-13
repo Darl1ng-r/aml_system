@@ -521,7 +521,38 @@ from services.body_limit import RequestBodySizeLimitMiddleware
 
 app.add_middleware(RequestBodySizeLimitMiddleware)
 
-# 5. CORS for frontend dashboard console (strict method & header allowlists)
+# 4d. Pure-ASGI Plan-Tiered Tenant Monthly API Quota Middleware (zero BaseHTTPMiddleware)
+from services.quotas import TenantApiQuotaMiddleware
+
+app.add_middleware(TenantApiQuotaMiddleware)
+
+# 4c. Pure-ASGI Multi-Region Tenant Cell Routing & Telemetry Middleware (HTTP 421 guard)
+from services.sharding import TenantCellRoutingMiddleware
+
+app.add_middleware(TenantCellRoutingMiddleware)
+
+# 4b. Pure-ASGI API Versioning & RFC 8594 Lifecycle Header Middleware
+from services.api_versioning import APIVersioningMiddleware
+
+app.add_middleware(APIVersioningMiddleware)
+
+# 4. Browser security hardening headers (CSP, X-Frame-Options, nosniff, Cache-Control: no-store)
+from services.security_headers import SecurityHeadersMiddleware
+
+app.add_middleware(SecurityHeadersMiddleware)
+
+# 3d. Pure-ASGI Priority-Tiered Adaptive Load Shedding (protects P0 auth/writes from overload collapse)
+from observability.load_shedding import AdaptiveLoadSheddingMiddleware
+
+app.add_middleware(AdaptiveLoadSheddingMiddleware)
+
+# 3c. Pure-ASGI Read-After-Write Primary stickiness guard (prevents stale replica reads after mutations)
+app.add_middleware(ReadAfterWriteStickinessMiddleware)
+
+# 3b. Pure-ASGI bounded request deadline guard (20s default; 60s for exports/packets/network)
+app.add_middleware(RequestTimeoutMiddleware, default_timeout_seconds=20.0, extended_timeout_seconds=60.0)
+
+# 3a. CORS for frontend dashboard console (outer to quota/sharding/shedding/timeout so error responses keep CORS headers)
 allowed_origins_list = [origin.strip() for origin in settings.allowed_origins.split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
@@ -577,37 +608,6 @@ app.add_middleware(
     ],
     max_age=600,
 )
-
-# 4d. Pure-ASGI Plan-Tiered Tenant Monthly API Quota Middleware (zero BaseHTTPMiddleware)
-from services.quotas import TenantApiQuotaMiddleware
-
-app.add_middleware(TenantApiQuotaMiddleware)
-
-# 4c. Pure-ASGI Multi-Region Tenant Cell Routing & Telemetry Middleware (HTTP 421 guard)
-from services.sharding import TenantCellRoutingMiddleware
-
-app.add_middleware(TenantCellRoutingMiddleware)
-
-# 4b. Pure-ASGI API Versioning & RFC 8594 Lifecycle Header Middleware
-from services.api_versioning import APIVersioningMiddleware
-
-app.add_middleware(APIVersioningMiddleware)
-
-# 4. Browser security hardening headers (CSP, X-Frame-Options, nosniff, Cache-Control: no-store)
-from services.security_headers import SecurityHeadersMiddleware
-
-app.add_middleware(SecurityHeadersMiddleware)
-
-# 3d. Pure-ASGI Priority-Tiered Adaptive Load Shedding (protects P0 auth/writes from overload collapse)
-from observability.load_shedding import AdaptiveLoadSheddingMiddleware
-
-app.add_middleware(AdaptiveLoadSheddingMiddleware)
-
-# 3c. Pure-ASGI Read-After-Write Primary stickiness guard (prevents stale replica reads after mutations)
-app.add_middleware(ReadAfterWriteStickinessMiddleware)
-
-# 3b. Pure-ASGI bounded request deadline guard (20s default; 60s for exports/packets/network)
-app.add_middleware(RequestTimeoutMiddleware, default_timeout_seconds=20.0, extended_timeout_seconds=60.0)
 
 # 3. Correlation-ID & request telemetry middleware (pure ASGI)
 app.add_middleware(CorrelationIdMiddleware)

@@ -65,17 +65,6 @@ def classify_request_priority(path: str, method: str = "GET") -> str:
     """Maps an HTTP path + method deterministically to its load-shedding priority tier."""
     lower = (path or "").lower()
 
-    # P0: Health probes, operational topology, cryptographic keys, auth, core payment ingestion & CTR
-    if lower.startswith((
-        "/health",
-        "/api/v1/health",
-        "/.well-known/",
-        "/api/v1/auth/",
-        "/api/v1/transactions",
-        "/api/v1/ctr",
-    )):
-        return P0_CRITICAL
-
     # P3: Heavy analytics, reports, bulk exports, backtests, graph layouts, async job submission
     if (
         "/export/" in lower
@@ -91,6 +80,17 @@ def classify_request_priority(path: str, method: str = "GET") -> str:
         or lower == "/metrics"
     ):
         return P3_SHEDDABLE
+
+    # P0: Health probes, operational topology, cryptographic keys, auth, core payment ingestion & CTR
+    if lower.startswith((
+        "/health",
+        "/api/v1/health",
+        "/.well-known/",
+        "/api/v1/auth/",
+        "/api/v1/transactions",
+        "/api/v1/ctr",
+    )):
+        return P0_CRITICAL
 
     # P1: Active compliance workflows & regulatory filings
     if lower.startswith((

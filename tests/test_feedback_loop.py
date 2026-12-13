@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import BackgroundTasks
@@ -44,9 +44,13 @@ async def test_retrain_model_with_feedback_offloads_fitting():
     mock_ctx.__aenter__.return_value = mock_conn
     mock_ctx.__aexit__.return_value = None
 
-    with patch("services.feedback_loop.get_async_db_conn", return_value=mock_ctx), \
-         patch("asyncio.to_thread", new_callable=AsyncMock) as mock_to_thread:
-        result = await service.retrain_model_with_feedback()
+    with (
+        patch("services.feedback_loop.get_async_db_conn", return_value=mock_ctx),
+        patch("services.feedback_loop.get_tenant_iforest_model", return_value=None),
+        patch("services.feedback_loop.set_tenant_iforest_model", MagicMock()),
+        patch("asyncio.to_thread", new_callable=AsyncMock) as mock_to_thread,
+    ):
+        result = await service.retrain_model_with_feedback(tenant_id="test-offload-tenant")
 
         assert result["status"] == "RETRAINED"
         assert result["samples_count"] == 2

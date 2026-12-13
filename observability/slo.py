@@ -161,7 +161,8 @@ class SLOTracker:
             }
 
         error_rate_24h = windows_out["24h"]["error_rate_ratio"]
-        remaining_ratio = max(0.0, min(1.0, 1.0 - (error_rate_24h / error_budget_fraction)))
+        window_days_safe = max(1, int(window_days))
+        remaining_ratio = max(0.0, min(1.0, 1.0 - ((error_rate_24h / error_budget_fraction) / window_days_safe)))
         total_budget_minutes = round(window_days * 24 * 60 * error_budget_fraction, 2)
         remaining_budget_minutes = round(total_budget_minutes * remaining_ratio, 2)
 

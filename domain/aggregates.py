@@ -327,7 +327,8 @@ class ComplianceCaseAggregate(AggregateRoot):
     def _apply(self, event: DomainEvent) -> None:
         et = event.event_type
         p = event.payload
-        ts_iso = event.occurred_at.astimezone(UTC).isoformat()
+        occ = event.occurred_at
+        ts_iso = (occ.replace(tzinfo=UTC) if occ.tzinfo is None else occ.astimezone(UTC)).isoformat()
 
         if et == "CASE_OPENED":
             self.status = CaseStatus.OPEN.value

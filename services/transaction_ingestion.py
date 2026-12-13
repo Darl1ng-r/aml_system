@@ -384,6 +384,7 @@ class TransactionIngestionService:
         }
 
         degraded_rules: list[str] = []
+        custom_risk_score_floor: float | None = None
         if deps.rules_evaluate_fn is _REAL_RULES_EVALUATE:
             prov = await RulesEngine.evaluate_transaction_with_provenance(
                 sender_id=str(sender_id),
@@ -403,6 +404,7 @@ class TransactionIngestionService:
             triggered_rules = list(prov.triggered_rules)
             ruleset_hash = prov.ruleset_hash
             degraded_rules = list(prov.degraded_rules)
+            custom_risk_score_floor = prov.custom_risk_score_floor
         else:
             triggered_rules = list(
                 await deps.rules_evaluate_fn(
@@ -522,6 +524,8 @@ class TransactionIngestionService:
                     taint_risk=taint_risk,
                 )
             dynamic_score = float(dynamic_res["dynamic_risk_score"])
+            if custom_risk_score_floor is not None:
+                dynamic_score = max(dynamic_score, float(custom_risk_score_floor))
             explainability = dict(dynamic_res["explainability"])
             top_drivers = list(dynamic_res.get("top_drivers", []))
         except Exception:

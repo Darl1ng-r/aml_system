@@ -474,9 +474,11 @@ class CacheAsideClient:
             record_cache_operation(namespace, "error_failopen")
             return total_deleted
         try:
-            deleted = await asyncio.wait_for(client.delete(*cleaned), timeout=self._op_timeout)
+            for k in cleaned:
+                deleted = await asyncio.wait_for(client.delete(k), timeout=self._op_timeout)
+                total_deleted += int(deleted or 0)
             record_cache_operation(namespace, "invalidate")
-            return total_deleted + int(deleted or 0)
+            return total_deleted
         except Exception as exc:  # noqa: BLE001
             logger.warning("Post-commit cache invalidation failed for %s: %s", cleaned, exc)
             record_cache_operation(namespace, "error_failopen")
@@ -530,10 +532,13 @@ async def dispatch_cache_invalidation_outbox_event(event: dict[str, Any]) -> tup
     if not keys:
         return True, None
     try:
+        cleaned = [str(k) for k in keys if k]
+        await cache_aside._fanout_headless_peer_delete(cleaned, namespace=namespace)
         client = await get_async_cache_redis_client()
         if client is None:
             return False, "Cache Redis unavailable for outbox invalidation"
-        await asyncio.wait_for(client.delete(*[str(k) for k in keys]), timeout=0.5)
+        for k in cleaned:
+            await asyncio.wait_for(client.delete(k), timeout=0.5)
         record_cache_operation(namespace, "outbox_invalidate")
         return True, None
     except Exception as exc:  # noqa: BLE001

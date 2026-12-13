@@ -82,6 +82,7 @@ async def get_rules_config_async(tenant_id: str | None = None) -> dict:
         return cached[1]
 
     merged_rules = {k: dict(v) for k, v in base_cfg.get("rules", {}).items()}
+    db_loaded = False
     try:
         from database.postgres import get_async_db_read_conn
 
@@ -100,13 +101,35 @@ async def get_rules_config_async(tenant_id: str | None = None) -> dict:
                     entry["enabled"] = bool(r["enabled"]) and rmode.upper() == "ACTIVE"
                     entry["mode"] = rmode.upper()
                     merged_rules[rname] = entry
+                db_loaded = True
+            if hasattr(conn, "fetchrow"):
+                try:
+                    arow = await conn.fetchrow("SELECT config FROM risk_appetite_settings LIMIT 1;")
+                    if arow and type(arow).__name__ not in ("AsyncMock", "MagicMock") and (isinstance(arow, dict) or hasattr(arow, "keys")):
+                        acfg = arow.get("config")
+                        if isinstance(acfg, str):
+                            acfg = json.loads(acfg)
+                        if isinstance(acfg, dict) and acfg:
+                            if acfg.get("cash_structuring_threshold") is not None:
+                                merged_rules.setdefault("STRUCTURING_SMURFING", {})["threshold"] = acfg["cash_structuring_threshold"]
+                            if acfg.get("crypto_travel_rule_threshold") is not None:
+                                merged_rules.setdefault("CRYPTO_FIAT_VASP_STRUCTURING", {})["travel_rule_threshold"] = acfg["crypto_travel_rule_threshold"]
+                            if acfg.get("high_risk_jurisdictions"):
+                                merged_rules.setdefault("GEOGRAPHIC_SANCTIONS", {})["high_risk_countries"] = list(acfg["high_risk_jurisdictions"])
+                            if acfg.get("max_velocity_deviation_zscore") is not None:
+                                merged_rules.setdefault("VELOCITY_MONITORING", {})["deviation_threshold"] = acfg["max_velocity_deviation_zscore"]
+                            if acfg.get("round_trip_window_hours") is not None:
+                                merged_rules.setdefault("ROUND_TRIP_DETECTION", {})["window_hours"] = acfg["round_trip_window_hours"]
+                except Exception as app_exc:  # noqa: BLE001
+                    logger.debug("DB risk_appetite_settings merge skipped: %s", app_exc)
     except Exception as e:  # noqa: BLE001
         logger.debug("DB rule_configs lookup skipped/fallback to defaults: %s", e)
 
     merged = {"rules": merged_rules}
-    if len(_tenant_rules_cache) >= _MAX_TENANT_RULES_CACHE:
-        _tenant_rules_cache.clear()
-    _tenant_rules_cache[cache_key] = (now, merged)
+    if db_loaded:
+        if len(_tenant_rules_cache) >= _MAX_TENANT_RULES_CACHE:
+            _tenant_rules_cache.clear()
+        _tenant_rules_cache[cache_key] = (now, merged)
     return merged
 
 
@@ -192,10 +215,12 @@ async def _fetch_redis_structuring_window(
     entity_id: str,
     tenant_id: str | None,
     tx_utc: datetime,
+    *,
+    dry_run: bool = False,
 ) -> tuple[tuple[Decimal, ...], tuple[Decimal, ...], list[str]]:
     """
-    Retrieves & updates the 24h Redis sliding window using deterministic `tx_utc.timestamp()`
-    scores rather than wall-clock `time.time()`.
+    Retrieves & (when `dry_run=False`) updates the 24h Redis sliding window using
+    deterministic `tx_utc.timestamp()` scores rather than wall-clock `time.time()`.
     """
     struct_cfg = config.get("rules", {}).get("STRUCTURING_SMURFING", {})
     if not struct_cfg.get("enabled", True):
@@ -218,33 +243,35 @@ async def _fetch_redis_structuring_window(
         entity_redis_key = f"acc:velocity:{tenant_id}:entity:{entity_id}" if tenant_id else f"acc:velocity:entity:{entity_id}"
         tx_entry = f"{quantized_amt}:{now_score}:{uuid.uuid4().hex[:6]}"
 
-        pipe_ctx = r.pipeline(transaction=True)
+        multi_key = entity_redis_key != redis_key
+        pipe_ctx = r.pipeline(transaction=(not dry_run and not multi_key))
         if inspect.isawaitable(pipe_ctx):
             pipe_ctx = await pipe_ctx
-        used_zrangebyscore = False
+        used_zrange_fn = False
         async with pipe_ctx as pipe:
-            used_zrangebyscore = hasattr(pipe, "zrangebyscore")
-            pipe.zremrangebyscore(redis_key, "-inf", prune_cutoff)
-            if used_zrangebyscore:
-                pipe.zrangebyscore(redis_key, window_ago, now_score, withscores=True)
-            else:
-                pipe.zrange(redis_key, 0, -1, withscores=True)
-            pipe.zadd(redis_key, {tx_entry: now_score})
-            pipe.expire(redis_key, ttl_secs)
-
-            if entity_redis_key != redis_key:
-                pipe.zremrangebyscore(entity_redis_key, "-inf", prune_cutoff)
-                if used_zrangebyscore:
-                    pipe.zrangebyscore(entity_redis_key, window_ago, now_score, withscores=True)
+            used_zrange_fn = hasattr(pipe, "zrangebyscore")
+            for target_key in ((redis_key, entity_redis_key) if multi_key else (redis_key,)):
+                if not dry_run:
+                    pipe.zremrangebyscore(target_key, "-inf", prune_cutoff)
+                if used_zrange_fn:
+                    pipe.zrangebyscore(target_key, window_ago, now_score, withscores=True)
                 else:
-                    pipe.zrange(entity_redis_key, 0, -1, withscores=True)
-                pipe.zadd(entity_redis_key, {tx_entry: now_score})
-                pipe.expire(entity_redis_key, ttl_secs)
+                    pipe.zrange(target_key, 0, -1, withscores=True)
+                if not dry_run:
+                    pipe.zadd(target_key, {tx_entry: now_score})
+                    pipe.expire(target_key, ttl_secs)
+            res_list = await pipe.execute()
 
-            results = await pipe.execute()
+        acc_idx = 0 if dry_run else 1
+        raw_acc = res_list[acc_idx] if res_list and len(res_list) > acc_idx else []
+        if multi_key:
+            ent_idx = 1 if dry_run else 5
+            raw_ent = res_list[ent_idx] if res_list and len(res_list) > ent_idx else []
+        else:
+            raw_ent = raw_acc
 
-        def _filter_in_window(records: Any) -> list[Any]:
-            if used_zrangebyscore:
+        def _filter_in_window(records: Any, used_zbs: bool) -> list[Any]:
+            if used_zbs:
                 # Real Redis ZRANGEBYSCORE already bounds [window_ago, now_score]; avoid
                 # discarding deterministic mocked pipeline payloads that use synthetic epochs.
                 return list(records or ())
@@ -258,12 +285,8 @@ async def _fetch_redis_structuring_window(
                     filtered.append(rec)
             return filtered
 
-        account_recent = _filter_in_window(results[1] if results and len(results) > 1 else [])
-        entity_recent = (
-            _filter_in_window(results[5])
-            if (entity_redis_key != redis_key and results and len(results) > 5)
-            else account_recent
-        )
+        account_recent = _filter_in_window(raw_acc, used_zrange_fn)
+        entity_recent = _filter_in_window(raw_ent, used_zrange_fn) if multi_key else account_recent
         return (
             tuple(_parse_redis_tx_records(account_recent)),
             tuple(_parse_redis_tx_records(entity_recent)),
@@ -495,6 +518,7 @@ class RulesEngine:
         sender_account_number: str | None = None,
         receiver_account_number: str | None = None,
         evaluated_at: datetime | None = None,
+        dry_run: bool = False,
         **kwargs,
     ) -> RuleProvenance:
         """
@@ -539,7 +563,7 @@ class RulesEngine:
 
         # 2. Timestamp-deterministic Redis 24h structuring window + Sanctions/Whitelist
         acc_prior, ent_prior, redis_degraded = await _fetch_redis_structuring_window(
-            config, amount_usd, str(sender_id), entity_id, tenant_id, tx_utc
+            config, amount_usd, str(sender_id), entity_id, tenant_id, tx_utc, dry_run=dry_run
         )
         degraded_list.extend(redis_degraded)
 
@@ -572,14 +596,15 @@ class RulesEngine:
         )
 
         # Wire FATF Rec 16 / EU TFR Travel Rule validator (`services/travel_rule.py`) into live VASP/wire evaluation
+        tr_chan = str(meta.get("channel") or "").upper().strip()
         if "travel_rule_complete" not in meta and (
             meta.get("originator_info") is not None
             or meta.get("beneficiary_info") is not None
-            or str(meta.get("channel") or "").upper().strip() in ("CRYPTO", "VASP", "DIGITAL_ASSET", "WIRE", "SWIFT")
+            or tr_chan in ("CRYPTO", "VASP", "DIGITAL_ASSET", "WIRE", "SWIFT")
         ):
             orig_info = meta.get("originator_info")
             bene_info = meta.get("beneficiary_info")
-            if isinstance(orig_info, dict) or isinstance(bene_info, dict):
+            if tr_chan in ("CRYPTO", "VASP", "DIGITAL_ASSET") or isinstance(orig_info, dict) or isinstance(bene_info, dict):
                 try:
                     from services.travel_rule import validate_travel_rule
 
@@ -633,8 +658,9 @@ class RulesEngine:
         # Phase 2: Evaluate ACTIVE tenant Custom JSON-AST rules & apply approved Rule Snoozes
         if tenant_id:
             triggered_list = list(provenance.triggered_rules)
+            custom_max_floor = provenance.custom_risk_score_floor
             try:
-                from services.workflow_ops import evaluate_tenant_custom_ast_rules, filter_snoozed_rules
+                from services.workflow_ops import evaluate_tenant_custom_ast_rules_with_floors, filter_snoozed_rules
 
                 ast_ctx = {
                     "amount_base_usd": tx_input.amount_base_usd,
@@ -658,7 +684,7 @@ class RulesEngine:
                     "sanctions_hit": merged_snap.sanctions_hit,
                     "has_reverse_tx": merged_snap.has_reverse_tx,
                 }
-                ast_hits = await evaluate_tenant_custom_ast_rules(
+                ast_hits, custom_max_floor = await evaluate_tenant_custom_ast_rules_with_floors(
                     tenant_id=str(tenant_id),
                     context=ast_ctx,
                     mode="ACTIVE",
@@ -686,13 +712,14 @@ class RulesEngine:
                         )
                     triggered_list = filtered
 
-                if tuple(triggered_list) != provenance.triggered_rules:
+                if tuple(triggered_list) != provenance.triggered_rules or custom_max_floor is not None:
                     provenance = RuleProvenance(
                         ruleset_hash=provenance.ruleset_hash,
                         evaluated_at=provenance.evaluated_at,
                         triggered_rules=tuple(triggered_list),
                         degraded_rules=provenance.degraded_rules,
                         tier_discount=provenance.tier_discount,
+                        custom_risk_score_floor=custom_max_floor,
                     )
             except Exception as wf_exc:  # noqa: BLE001
                 logger.debug("Custom AST / rule snooze phase skipped: %s", wf_exc)

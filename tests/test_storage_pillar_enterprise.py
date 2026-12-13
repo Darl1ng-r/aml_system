@@ -306,7 +306,7 @@ async def test_explain_analyze_hot_queries_use_equality_range_sort_indexes():
                     (tid,),
                 ),
                 (
-                    "idx_resource_locks_tenant_type_expiry",
+                    ("idx_resource_locks_tenant_type_expiry", "idx_resource_locks_expiry"),
                     """
                     SELECT resource_id FROM resource_locks
                     WHERE tenant_id = $1::uuid AND resource_type = 'ALERT'

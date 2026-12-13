@@ -181,7 +181,10 @@ def resolve_ubo_ownership_tree_pure(
         for pe in parents_by_child.get(curr, []):
             pkey = pe["parent_key"]
             pct = pe["ownership_pct"]
-            entity_types[pkey] = pe["parent_type"]
+            if entity_types.get(pkey) == "COMPANY" or parents_by_child.get(pkey):
+                entity_types[pkey] = "COMPANY"
+            else:
+                entity_types[pkey] = pe["parent_type"]
             entity_jurisdictions[pkey] = pe["jurisdiction"]
             if (pkey, curr) not in seen_tree_pairs:
                 seen_tree_pairs.add((pkey, curr))
@@ -236,31 +239,75 @@ def resolve_ubo_ownership_tree_pure(
                 elif pkey in leaf_set:
                     leaf_weights[pkey].append((child, w))
 
-        # 5. Solve x = e_target + Q^T x via sparse Gauss-Seidel iteration.
+        # 5. Solve (I - Q^T) x = e_target via exact 40-digit Decimal Gaussian elimination (or Gauss-Seidel when n > 200).
         x: dict[str, Decimal] = {c: (Decimal(1) if c == target_key else Decimal(0)) for c in corp_nodes}
         ownership_loop_unresolved = False
 
         if any(incoming_corp.values()):
-            converged = False
-            for _ in range(_SOLVER_MAX_ITER):
-                max_diff = Decimal(0)
-                for k in corp_nodes:
-                    new_val = Decimal(1) if k == target_key else Decimal(0)
-                    for child, w in incoming_corp.get(k, ()):
-                        new_val += w * x[child]
-                    diff = abs(new_val - x[k])
-                    max_diff = max(max_diff, diff)
-                    x[k] = new_val
-                    if new_val > _SOLVER_DIVERGE_CEILING:
+            n_corp = len(corp_nodes)
+            if n_corp <= 200:
+                idx_map = {c: i for i, c in enumerate(corp_nodes)}
+                mat: list[list[Decimal]] = [[Decimal(0)] * n_corp for _ in range(n_corp)]
+                rhs: list[Decimal] = [Decimal(1) if c == target_key else Decimal(0) for c in corp_nodes]
+                for i, c in enumerate(corp_nodes):
+                    mat[i][i] = Decimal(1)
+                    for child, w in incoming_corp.get(c, ()):
+                        j = idx_map[child]
+                        mat[i][j] -= w
+
+                for col in range(n_corp):
+                    piv_row = max(range(col, n_corp), key=lambda r: abs(mat[r][col]))
+                    if abs(mat[piv_row][col]) <= _SOLVER_TOL:
                         ownership_loop_unresolved = True
                         break
-                if ownership_loop_unresolved:
-                    break
-                if max_diff <= _SOLVER_TOL:
-                    converged = True
-                    break
-            if not converged:
-                ownership_loop_unresolved = True
+                    if piv_row != col:
+                        mat[col], mat[piv_row] = mat[piv_row], mat[col]
+                        rhs[col], rhs[piv_row] = rhs[piv_row], rhs[col]
+                    piv_val = mat[col][col]
+                    for r in range(col + 1, n_corp):
+                        factor = mat[r][col]
+                        if factor == Decimal(0):
+                            continue
+                        mult = factor / piv_val
+                        mat[r][col] = Decimal(0)
+                        for k_col in range(col + 1, n_corp):
+                            mat[r][k_col] -= mult * mat[col][k_col]
+                        rhs[r] -= mult * rhs[col]
+
+                if not ownership_loop_unresolved:
+                    sol = [Decimal(0)] * n_corp
+                    for i in range(n_corp - 1, -1, -1):
+                        s = rhs[i]
+                        for k_col in range(i + 1, n_corp):
+                            s -= mat[i][k_col] * sol[k_col]
+                        sol[i] = s / mat[i][i]
+                        if sol[i] < Decimal(0) or sol[i] > _SOLVER_DIVERGE_CEILING:
+                            ownership_loop_unresolved = True
+                            break
+                    if not ownership_loop_unresolved:
+                        for i, c in enumerate(corp_nodes):
+                            x[c] = sol[i]
+            else:
+                converged = False
+                for _ in range(_SOLVER_MAX_ITER):
+                    max_diff = Decimal(0)
+                    for k in corp_nodes:
+                        new_val = Decimal(1) if k == target_key else Decimal(0)
+                        for child, w in incoming_corp.get(k, ()):
+                            new_val += w * x[child]
+                        diff = abs(new_val - x[k])
+                        max_diff = max(max_diff, diff)
+                        x[k] = new_val
+                        if new_val > _SOLVER_DIVERGE_CEILING:
+                            ownership_loop_unresolved = True
+                            break
+                    if ownership_loop_unresolved:
+                        break
+                    if max_diff <= _SOLVER_TOL:
+                        converged = True
+                        break
+                if not converged:
+                    ownership_loop_unresolved = True
 
         # 6. Compute ultimate owner effective stakes (in percentage points 0..100).
         effective_stakes: dict[str, Decimal] = {}
@@ -272,6 +319,7 @@ def resolve_ubo_ownership_tree_pure(
 
     # 7. Extract bounded simple visualization paths (does NOT affect computed equity stakes).
     ownership_paths: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    exact_path_stakes: dict[str, list[Decimal]] = defaultdict(list)
     paths_truncated = False
     total_paths_recorded = 0
 
@@ -302,6 +350,7 @@ def resolve_ubo_ownership_tree_pure(
             next_path = path_keys + [pkey]
             if pkey in leaf_set:
                 eff_pct = next_factor * Decimal(100)
+                exact_path_stakes[pkey].append(eff_pct)
                 ownership_paths[pkey].append({
                     "chain": [canonical_name.get(k, k) for k in reversed(next_path)],
                     "effective_pct": float(eff_pct.quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)),
@@ -313,10 +362,10 @@ def resolve_ubo_ownership_tree_pure(
     _collect_paths(target_key, Decimal(1), [target_key], 0)
 
     # If the Markov solver diverged on a pure closed loop (rho(Q) == 1),
-    # fall back to non-cyclic simple path stakes for any acyclic leaf branches.
+    # fall back to non-cyclic simple path stakes using exact unrounded Decimal sums.
     if ownership_loop_unresolved:
-        for leaf, plist in ownership_paths.items():
-            path_sum = sum((Decimal(str(p["effective_pct"])) for p in plist), Decimal(0))
+        for leaf, stakes in exact_path_stakes.items():
+            path_sum = sum(stakes, Decimal(0))
             if path_sum > Decimal(0):
                 effective_stakes[leaf] = min(path_sum, Decimal(100))
 

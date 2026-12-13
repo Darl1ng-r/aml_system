@@ -715,6 +715,25 @@ async def get_sar_draft(
     if not draft:
         raise HTTPException(status_code=404, detail=SAR_DRAFT_NOT_FOUND)
 
+    from services.abac import enforce_resource_ethical_wall
+
+    if draft.get("alert_id"):
+        await enforce_resource_ethical_wall(
+            current_user,
+            tenant_id=str(tenant_id),
+            resource_type="ALERT",
+            resource_id=str(draft["alert_id"]),
+            conn_factory=get_async_db_conn,
+        )
+    elif draft.get("case_id"):
+        await enforce_resource_ethical_wall(
+            current_user,
+            tenant_id=str(tenant_id),
+            resource_type="CASE",
+            resource_id=str(draft["case_id"]),
+            conn_factory=get_async_db_conn,
+        )
+
     etag = _sar_draft_etag(draft)
     formatted = _format_sar_draft_response(draft)
     formatted["etag"] = etag
@@ -863,6 +882,25 @@ async def export_sar_draft_xml(
     )
     if not draft_row:
         raise HTTPException(status_code=404, detail=SAR_DRAFT_NOT_FOUND)
+
+    from services.abac import enforce_resource_ethical_wall
+
+    if draft_row.get("alert_id"):
+        await enforce_resource_ethical_wall(
+            current_user,
+            tenant_id=str(tenant_id),
+            resource_type="ALERT",
+            resource_id=str(draft_row["alert_id"]),
+            conn_factory=get_async_db_conn,
+        )
+    elif draft_row.get("case_id"):
+        await enforce_resource_ethical_wall(
+            current_user,
+            tenant_id=str(tenant_id),
+            resource_type="CASE",
+            resource_id=str(draft_row["case_id"]),
+            conn_factory=get_async_db_conn,
+        )
 
     draft_data = _format_sar_draft_response(draft_row)
     alert_info = draft_data.get("alert_details", {})
@@ -1027,6 +1065,16 @@ async def generate_sar_narrative(
 ):
     """Grounded 5-part SAR Narrative Draft Generator (FinCEN Guidance FIN-2003-2 structured template)."""
     tenant_id = enforce_tenant_data_scope(current_user)
+    if payload.alert_id:
+        from services.abac import enforce_resource_ethical_wall
+
+        await enforce_resource_ethical_wall(
+            current_user,
+            tenant_id=str(tenant_id),
+            resource_type="ALERT",
+            resource_id=str(payload.alert_id),
+            conn_factory=get_async_db_conn,
+        )
     ctx = await _fetch_narrative_context(tenant_id, payload.alert_id, payload)
     narrative_text = _format_regulatory_narrative(ctx)
 
@@ -1063,6 +1111,23 @@ async def generate_sar_copilot_endpoint(
     from services.sar_narrative import generate_grounded_sar_copilot
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="ALERT",
+        resource_id=str(payload.alert_id),
+        conn_factory=get_async_db_conn,
+    )
+    if payload.case_id:
+        await enforce_resource_ethical_wall(
+            current_user,
+            tenant_id=str(tenant_id),
+            resource_type="CASE",
+            resource_id=str(payload.case_id),
+            conn_factory=get_async_db_conn,
+        )
     return await generate_grounded_sar_copilot(
         alert_id=payload.alert_id,
         tenant_id=str(tenant_id),

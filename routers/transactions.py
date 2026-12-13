@@ -15,7 +15,7 @@ import json
 import logging
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
@@ -84,6 +84,17 @@ class TransactionRequest(StrictBaseModel):
             return parse_decimal_amount(v, allow_zero=False)
         except InvalidMoneyError as exc:
             raise ValueError(str(exc)) from exc
+
+    @field_validator("timestamp")
+    @classmethod
+    def validate_timestamp_skew(cls, v: datetime) -> datetime:
+        ts_utc = v.replace(tzinfo=UTC) if v.tzinfo is None else v.astimezone(UTC)
+        now_utc = datetime.now(UTC)
+        if ts_utc > now_utc + timedelta(minutes=5):
+            raise ValueError("Transaction timestamp cannot be more than 5 minutes in the future.")
+        if ts_utc < now_utc - timedelta(days=365):
+            raise ValueError("Transaction timestamp cannot be more than 365 days in the past.")
+        return v
 
     @field_validator("sender_account", "receiver_account", "merchant", "device", "channel", "idempotency_key", mode="before")
     @classmethod
@@ -424,14 +435,16 @@ async def ingest_transaction_async(
             record_outbox_fn=record_outbox_event,
             write_conn_factory=get_async_db_conn,
         )
-    except Exception as ex_buf:
+    except BaseException as ex_buf:
         if scoped_idemp_key:
             await clear_idempotency_key(scoped_idemp_key, tenant_id=tenant_str)
-        logger.exception("Async ingestion durable outbox buffering failed for tx %s", tx_id)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Durable async ingestion buffer is temporarily unavailable; transaction was not accepted.",
-        ) from ex_buf
+        if isinstance(ex_buf, Exception):
+            logger.exception("Async ingestion durable outbox buffering failed for tx %s", tx_id)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Durable async ingestion buffer is temporarily unavailable; transaction was not accepted.",
+            ) from ex_buf
+        raise
 
     accepted_body = {
         "status": "ACCEPTED",

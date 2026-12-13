@@ -92,12 +92,15 @@ async def get_feedback_stats(
         raise HTTPException(status_code=500, detail="Failed to fetch feedback stats.")
 
 
-def _resolve_attributions(parsed: dict, row: Any) -> dict:
-    attributions = parsed.get("dynamic_risk") or parsed.get("attributions") or parsed.get("ml_attributions") or {}
+def _resolve_attributions(parsed: dict, row: Any) -> tuple[dict, float]:
+    dyn = parsed.get("dynamic_risk")
+    if isinstance(dyn, dict) and isinstance(dyn.get("reconciled_contributions"), dict):
+        return dyn["reconciled_contributions"], 0.0
+    attributions = dyn or parsed.get("attributions") or parsed.get("ml_attributions") or {}
     if not attributions or not isinstance(attributions, dict):
         # Never fabricate synthetic SHAP attributions when none were recorded on the alert
-        return {}
-    return attributions
+        return {}, 0.15
+    return attributions, 0.15
 
 
 class _WaterfallStep(TypedDict):
@@ -108,10 +111,15 @@ class _WaterfallStep(TypedDict):
     end_value: float
 
 
+_NON_ADDITIVE_ATTR_KEYS = frozenset({"amount_zscore", "attribution_sum", "final_score", "base_value"})
+
+
 def _build_waterfall_steps(attributions: dict, base_value: float) -> tuple[list[_WaterfallStep], dict[str, Any]]:
     waterfall_steps: list[_WaterfallStep] = []
     cumulative = base_value
     for feat, val in attributions.items():
+        if str(feat) in _NON_ADDITIVE_ATTR_KEYS or isinstance(val, bool):
+            continue
         if isinstance(val, (int, float)):
             v = float(val)
             waterfall_steps.append(
@@ -146,6 +154,15 @@ async def get_alert_explainability(
         raise HTTPException(status_code=400, detail="Invalid alert ID format.")
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="ALERT",
+        resource_id=str(a_uuid),
+        conn_factory=get_async_db_conn,
+    )
     try:
         row = await fetch_alert_explainability_row_repo(
             a_uuid=a_uuid,
@@ -164,9 +181,8 @@ async def get_alert_explainability(
                 parsed = {}
 
         score = float(row["ai_risk_score"] or 0.75)
-        base_value = 0.15
 
-        attributions = _resolve_attributions(parsed, row)
+        attributions, base_value = _resolve_attributions(parsed, row)
         waterfall_steps, top_driver = _build_waterfall_steps(attributions, base_value)
 
         return {
@@ -179,8 +195,8 @@ async def get_alert_explainability(
             "top_risk_driver": top_driver["feature"],
             "top_driver_impact": top_driver["impact"],
             "plain_english_summary": (
-                f"Base risk score began at {base_value:.2f}. Primary risk elevation was driven by "
-                f"{top_driver['feature']} (+{top_driver['impact']:.2f}), resulting in a final composite "
+                f"Base risk score began at {base_value:.2f}. Primary risk contribution was "
+                f"{top_driver['feature']} ({top_driver['impact']:+.2f}), resulting in a final composite "
                 f"risk probability of {score:.2f}."
             ),
         }
@@ -233,7 +249,8 @@ async def get_model_inventory(
                 "n_trees": 60,
                 "learning_mode": "ACTIVE_ONLINE_RETRAINING",
                 "last_evaluated": last_eval,
-                "accuracy": round(float(report.get("cv_roc_auc_mean", 0.0)), 4),
+                "accuracy": None,
+                "accuracy_note": "Unsupervised model; supervised accuracy not applicable.",
             },
             {
                 "id": "ml-xgb-002",
@@ -253,7 +270,8 @@ async def get_model_inventory(
                 "status": "ACTIVE",
                 "learning_mode": "DETERMINISTIC",
                 "last_evaluated": last_eval,
-                "accuracy": round(float(report.get("test_roc_auc", 0.0)), 4),
+                "accuracy": None,
+                "accuracy_note": "Deterministic RBA rule+model composite.",
             },
         ],
         "system_status": "HEALTHY" if model_exists else "DEGRADED",
@@ -267,7 +285,7 @@ async def get_model_validation_reports(
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
     """Generates Federal Reserve SR 11-7 Model Validation & Governance Report."""
-    report = _load_model_report_artifact()
+    report = await asyncio.to_thread(_load_model_report_artifact)
     rec_thresh = float(report.get("recommended_threshold", 0.9))
     calib_rows = report.get("threshold_calibration", [])
     calib = next((c for c in calib_rows if abs(float(c.get("threshold", -1)) - rec_thresh) < 1e-6), None)
@@ -318,10 +336,11 @@ async def get_model_validation_reports(
             "true_positives": tp,
         },
         "drift_analysis": {
-            "psi_score": round(float(report.get("cv_roc_auc_std", 0.0)), 4),
-            "status": "STABLE_NO_DRIFT" if float(report.get("cv_roc_auc_std", 0.0)) < 0.10 else "DRIFT_DETECTED",
+            "psi_score": None,
+            "status": "UNCOMPUTED_BASELINE_PENDING",
             "threshold": 0.10,
-            "last_drift_test": datetime.now(UTC).isoformat(),
+            "last_drift_test": None,
+            "note": "Population Stability Index requires live production score distribution baseline.",
         },
         "feature_importance_ranking": feature_ranking,
     }

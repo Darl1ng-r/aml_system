@@ -232,8 +232,38 @@ async def get_async_redis_pubsub_client():
     """
     Dedicated Async Redis client for long-lived Pub/Sub subscriptions WITHOUT socket_timeout=1.0
     so idle Pub/Sub channels never experience periodic timeout disconnects.
+    Supports Redis Sentinel HA when configured.
     """
     pwd = get_redis_password()
+    tls_kwargs = _build_redis_tls_kwargs()
+    sentinel_raw = (os.getenv("REDIS_SENTINEL_NODES") or getattr(settings, "redis_sentinel_nodes", "") or "").strip()
+    sentinel_nodes = parse_host_port_nodes(sentinel_raw, default_port=26379)
+    if sentinel_nodes:
+        from redis.asyncio.sentinel import Sentinel
+
+        master_name = (
+            os.getenv("REDIS_SENTINEL_MASTER")
+            or getattr(settings, "redis_sentinel_master", "aml-state-master")
+            or "aml-state-master"
+        ).strip()
+        sentinel_kwargs: dict = {"socket_timeout": 1.0, "socket_connect_timeout": 2.0, **tls_kwargs}
+        if pwd:
+            sentinel_kwargs["password"] = pwd
+        sentinel_client = Sentinel(
+            sentinel_nodes,
+            sentinel_kwargs=sentinel_kwargs,
+            decode_responses=True,
+            socket_connect_timeout=2.0,
+            socket_timeout=None,
+            socket_keepalive=True,
+            health_check_interval=30,
+            **({"password": pwd} if pwd else {}),
+            **tls_kwargs,
+        )
+        client = sentinel_client.master_for(master_name)
+        await client.ping()
+        return client
+
     kwargs = {
         "host": REDIS_HOST,
         "port": REDIS_PORT,
@@ -245,7 +275,7 @@ async def get_async_redis_pubsub_client():
     }
     if pwd:
         kwargs["password"] = pwd
-    kwargs.update(_build_redis_tls_kwargs())
+    kwargs.update(tls_kwargs)
     client = async_redis.Redis(**kwargs)
     await client.ping()
     return client

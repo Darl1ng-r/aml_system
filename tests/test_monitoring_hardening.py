@@ -386,11 +386,11 @@ def test_slo_tracker_policy_transitions_and_burn_rates():
     assert s_ok["slos"]["api_availability"]["error_budget"]["remaining_percent"] == 100.0
     assert s_ok["slos"]["api_availability"]["error_budget"]["budget_minutes_total"] == 21.6
 
-    # Moderate burn (~2x on 99% target: budget=1%, error_rate=0.8% -> remaining=20% -> CAUTION)
+    # Moderate burn (~3.5x on 99% target: budget=1%, 24h burn_rate=3.5x -> CAUTION)
     tracker2 = SLOTracker(latency_target_seconds=0.5)
-    for _ in range(992):
+    for _ in range(965):
         tracker2.record_request("/api/v1/alerts", 200, 0.05, now=t_now)
-    for _ in range(8):
+    for _ in range(35):
         tracker2.record_request("/api/v1/alerts", 500, 0.1, now=t_now)
     s_caut = tracker2.evaluate(availability_target=0.99, window_days=30, now=t_now, publish_metrics=False)
     assert s_caut["release_policy"] == "CAUTION"

@@ -282,7 +282,8 @@ async def test_ml_models_and_sr11_7_validation(mlro_token):
         assert "SR 11-7" in rep["framework"]
         assert rep["performance_metrics"]["accuracy"] > 0.90
         assert "confusion_matrix" in rep
-        assert rep["drift_analysis"]["status"] == "STABLE_NO_DRIFT"
+        assert rep["drift_analysis"]["psi_score"] is None
+        assert rep["drift_analysis"]["status"] == "UNCOMPUTED_BASELINE_PENDING"
 
 
 # ── 7. SIEM / Splunk Forwarder ────────────────────────────────────────────────

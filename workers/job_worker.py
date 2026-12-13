@@ -122,7 +122,10 @@ async def process_job_message_with_outcome(msg, tp, dlq_producer, consumer) -> M
             return MessageOutcome.BLOCKED
         record_worker_dlq_message("job_worker", "poison_pill")
         record_worker_message("job_worker", "dlq")
-        await consumer.commit({tp: msg.offset + 1})
+        try:
+            await consumer.commit({tp: msg.offset + 1})
+        except Exception as commit_exc:  # noqa: BLE001
+            logger.warning("Kafka commit failed (rebalance or transient error) for offset %s: %s", msg.offset, commit_exc)
         return MessageOutcome.DLQ_COMMITTED
 
     job_id = payload.get("job_id", "unknown")
@@ -145,7 +148,10 @@ async def process_job_message_with_outcome(msg, tp, dlq_producer, consumer) -> M
         for attempt in range(1, MAX_RETRY_ATTEMPTS + 1):
             try:
                 await execute_async_job(payload)
-                await consumer.commit({tp: msg.offset + 1})
+                try:
+                    await consumer.commit({tp: msg.offset + 1})
+                except Exception as commit_exc:  # noqa: BLE001
+                    logger.warning("Kafka commit failed (rebalance or transient error) for offset %s: %s", msg.offset, commit_exc)
                 record_worker_batch_duration("job_worker", time.monotonic() - t0)
                 record_worker_message("job_worker", "committed")
                 return MessageOutcome.COMMITTED
@@ -197,7 +203,10 @@ async def process_job_message_with_outcome(msg, tp, dlq_producer, consumer) -> M
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Could not update DEAD_LETTERED status for job=%s: %s", job_id, exc)
 
-        await consumer.commit({tp: msg.offset + 1})
+        try:
+            await consumer.commit({tp: msg.offset + 1})
+        except Exception as commit_exc:  # noqa: BLE001
+            logger.warning("Kafka commit failed (rebalance or transient error) for offset %s: %s", msg.offset, commit_exc)
         return MessageOutcome.DLQ_COMMITTED
 
 

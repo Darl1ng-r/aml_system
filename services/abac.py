@@ -342,20 +342,32 @@ async def enforce_resource_ethical_wall(
             account_ids: list[uuid.UUID | str | None] = []
             if res_upper == "CASE":
                 row = await conn.fetchrow(
-                    "SELECT subject_account_id FROM cases WHERE id = $1;",
+                    """
+                    SELECT ARRAY(
+                        SELECT subject_account_id FROM cases WHERE id = $1 AND subject_account_id IS NOT NULL
+                        UNION
+                        SELECT t.sender_account_id FROM case_alerts ca
+                        JOIN alerts a ON ca.alert_id = a.id
+                        JOIN transactions t ON a.transaction_id = t.id
+                        WHERE ca.case_id = $1 AND t.sender_account_id IS NOT NULL
+                        UNION
+                        SELECT t.receiver_account_id FROM case_alerts ca
+                        JOIN alerts a ON ca.alert_id = a.id
+                        JOIN transactions t ON a.transaction_id = t.id
+                        WHERE ca.case_id = $1 AND t.receiver_account_id IS NOT NULL
+                    ) AS account_ids;
+                    """,
                     res_uuid,
                 )
-                if (
-                    row
-                    and not _is_mock_row(row)
-                    and (isinstance(row, dict) or hasattr(row, "keys"))
-                    and row.get("subject_account_id")
-                ):
-                    account_ids.append(row["subject_account_id"])
+                if row and not _is_mock_row(row) and (isinstance(row, dict) or hasattr(row, "keys")):
+                    if row.get("subject_account_id"):
+                        account_ids.append(row["subject_account_id"])
+                    if row.get("account_ids"):
+                        account_ids.extend(list(row["account_ids"]))
             elif res_upper == "ALERT":
                 row = await conn.fetchrow(
                     """
-                    SELECT t.sender_account_id, t.receiver_account_id
+                    SELECT t.sender_account_id, t.receiver_account_id, a.explainability_payload
                     FROM alerts a
                     LEFT JOIN transactions t ON a.transaction_id = t.id
                     WHERE a.id = $1;
@@ -364,6 +376,13 @@ async def enforce_resource_ethical_wall(
                 )
                 if row and not _is_mock_row(row) and (isinstance(row, dict) or hasattr(row, "keys")):
                     account_ids.extend([row.get("sender_account_id"), row.get("receiver_account_id")])
+                    raw_exp = row.get("explainability_payload")
+                    if raw_exp:
+                        import json as _json
+
+                        exp_obj = _json.loads(raw_exp) if isinstance(raw_exp, str) else raw_exp
+                        if isinstance(exp_obj, dict) and exp_obj.get("account_id"):
+                            account_ids.append(exp_obj["account_id"])
             if account_ids:
                 await enforce_ethical_wall(
                     conn,

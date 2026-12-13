@@ -134,6 +134,33 @@ def dry_run_custom_ast_rule(
     }
 
 
+async def evaluate_tenant_custom_ast_rules_with_floors(
+    *,
+    tenant_id: str | None,
+    context: Mapping[str, Any],
+    mode: str = "ACTIVE",
+) -> tuple[list[tuple[str, list[str]]], float | None]:
+    """Evaluates all tenant custom JSON-AST rules in `mode`, returning hits and highest risk_score_floor."""
+    if not tenant_id:
+        return [], None
+    rules = await list_custom_ast_rules_repo(tenant_id=str(tenant_id), mode_filter=mode)
+    hits: list[tuple[str, list[str]]] = []
+    max_floor: float | None = None
+    for rule in rules:
+        try:
+            matched, reasons = evaluate_ast_expression(rule["ast_expression"], context)
+            if matched:
+                hits.append((f"CUSTOM_AST:{rule['rule_key']}", reasons))
+                raw_floor = rule.get("risk_score_floor")
+                if raw_floor is not None:
+                    val_f = float(raw_floor)
+                    if max_floor is None or val_f > max_floor:
+                        max_floor = val_f
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Custom AST rule '%s' evaluation skipped: %s", rule.get("rule_key"), exc)
+    return hits, max_floor
+
+
 async def evaluate_tenant_custom_ast_rules(
     *,
     tenant_id: str | None,
@@ -141,17 +168,11 @@ async def evaluate_tenant_custom_ast_rules(
     mode: str = "ACTIVE",
 ) -> list[tuple[str, list[str]]]:
     """Evaluates all tenant custom JSON-AST rules in `mode` against the fixed-schema context."""
-    if not tenant_id:
-        return []
-    rules = await list_custom_ast_rules_repo(tenant_id=str(tenant_id), mode_filter=mode)
-    hits: list[tuple[str, list[str]]] = []
-    for rule in rules:
-        try:
-            matched, reasons = evaluate_ast_expression(rule["ast_expression"], context)
-            if matched:
-                hits.append((f"CUSTOM_AST:{rule['rule_key']}", reasons))
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Custom AST rule '%s' evaluation skipped: %s", rule.get("rule_key"), exc)
+    hits, _ = await evaluate_tenant_custom_ast_rules_with_floors(
+        tenant_id=tenant_id,
+        context=context,
+        mode=mode,
+    )
     return hits
 
 

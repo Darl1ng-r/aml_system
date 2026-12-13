@@ -391,6 +391,15 @@ async def reassign_case(
         raise HTTPException(status_code=400, detail="Invalid case ID or assignee_id UUID format.")
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="CASE",
+        resource_id=str(case_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
     return await reassign_case_atomic(
         case_uuid=case_uuid,
         target_assignee_uuid=target_assignee_uuid,

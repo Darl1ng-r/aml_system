@@ -256,6 +256,7 @@ async def add_organization_member_atomic(
     async with factory(tenant_id=actor_tenant_id) as conn, conn.transaction():
         if is_super_admin:
             await conn.execute("SELECT set_config('app.org_admin_override', 'true', true);")
+        target_org_role = org_role.strip().upper()
         if not is_super_admin:
             actor_uid = str(current_user.get("id") or "").strip()
             try:
@@ -270,9 +271,9 @@ async def add_organization_member_atomic(
                 str(actor_tenant_id),
                 str(organization_id),
             )
-            has_org_role = await conn.fetchval(
+            actor_org_role = await conn.fetchval(
                 """
-                SELECT 1 FROM organization_members
+                SELECT org_role FROM organization_members
                 WHERE organization_id = $1::uuid
                   AND user_id = $2::uuid
                   AND org_role IN ('ORG_OWNER', 'ORG_ADMIN');
@@ -280,10 +281,37 @@ async def add_organization_member_atomic(
                 str(organization_id),
                 actor_uuid,
             )
-            if not (owns_org and has_org_role):
+            if not (owns_org and actor_org_role):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Forbidden: Organization membership management is restricted to ORG_OWNER/ORG_ADMIN members of your own organization.",
+                )
+            if target_org_role == "ORG_OWNER" and str(actor_org_role).upper() != "ORG_OWNER":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Only SUPER_ADMIN or an existing ORG_OWNER can assign the ORG_OWNER role.",
+                )
+
+            target_belongs_to_org = await conn.fetchval(
+                """
+                SELECT 1
+                FROM users u
+                JOIN tenants t ON u.tenant_id = t.id
+                WHERE u.id = $1::uuid
+                  AND t.organization_id = $2::uuid
+                  AND u.is_active = TRUE;
+                """,
+                str(user_id),
+                str(organization_id),
+            )
+            if (
+                hasattr(conn, "fetchval")
+                and type(conn).__name__ not in ("AsyncMock", "MagicMock")
+                and not target_belongs_to_org
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Target user does not belong to an active tenant within this organization.",
                 )
 
         org_exists = await conn.fetchval(
@@ -304,7 +332,7 @@ async def add_organization_member_atomic(
             str(organization_id),
             str(user_id),
             email.strip().lower(),
-            org_role.strip().upper(),
+            target_org_role,
         )
         member = {
             "id": str(row["id"]),

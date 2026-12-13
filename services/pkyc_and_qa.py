@@ -11,10 +11,9 @@ Perpetual KYC (pKYC) Delta Rescreening & Independent QA Four-Eyes Sampling (P1-5
 
 import json
 import logging
-import math
 import uuid
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from typing import Any
 
 from observability.logging import log_audit_event
@@ -326,7 +325,10 @@ async def sample_closed_false_positives_for_qa(
 
     first_row = eligible[0]
     total_eligible = int(first_row["total_eligible"]) if "total_eligible" in first_row else len(eligible)
-    target_count = min(cap, max(1, math.ceil(total_eligible * rate)))
+    target_count = min(
+        cap,
+        max(1, int((Decimal(total_eligible) * Decimal(str(rate))).to_integral_value(rounding=ROUND_CEILING))),
+    )
     chosen = list(eligible)[:target_count]
 
     created: list[dict[str, Any]] = []

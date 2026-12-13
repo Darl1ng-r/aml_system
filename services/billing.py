@@ -67,7 +67,8 @@ class ManualInvoiceBillingAdapter:
     name: str = "manual"
 
     def generate_invoice_number(self, tenant_id: str, period_start: datetime) -> str:
-        ym = period_start.astimezone(UTC).strftime("%Y%m")
+        ps = period_start.replace(tzinfo=UTC) if period_start.tzinfo is None else period_start.astimezone(UTC)
+        ym = ps.strftime("%Y%m")
         suffix = secrets.token_hex(4).upper()
         return f"INV-{ym}-{suffix}"
 
@@ -109,7 +110,8 @@ class StripeBillingAdapter:
         self._api_key = cleaned
 
     def generate_invoice_number(self, tenant_id: str, period_start: datetime) -> str:
-        ym = period_start.astimezone(UTC).strftime("%Y%m")
+        ps = period_start.replace(tzinfo=UTC) if period_start.tzinfo is None else period_start.astimezone(UTC)
+        ym = ps.strftime("%Y%m")
         return f"STRP-{ym}-{secrets.token_hex(4).upper()}"
 
     def create_external_invoice_ref(
@@ -203,7 +205,9 @@ def calculate_invoice_totals(
     cycle = billing_cycle.strip().upper()
     base_price = q_usd(plan["annual_price_usd"] if cycle == "ANNUAL" else plan["monthly_price_usd"])
     tx_used = max(0, int(usage.get("transactions_ingested") or 0))
-    tx_quota = max(1, int(plan.get("monthly_tx_quota") or 50000))
+    raw_q = plan.get("monthly_tx_quota")
+    monthly_quota = 50000 if raw_q is None else max(0, int(raw_q))
+    tx_quota = monthly_quota * 12 if cycle == "ANNUAL" else monthly_quota
     overage_rate = q_usd(plan.get("overage_per_1k_tx_usd", "0.00"))
 
     overage_tx = max(0, tx_used - tx_quota)

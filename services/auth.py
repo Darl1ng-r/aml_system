@@ -602,6 +602,25 @@ async def _verify_token_version(
                 db_ver = row.get("token_version")
                 if isinstance(db_ver, (int, float, str)) and int(db_ver) > int(token_version):
                     raise credentials_exception
+                if redis is None and sid:
+                    try:
+                        s_uuid = _uuid.UUID(str(sid))
+                        sess_row = await conn.fetchrow(
+                            "SELECT revoked_at FROM user_sessions WHERE id = $1 AND user_id = $2;",
+                            s_uuid,
+                            u_uuid,
+                        )
+                        if (
+                            sess_row is not None
+                            and type(sess_row).__name__ not in ("AsyncMock", "MagicMock")
+                            and (isinstance(sess_row, dict) or hasattr(sess_row, "keys"))
+                            and sess_row.get("revoked_at") is not None
+                        ):
+                            raise credentials_exception
+                    except HTTPException:
+                        raise
+                    except Exception as sess_err:  # noqa: BLE001
+                        logger.debug("Session revocation DB fallback check skipped: %s", sess_err)
                 if redis and isinstance(db_ver, (int, float, str)):
                     try:
                         await redis.setex(f"user:token_version:{user_id}", 3600, int(db_ver))

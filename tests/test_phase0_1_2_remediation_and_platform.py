@@ -536,47 +536,68 @@ async def test_phase0_1_2_live_postgres_end_to_end():
     # 3. Configurable Triage Inbox + Routing + Least-Loaded Auto-Assignment respecting availability
     u1 = str(uuid.uuid4())
     u2 = str(uuid.uuid4())
-    await upsert_analyst_availability_repo(
-        tenant_id=DEFAULT_TENANT,
-        user_id=u1,
-        is_available=False,
-        unavailable_until=datetime.now(UTC) + timedelta(days=2),
-        max_open_alerts=25,
-    )
-    await upsert_analyst_availability_repo(
-        tenant_id=DEFAULT_TENANT,
-        user_id=u2,
-        is_available=True,
-        unavailable_until=None,
-        max_open_alerts=25,
-    )
-    inbox = await create_triage_inbox_repo(
-        tenant_id=DEFAULT_TENANT,
-        name=f"Crypto-Desk-{suffix}",
-        description="High-risk VASP alerts",
-        sla_hours=24,
-        auto_assign_enabled=True,
-        member_user_ids=[u1, u2],
-        is_default=False,
-        actor_username="admin",
-    )
-    await create_routing_rule_repo(
-        tenant_id=DEFAULT_TENANT,
-        inbox_id=inbox["id"],
-        priority=1,
-        name=f"Route-Crypto-{suffix}",
-        conditions={"channels": ["CRYPTO"], "min_amount_usd": 5000},
-        is_active=True,
-        actor_username="admin",
-    )
     async with get_async_db_conn(tenant_id=DEFAULT_TENANT) as conn:
-        routed_inbox, assigned_uid = await route_and_auto_assign_alert_tx(
-            conn=conn,
+        for idx, uid_s in enumerate((u1, u2), start=1):
+            await conn.execute(
+                """
+                INSERT INTO users (id, username, role, tenant_id, is_active)
+                VALUES ($1::uuid, $2, 'ANALYST', $3::uuid, TRUE)
+                ON CONFLICT (id) DO NOTHING;
+                """,
+                uid_s,
+                f"triage_test_{suffix}_{idx}",
+                DEFAULT_TENANT,
+            )
+    inbox = None
+    try:
+        await upsert_analyst_availability_repo(
             tenant_id=DEFAULT_TENANT,
-            alert_ctx={"channel": "CRYPTO", "amount_base_usd": Decimal("12000.00"), "threat_level": "HIGH"},
+            user_id=u1,
+            is_available=False,
+            unavailable_until=datetime.now(UTC) + timedelta(days=2),
+            max_open_alerts=25,
         )
-    assert str(routed_inbox) == inbox["id"]
-    assert str(assigned_uid) == u2  # u1 unavailable, so u2 chosen
+        await upsert_analyst_availability_repo(
+            tenant_id=DEFAULT_TENANT,
+            user_id=u2,
+            is_available=True,
+            unavailable_until=None,
+            max_open_alerts=25,
+        )
+        inbox = await create_triage_inbox_repo(
+            tenant_id=DEFAULT_TENANT,
+            name=f"Crypto-Desk-{suffix}",
+            description="High-risk VASP alerts",
+            sla_hours=24,
+            auto_assign_enabled=True,
+            member_user_ids=[u1, u2],
+            is_default=False,
+            actor_username="admin",
+        )
+        await create_routing_rule_repo(
+            tenant_id=DEFAULT_TENANT,
+            inbox_id=inbox["id"],
+            priority=1,
+            name=f"Route-Crypto-{suffix}",
+            conditions={"channels": ["CRYPTO"], "min_amount_usd": 5000},
+            is_active=True,
+            actor_username="admin",
+        )
+        async with get_async_db_conn(tenant_id=DEFAULT_TENANT) as conn:
+            routed_inbox, assigned_uid = await route_and_auto_assign_alert_tx(
+                conn=conn,
+                tenant_id=DEFAULT_TENANT,
+                alert_ctx={"channel": "CRYPTO", "amount_base_usd": Decimal("12000.00"), "threat_level": "HIGH"},
+            )
+        assert str(routed_inbox) == inbox["id"]
+        assert str(assigned_uid) == u2  # u1 unavailable, so u2 chosen
+    finally:
+        async with get_async_db_conn(tenant_id=DEFAULT_TENANT) as conn:
+            if inbox is not None:
+                await conn.execute("DELETE FROM triage_routing_rules WHERE inbox_id = $1::uuid;", inbox["id"])
+                await conn.execute("DELETE FROM triage_inboxes WHERE id = $1::uuid;", inbox["id"])
+            await conn.execute("DELETE FROM analyst_availability WHERE user_id = ANY($1::uuid[]);", [u1, u2])
+            await conn.execute("DELETE FROM users WHERE id = ANY($1::uuid[]);", [u1, u2])
 
     # 4. Bounded Custom JSON-AST Rule persistence + live evaluation
     rule_key = f"CRYPTO_HIGH_CORRIDOR_{suffix.upper()}"

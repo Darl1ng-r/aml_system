@@ -63,7 +63,7 @@ def _to_utc(dt: datetime) -> datetime:
 def _calculate_frequencies(rows: list) -> tuple[float, float, int]:
     now = datetime.now(UTC)
     limit_30_days = now - timedelta(days=30)
-    utc_times = [_to_utc(r["timestamp"]) for r in rows]
+    utc_times = [_to_utc(r["timestamp"]) for r in rows if r.get("timestamp") is not None]
     times_30 = [t for t in utc_times if t >= limit_30_days]
     count_30 = len(times_30)
     if times_30:
@@ -199,7 +199,11 @@ async def calculate_customer_baseline(account_id: str, tenant_id: str | None = N
                 top_devices = EXCLUDED.top_devices,
                 top_channels = EXCLUDED.top_channels,
                 jurisdiction_risk_score = EXCLUDED.jurisdiction_risk_score,
-                kyc_risk_tier = EXCLUDED.kyc_risk_tier,
+                kyc_risk_tier = CASE
+                    WHEN customer_profiles.kyc_risk_tier = 'CRITICAL' THEN 'CRITICAL'
+                    WHEN customer_profiles.kyc_risk_tier = 'HIGH' AND EXCLUDED.kyc_risk_tier = 'STANDARD' THEN 'HIGH'
+                    ELSE EXCLUDED.kyc_risk_tier
+                END,
                 updated_at = NOW();
         """
 

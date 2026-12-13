@@ -425,6 +425,14 @@ async def submit_public_rfi_atomic(
             uploaded_filename: str | None = pre_safe_name
 
             if pre_evidence_id is not None and pre_safe_name is not None and stored_key is not None:
+                from repositories.case_repo import enforce_evidence_quotas_tx
+
+                await enforce_evidence_quotas_tx(
+                    conn,
+                    case_uuid=rfi["case_id"],
+                    tenant_uuid=uuid.UUID(str(tenant_id)),
+                    incoming_bytes=int(pre_raw_size or 0),
+                )
                 ev_id = await conn.fetchval(
                     """
                     INSERT INTO case_evidence (

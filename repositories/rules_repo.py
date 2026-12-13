@@ -166,7 +166,7 @@ async def patch_rule_config_atomic(
 
         invalidation_keys = [
             build_cache_key("metrics_exec", str(tenant_id), "summary"),
-            build_cache_key("rules_config", str(tenant_id), rule_name),
+            build_cache_key("rules_list", str(tenant_id), "all"),
         ]
         try:
             await record_cache_invalidation_outbox(

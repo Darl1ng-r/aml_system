@@ -49,7 +49,8 @@ def test_sec_remediation_dom_xss_sinks_escaped_in_frontend():
         assert forbidden not in app_js, f"Unescaped XSS sink found in static/app.js: {forbidden}"
 
     assert "readout.innerHTML = `<span style=\"color:${colorClass}\">" not in landing_js
-    assert "readout.replaceChildren(span)" in landing_js
+    assert ".innerHTML" not in landing_js
+    assert "threshResult.textContent =" in landing_js
 
 
 # ── 2. ML Model Pre-Deserialization SHA-256 Verification ──────────────────────

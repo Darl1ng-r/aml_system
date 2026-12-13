@@ -419,7 +419,7 @@
         const d = await res.json();
         document.getElementById('kpiTotalSamples').innerText = d.total_labeled_samples || 0;
         document.getElementById('kpiFalsePositives').innerText = d.false_positives_learned || 0;
-        document.getElementById('kpiFpRate').innerText = d.false_positive_reduction_rate || '0.0%';
+        document.getElementById('kpiFpRate').innerText = d.false_positive_label_ratio || d.false_positive_reduction_rate || '0.0%';
       } catch (err) {
         showToast('Failed to load feedback stats.');
         console.debug('Failed to fetch feedback stats:', err);
@@ -541,9 +541,16 @@
 
         const driftEl = document.getElementById('driftBadge');
         if (driftEl && d.drift_analysis) {
-          const isStable = d.drift_analysis.status === 'STABLE_NO_DRIFT';
-          driftEl.innerText = `${isStable ? 'NO_DRIFT' : 'DRIFT_DETECTED'} (PSI: ${Number(d.drift_analysis.psi_score || 0).toFixed(3)})`;
-          driftEl.className = `badge ${isStable ? 'badge-green' : 'badge-amber'}`;
+          const st = d.drift_analysis.status;
+          const psi = d.drift_analysis.psi_score;
+          if (st === 'UNCOMPUTED_BASELINE_PENDING' || psi === null || psi === undefined) {
+            driftEl.innerText = 'BASELINE_PENDING (PSI: N/A)';
+            driftEl.className = 'badge badge-amber';
+          } else {
+            const isStable = st === 'STABLE_NO_DRIFT';
+            driftEl.innerText = `${isStable ? 'NO_DRIFT' : 'DRIFT_DETECTED'} (PSI: ${Number(psi).toFixed(3)})`;
+            driftEl.className = `badge ${isStable ? 'badge-green' : 'badge-amber'}`;
+          }
         }
       } catch (err) {
         console.debug('Failed to load validation reports:', err);

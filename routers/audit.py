@@ -494,8 +494,8 @@ async def get_audit_log_detail(
     """Retrieves single audit record including full before/after state diff JSON."""
     try:
         log_id = int(str(id).strip())
-        if log_id <= 0:
-            raise ValueError("non-positive id")
+        if log_id <= 0 or log_id > 9223372036854775807:
+            raise ValueError("log_id out of BIGINT range")
     except ValueError:
         raise HTTPException(status_code=404, detail="Audit record not found.")
 

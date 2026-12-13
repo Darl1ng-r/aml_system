@@ -248,13 +248,14 @@ def set_tenant_iforest_model(tenant_id: str | None, model: IsolationForestScratc
 
 
 def get_tenant_iforest_model(tenant_id: str | None = None) -> IsolationForestScratch | None:
-    """Returns the tenant-specific Isolation Forest if trained, else the global baseline."""
+    """Returns the tenant-specific Isolation Forest if trained, or the global baseline when `tenant_id` is None."""
     if tenant_id:
         tid = str(tenant_id)
         m = _tenant_iforest_models.get(tid)
         if m is not None:
             _tenant_iforest_models.move_to_end(tid)
             return m
+        return None
     return _iforest_model
 
 
@@ -369,7 +370,7 @@ async def retrain_system_iforest(tenant_id: str | None = None):
 
             trained_model = await _fit_model_in_executor(X_train)
             set_tenant_iforest_model(tenant_id, trained_model)
-            if _iforest_model is None:
+            if tenant_id is None and _iforest_model is None:
                 _iforest_model = trained_model
             if tenant_id:
                 await _persist_tenant_iforest_model(tenant_id, trained_model, int(X_train.shape[0]))
@@ -455,6 +456,8 @@ async def get_iforest_score(
     if model is None:
         await retrain_system_iforest(tenant_id=tenant_id)
         model = get_tenant_iforest_model(tenant_id)
+    if model is None:
+        model = _iforest_model
     if model is None:
         return 0.5
 

@@ -235,6 +235,7 @@ async def execute_async_job(
                 tenant_id=tenant_id,
                 case_uuid=uuid.UUID(str(case_id)),
                 generated_by=requested_by,
+                caller_role=requested_role,
                 build_packet_fn=build_signed_examiner_packet,
                 read_conn_factory=read_conn_factory,
             )

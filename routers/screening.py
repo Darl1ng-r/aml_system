@@ -24,6 +24,7 @@ from services.screening_engine import (
     UN_SANCTIONS_LIST,
     UNKNOWN_LIST,
     ZERO_WIDTH_RE,
+    get_watchlist_cache_version,
     levenshtein_ratio,
     name_similarity_score,
     normalize_screening_name,
@@ -124,10 +125,12 @@ async def search_sanctions_and_pep(
         }
 
     try:
+        wl_ver = await get_watchlist_cache_version()
+        dob_part = payload.date_of_birth or ""
         return await cache_aside.get_or_load(
             namespace="screening_combined",
             tenant_id=str(tenant_id),
-            key=f"{payload.name.lower().strip()}:{payload.threshold}",
+            key=f"{normalize_screening_name(payload.name)}:{payload.threshold:.4f}:{dob_part}:v{wl_ver}",
             loader=_compute_combined,
             base_ttl=3600,
         )
@@ -183,10 +186,12 @@ async def batch_screen_sanctions_and_pep(
                     "matched_entry": sanctions_res.get("matched_entry") or pep_res.get("matched_entry"),
                 }
 
+            wl_ver = await get_watchlist_cache_version()
+            dob_part = item.date_of_birth or ""
             return await cache_aside.get_or_load(
                 namespace="screening_combined",
                 tenant_id=str(tenant_id),
-                key=f"{item.name.lower().strip()}:{item.threshold}",
+                key=f"{normalize_screening_name(item.name)}:{item.threshold:.4f}:{dob_part}:v{wl_ver}",
                 loader=_compute_combined,
                 base_ttl=3600,
             )

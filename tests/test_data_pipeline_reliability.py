@@ -210,7 +210,9 @@ async def test_v01_scoring_worker_resolves_account_numbers_upserts_tx_and_enqueu
         assert mock_base.call_args.kwargs["tenant_id"] == TENANT_ID
         assert mock_recalc.call_args.kwargs["tenant_id"] == TENANT_ID
 
-        sqls = [c[0][0] for c in mock_conn.execute.call_args_list]
+        sqls = [c[0][0] for c in mock_conn.execute.call_args_list] + [
+            c[0][0] for c in mock_conn.fetchrow.call_args_list
+        ]
         assert any("INSERT INTO transactions" in s and "ON CONFLICT (id) DO UPDATE" in s for s in sqls)
         assert any("INSERT INTO alerts" in s for s in sqls)
         assert any("INSERT INTO audit_log" in s for s in sqls)

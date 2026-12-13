@@ -369,12 +369,32 @@ async def verify_api_key(raw_key: str) -> dict[str, Any] | None:
                 logger.warning("API key rejected: tenant %s is %s.", resolved_tenant_id, t_status)
                 return None
 
-            # Update last_used_at inside a tenant-scoped connection
+            # Throttled last_used_at update (at most once per 60s per key to avoid primary row-lock contention)
+            should_touch = True
             try:
-                async with get_async_db_conn(tenant_id=resolved_tenant_id) as wconn:
-                    await wconn.execute("UPDATE api_keys SET last_used_at = NOW() WHERE id = $1;", row["id"])
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("Failed to update api_key last_used_at: %s", exc)
+                from database.redis_db import get_async_redis_client
+
+                redis_touch = await get_async_redis_client()
+                if redis_touch:
+                    touched = await redis_touch.set(f"api_key:touch:{row['id']}", "1", ex=60, nx=True)
+                    should_touch = bool(touched)
+            except Exception:  # noqa: BLE001
+                should_touch = True
+
+            if should_touch:
+                try:
+                    async with get_async_db_conn(tenant_id=resolved_tenant_id) as wconn:
+                        await wconn.execute(
+                            """
+                            UPDATE api_keys
+                            SET last_used_at = NOW()
+                            WHERE id = $1
+                              AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '60 seconds');
+                            """,
+                            row["id"],
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Failed to update api_key last_used_at: %s", exc)
 
             scopes_val = _parse_scopes(row["scopes"])
             if not scopes_val:

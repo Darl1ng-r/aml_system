@@ -153,6 +153,7 @@ class RuleProvenance:
     triggered_rules: tuple[str, ...]
     degraded_rules: tuple[str, ...]
     tier_discount: Decimal
+    custom_risk_score_floor: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,7 +349,12 @@ def check_geographic_sanctions_pure(
 
     triggered: list[str] = []
     high_risk = cfg.get("high_risk_countries", ["RU", "IR", "KP", "SY"])
-    if is_high_risk_geo_bic(tx.sender_bic, tx.receiver_bic, high_risk) and not snap.geo_whitelisted:
+    high_risk_set = {str(c).strip().upper() for c in (high_risk or []) if c}
+    tx_country = str(tx.country or "").strip().upper()
+    geo_hit = bool(tx_country and tx_country in high_risk_set) or is_high_risk_geo_bic(
+        tx.sender_bic, tx.receiver_bic, high_risk
+    )
+    if geo_hit and not snap.geo_whitelisted:
         triggered.append("GEOGRAPHIC_RISK")
 
     if snap.sanctions_hit:
@@ -429,7 +435,7 @@ def check_vasp_crypto_pure(
         return []
 
     travel_thresh = _cfg_dec(cfg.get("travel_rule_threshold", "1000.00"), "1000.00")
-    travel_complete = _coerce_bool(meta.get("travel_rule_complete"), default=True)
+    travel_complete = _coerce_bool(meta.get("travel_rule_complete"), default=False)
     if amount_usd >= travel_thresh and not travel_complete:
         return ["CRYPTO_FIAT_VASP_STRUCTURING"]
 
@@ -449,14 +455,15 @@ def check_structuring_extended_7d_pure(
     cfg = config.get("rules", {}).get("STRUCTURING_EXTENDED_7D", {})
     if not cfg.get("enabled", True):
         return []
+    statutory_ceiling = _dec(cfg.get("threshold", "10000.00"), "10000.00")
     min_sub = _dec(cfg.get("min_sub_amount", "2500.00"), "2500.00") * tier_discount
-    target_thresh = _dec(cfg.get("threshold", "10000.00"), "10000.00") * tier_discount
-    min_count = int(cfg.get("min_count", 3))
+    agg_threshold = statutory_ceiling * tier_discount
+    min_count = _coerce_int(cfg.get("min_count", 3), 3)
 
     if (
-        min_sub <= amount_usd < target_thresh
+        min_sub <= amount_usd < statutory_ceiling
         and (snap.sub_7d_count + 1) >= min_count
-        and (snap.sub_7d_amount_usd + amount_usd) >= target_thresh
+        and (snap.sub_7d_amount_usd + amount_usd) >= agg_threshold
     ):
         return ["STRUCTURING_EXTENDED_7D"]
     return []
@@ -504,7 +511,7 @@ def check_amount_anomaly_pure(
     is_just_below = jb_min <= amt_checked < jb_max
     if (
         not is_just_below
-        and amt_checked >= Decimal("500.00")
+        and Decimal("500.00") <= amt_checked < jb_max
         and (jb_min <= total_entity_amount < jb_max)
         and len(entity_below) >= 2
     ):
@@ -558,6 +565,8 @@ def evaluate_all_rules_pure(
     triggered.extend(check_conduit_passthrough_pure(config, tx.amount_base_usd, tier_discount, snap))
     triggered.extend(check_tbml_pure(config, tx.amount_base_usd, tx.metadata))
     triggered.extend(check_vasp_crypto_pure(config, tx.amount_base_usd, tx.sender_bic, tx.receiver_bic, tx.metadata))
+    if tx.metadata.get("travel_rule_complete") is False and "CRYPTO_FIAT_VASP_STRUCTURING" not in triggered:
+        triggered.append("TRAVEL_RULE_INCOMPLETE")
     triggered.extend(check_amount_anomaly_pure(config, tx.amount_base_usd, total_entity_amt, entity_below))
 
     degraded = list(snap.degraded_rules)
@@ -662,13 +671,33 @@ def evaluate_travel_rule_pure(
     Fails closed on invalid monetary values and fails conservatively when non-USD/EUR
     transfers omit `amount_usd`.
     """
-    is_wire = bool(channel and channel.strip().upper() in {"WIRE", "SWIFT", "ACH", "CROSS_BORDER", "SEPA"})
+    norm_chan = channel.strip().upper() if channel else ""
+    is_crypto_vasp = norm_chan in {"CRYPTO", "VASP", "DIGITAL_ASSET"}
+    is_wire = norm_chan in {"WIRE", "SWIFT", "ACH", "CROSS_BORDER", "SEPA"} or is_crypto_vasp
     if not is_wire:
         return True, []
 
     curr = normalize_currency(currency)
     amt_orig = _amount_dec(amount, "amount")
-    if curr == "EUR":
+    if is_crypto_vasp:
+        # FATF Rec 16 VASP threshold ($1,000 / €1,000)
+        crypto_thresh = Decimal("1000.00")
+        if curr == "EUR":
+            if quantize_amount(amt_orig, "EUR", rounding=ROUND_HALF_UP) < crypto_thresh:
+                return True, []
+        elif curr == "USD":
+            amt_usd_checked = quantize_amount(
+                _amount_dec(amount_usd, "amount_usd") if amount_usd is not None else amt_orig,
+                "USD",
+                rounding=ROUND_HALF_UP,
+            )
+            if amt_usd_checked < crypto_thresh:
+                return True, []
+        elif amount_usd is not None:
+            amt_usd_checked = quantize_amount(_amount_dec(amount_usd, "amount_usd"), "USD", rounding=ROUND_HALF_UP)
+            if amt_usd_checked < crypto_thresh:
+                return True, []
+    elif curr == "EUR":
         amt_eur = quantize_amount(amt_orig, "EUR", rounding=ROUND_HALF_UP)
         if amt_eur < TRAVEL_RULE_THRESHOLD_EUR:
             return True, []

@@ -1,6 +1,13 @@
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import LiteralString, cast
+
+
+def _canonical_cycle_key(nodes: list[str]) -> tuple[str, ...]:
+    if not nodes:
+        return ()
+    n = len(nodes)
+    return min(tuple(nodes[i:] + nodes[:i]) for i in range(n))
 
 from database.neo4j_db import get_async_neo4j_driver
 
@@ -217,7 +224,7 @@ async def detect_circular_flows_postgres(
         for row in rows:
             path = list(row["path"])
             cycle_nodes = path[:-1] if path and path[0] == path[-1] else path
-            cycle_key = tuple(sorted(cycle_nodes))
+            cycle_key = _canonical_cycle_key(cycle_nodes)
             if len(cycle_nodes) >= 2 and cycle_key not in seen:
                 seen.add(cycle_key)
                 circular_flows.append({
@@ -397,13 +404,15 @@ async def _detect_cypher_cycles(driver, tenant_id: str | None, min_epoch: int | 
             seen_cycles = set()
             async for record in res:
                 cycle = record["cycle"]
-                unique_nodes = list(dict.fromkeys(cycle[:-1]))
-                cycle_key = tuple(sorted(unique_nodes))
-                if len(unique_nodes) >= 2 and cycle_key not in seen_cycles:
+                raw_nodes = cycle[:-1] if cycle and cycle[0] == cycle[-1] else list(cycle)
+                if len(raw_nodes) < 2 or len(set(raw_nodes)) != len(raw_nodes):
+                    continue
+                cycle_key = _canonical_cycle_key(raw_nodes)
+                if cycle_key not in seen_cycles:
                     seen_cycles.add(cycle_key)
                     circular_flows.append({
-                        "cycle": unique_nodes,
-                        "description": f"Circular flow cycle of size {len(unique_nodes)} detected: " + " -> ".join(unique_nodes) + f" -> {unique_nodes[0]}"
+                        "cycle": raw_nodes,
+                        "description": f"Circular flow cycle of size {len(raw_nodes)} detected: " + " -> ".join(raw_nodes) + f" -> {raw_nodes[0]}"
                     })
         return circular_flows, True
     except Exception as e:  # noqa: BLE001
@@ -443,18 +452,31 @@ async def _detect_gds_betweenness(driver, tenant_id: str | None = None) -> tuple
 
 def _find_simple_cycle_in_scc(graph: dict, scc: list[str], max_cycle_len: int = 10) -> list[str] | None:
     from collections import deque
+
     scc_set = set(scc)
     start = scc[0]
-    queue = deque([(start, [start])])
+    parent: dict[str, str | None] = {start: None}
+    depth: dict[str, int] = {start: 1}
+    queue = deque([start])
+
     while queue:
-        curr, path = queue.popleft()
+        curr = queue.popleft()
+        curr_depth = depth[curr]
         for nxt in graph.get(curr, []):
             if nxt not in scc_set:
                 continue
-            if nxt == start and len(path) >= 2:
-                return path
-            if nxt not in path and len(path) < min(len(scc) + 1, max_cycle_len):
-                queue.append((nxt, path + [nxt]))
+            if nxt == start and curr_depth >= 2:
+                cycle: list[str] = []
+                node: str | None = curr
+                while node is not None:
+                    cycle.append(node)
+                    node = parent[node]
+                cycle.reverse()
+                return cycle
+            if nxt not in parent and curr_depth < min(len(scc), max_cycle_len):
+                parent[nxt] = curr
+                depth[nxt] = curr_depth + 1
+                queue.append(nxt)
     return None
 
 def _compute_tarjan_cycle_fallback(graph: dict) -> list[dict]:
@@ -585,15 +607,17 @@ async def compute_transitive_counterparty_taint(
     safe_decay = min(max(float(decay_factor), 0.0), 1.0)
     safe_window_days = max(1, min(int(window_days), 365))
     safe_hub_cap = max(10, min(int(max_hub_degree), 5000))
+    min_epoch = int((datetime.now(UTC) - timedelta(days=safe_window_days)).timestamp())
     neo4j_hit = False
     try:
         driver = await get_async_neo4j_driver()
         if driver is not None:
-            # Parameterize validated integer hop depth (1..5), acyclic nodes, and temporal causality
+            # Parameterize validated integer hop depth (1..5), acyclic nodes, window horizon, and temporal causality
             cypher_query = f"""
             MATCH path = (origin:Account)-[rels:TRANSFERS_TO*1..{safe_hops}]->(target:Account {{account_number: $acc_num}})
             WHERE origin <> target
               AND size(apoc.coll.toSet(nodes(path))) = size(nodes(path))
+              AND ALL(rel IN rels WHERE rel.timestamp IS NULL OR rel.timestamp >= $min_epoch)
               AND ALL(i IN range(0, size(rels) - 2) WHERE coalesce(rels[i].timestamp, 0) <= coalesce(rels[i + 1].timestamp, 9999999999))
               AND ($tenant_id IS NULL OR (
                 target.tenant_id = $tenant_id
@@ -610,6 +634,7 @@ async def compute_transitive_counterparty_taint(
                     acc_num=account_number,
                     tenant_id=tenant_id,
                     decay=safe_decay,
+                    min_epoch=min_epoch,
                 )
                 record = await result.single()
                 neo4j_hit = True
@@ -628,6 +653,7 @@ async def compute_transitive_counterparty_taint(
                         SELECT
                             t.sender_account_id,
                             t.receiver_account_id,
+                            MIN(t.timestamp) AS first_ts,
                             MAX(t.timestamp) AS last_ts
                         FROM transactions t
                         WHERE ($2::text IS NULL OR t.tenant_id = $2::uuid)
@@ -661,18 +687,24 @@ async def compute_transitive_counterparty_taint(
                             s.id AS origin_id,
                             s.risk_score,
                             u.hops + 1 AS hops,
-                            e.last_ts AS hop_ts,
+                            e.first_ts AS hop_ts,
                             u.visited_path || s.id
                         FROM upstream u
                         JOIN windowed_edges e ON e.receiver_account_id = u.origin_id
                         JOIN accounts s ON e.sender_account_id = s.id
                         WHERE u.hops < $4
-                          AND e.last_ts <= u.hop_ts
+                          AND e.first_ts <= u.hop_ts
                           AND NOT (u.origin_id IN (SELECT acc_id FROM hypernodes))
                           AND NOT (s.id = ANY(u.visited_path))
                     )
                     SELECT COALESCE(MAX(risk_score * power($3::float, hops)), 0.0) AS taint_score
-                    FROM (SELECT risk_score, hops FROM upstream WHERE risk_score >= 0.75 LIMIT 2000) capped;
+                    FROM (
+                        SELECT risk_score, hops
+                        FROM upstream
+                        WHERE risk_score >= 0.75
+                        ORDER BY hops ASC, risk_score DESC
+                        LIMIT 2000
+                    ) capped;
                     """,
                     account_number,
                     str(tenant_id) if tenant_id else None,

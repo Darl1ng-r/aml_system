@@ -60,6 +60,9 @@ def evaluate_challenger_promotion_gate(
     metrics: dict[str, Any] = {}
 
     if not getattr(challenger, "trees", None):
+        if champion is not None and getattr(champion, "trees", None):
+            metrics["rejection_reason"] = "Challenger model is unfitted (no trees)."
+            return False, metrics
         return True, {"gate_skipped": "unfitted_mock_challenger"}
 
     def _mean_score(model: IsolationForestScratch, mat: np.ndarray) -> float | None:
@@ -99,9 +102,12 @@ def evaluate_challenger_promotion_gate(
         )
         return False, metrics
 
-    if chall_fp is not None and champ_fp is not None and chall_fp >= champ_fp > 0.50:
+    if chall_fp is not None and champ_fp is not None and (
+        (champ_fp > 0.50 and chall_fp >= champ_fp)
+        or (champ_fp <= 0.50 and chall_fp > champ_fp)
+    ):
         metrics["rejection_reason"] = (
-            f"FP anomaly score did not improve: challenger {chall_fp:.4f} >= champion {champ_fp:.4f}"
+            f"FP anomaly score regressed: challenger {chall_fp:.4f} vs champion {champ_fp:.4f}"
         )
         return False, metrics
 
@@ -361,6 +367,10 @@ class ActiveLearningFeedbackService:
                 set_tenant_iforest_model(tenant_id, challenger)
                 if not tenant_id:
                     isolation_forest._iforest_model = challenger
+                elif getattr(challenger, "trees", None):
+                    await isolation_forest._persist_tenant_iforest_model(
+                        tenant_id, challenger, int(x_train.shape[0])
+                    )
 
                 logger.info(
                     "[Online Learning] Promoted tenant=%s Isolation Forest (%d baseline + %d FP*2; %d SAR anchors excluded from fit).",

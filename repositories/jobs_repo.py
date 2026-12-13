@@ -278,7 +278,10 @@ async def claim_async_job_for_processing_repo(
                 updated_at = NOW()
             WHERE id = $1
               AND tenant_id = $2
-              AND status IN ('QUEUED', 'FAILED')
+              AND (
+                  status IN ('QUEUED', 'FAILED')
+                  OR (status = 'PROCESSING' AND updated_at < NOW() - INTERVAL '5 minutes')
+              )
             RETURNING *;
             """,
             job_id,

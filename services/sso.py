@@ -8,6 +8,7 @@ Supports Okta, Microsoft Entra ID (Azure AD), Google Workspace, and Auth0 via:
   - Least-privilege IdP group -> 5-tier AML RBAC role resolution
 """
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -189,7 +190,7 @@ async def fetch_oidc_discovery(issuer_url: str) -> dict[str, Any]:
     """Fetches & caches an IdP's OpenID Connect Discovery metadata (HTTPS + anti-SSRF + Cache Redis)."""
     from services.cache_aside import cache_aside
 
-    clean_issuer = validate_siem_destination_url(issuer_url).rstrip("/")
+    clean_issuer = (await asyncio.to_thread(validate_siem_destination_url, issuer_url)).rstrip("/")
     discovery_url = f"{clean_issuer}/.well-known/openid-configuration"
     issuer_hash = hashlib.sha256(clean_issuer.encode("utf-8")).hexdigest()[:16]
 
@@ -217,7 +218,7 @@ async def fetch_oidc_discovery(issuer_url: str) -> dict[str, Any]:
             if not doc.get(req_field):
                 raise ValueError(f"OIDC discovery document missing mandatory field '{req_field}'.")
             # AUTHN-07: Validate every nested OIDC discovery URL against SSRF / non-HTTPS / metadata IPs
-            doc[req_field] = validate_siem_destination_url(str(doc[req_field]))
+            doc[req_field] = await asyncio.to_thread(validate_siem_destination_url, str(doc[req_field]))
         return doc
 
     return await cache_aside.get_or_load(
@@ -236,7 +237,7 @@ async def _fetch_oidc_jwks_async(jwks_uri: str, force_refresh: bool = False) -> 
     """
     from services.cache_aside import build_cache_key, cache_aside
 
-    safe_jwks_uri = validate_siem_destination_url(jwks_uri)
+    safe_jwks_uri = await asyncio.to_thread(validate_siem_destination_url, jwks_uri)
     now = _time.monotonic()
     if not force_refresh:
         mem = _jwks_doc_cache.get(safe_jwks_uri)

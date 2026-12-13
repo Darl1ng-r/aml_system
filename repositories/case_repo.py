@@ -775,7 +775,7 @@ async def enforce_evidence_quotas_tx(
         case_uuid,
         tenant_uuid,
     )
-    if not isinstance(quota_row, Mapping):
+    if quota_row is None or not hasattr(quota_row, "get"):
         return
     case_count = quota_row.get("case_file_count")
     case_bytes = quota_row.get("case_bytes")

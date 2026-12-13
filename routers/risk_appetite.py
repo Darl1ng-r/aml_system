@@ -121,11 +121,13 @@ async def get_risk_appetite_settings(
                     _tenant_appetite_cache.clear()
                 _tenant_appetite_cache[t_key] = result
                 return result
-        except Exception as e:  # noqa: BLE001
-            logger.warning("PostgreSQL risk_appetite read fallback to cache: %s", e)
+        except Exception as e:
+            logger.warning("PostgreSQL risk_appetite read failed: %s", e)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Risk appetite settings database temporarily unavailable.",
+            ) from e
 
-        if t_key in _tenant_appetite_cache:
-            return _tenant_appetite_cache[t_key]
         return dict(_DEFAULT_APPETITE, tenant_id=t_key)
 
     result = await cache_aside.get_or_load(
@@ -201,7 +203,9 @@ async def update_risk_appetite_settings(
 
         _tenant_appetite_cache[t_key] = updated_data
         from services.cache_aside import build_cache_key, invalidate_cache_keys_after_commit
+        from services.rules import _tenant_rules_cache
 
+        _tenant_rules_cache.pop(t_key, None)
         await invalidate_cache_keys_after_commit(
             [build_cache_key("risk_appetite", t_key, "config")],
             namespace="risk_appetite",

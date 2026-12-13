@@ -168,6 +168,8 @@ async def revoke_whitelist(
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # ── 2. Four-Eyes Per-Entity Rule Snoozing ────────────────────────────────────
@@ -241,6 +243,8 @@ async def revoke_rule_snooze(
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # ── 3. Configurable Triage Inboxes, Routing Rules & Analyst Availability ─────

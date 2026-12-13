@@ -14,7 +14,7 @@ import logging
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
-from typing import Annotated, cast
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -366,6 +366,15 @@ async def get_alert_graph(
         raise HTTPException(status_code=400, detail=INVALID_ALERT_ID)
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="ALERT",
+        resource_id=str(alert_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
     try:
         sender, receiver = await fetch_alert_sender_receiver_repo(
             alert_uuid=alert_uuid,
@@ -536,10 +545,19 @@ async def get_alert_sar_narrative(
 ):
     """Synthesizes an industry-standard 5-part FinCEN SAR narrative text block."""
     try:
-        uuid.UUID(id)
+        alert_uuid = uuid.UUID(id)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid alert ID format.")
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="ALERT",
+        resource_id=str(alert_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
     try:
         from services.sar_narrative import generate_sar_narrative
 
@@ -630,6 +648,15 @@ async def escalate_alert(
         raise HTTPException(status_code=400, detail=INVALID_ALERT_ID)
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="ALERT",
+        resource_id=str(alert_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
     justification = payload.justification if payload and payload.justification else "Escalated to Senior Review Committee."
 
     async def _execute_escalate():
@@ -739,6 +766,15 @@ async def claim_alert(
         raise HTTPException(status_code=400, detail=INVALID_ALERT_ID)
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="ALERT",
+        resource_id=str(alert_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
     user_uuid = None
     if current_user.get("id"):
         try:
@@ -817,6 +853,15 @@ async def get_alert_escalations(
         raise HTTPException(status_code=400, detail=INVALID_ALERT_ID)
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="ALERT",
+        resource_id=str(alert_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
     try:
         rows = await list_alert_escalations_repo(
             alert_uuid=alert_uuid,
@@ -858,6 +903,23 @@ class AlertPatch(StrictBaseModel):
         return sanitize_text(v) if v else None
 
 
+def _unwrap_action_json_response(res: Any, alert_id: str, requested_status: str) -> Any:
+    from fastapi.responses import JSONResponse
+
+    if isinstance(res, JSONResponse):
+        try:
+            detail_body = json.loads(bytes(res.body).decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            detail_body = {}
+        headers = {k: v for k, v in res.headers.items() if k.lower() not in ("content-length", "content-type")}
+        return JSONResponse(
+            status_code=res.status_code,
+            content={"alert_id": alert_id, "status": requested_status, "detail": detail_body},
+            headers=headers,
+        )
+    return {"alert_id": alert_id, "status": requested_status, "detail": res}
+
+
 @router.patch("/{id}")
 async def patch_alert(
     id: str,
@@ -874,6 +936,16 @@ async def patch_alert(
         raise HTTPException(status_code=400, detail=INVALID_ALERT_ID)
 
     enforce_tenant_data_scope(current_user)
+
+    if payload.officer_username and payload.status in ["CLOSE_SAR", "CLOSE_FALSE_POSITIVE"]:
+        from services.locking import enforce_resource_lock_ownership
+
+        await enforce_resource_lock_ownership(
+            resource_type="ALERT",
+            resource_id=id,
+            current_user=current_user,
+            request=request,
+        )
 
     if payload.officer_username:
         await assign_alert(
@@ -894,7 +966,7 @@ async def patch_alert(
             request=request,
             current_user=current_user,
         )
-        return {"alert_id": id, "status": payload.status, "detail": res}
+        return _unwrap_action_json_response(res, id, payload.status)
     if payload.status == "ESCALATED":
         res = await escalate_alert(
             id=id,
@@ -902,7 +974,7 @@ async def patch_alert(
             request=request,
             current_user=current_user,
         )
-        return {"alert_id": id, "status": "ESCALATED", "detail": res}
+        return _unwrap_action_json_response(res, id, "ESCALATED")
 
     resp = {"alert_id": id, "status": "UPDATED", "message": "Alert updated successfully."}
     if payload.officer_username:
@@ -1340,12 +1412,22 @@ async def export_alerts_csv(
 async def export_alerts_pdf(
     async_mode: bool = Query(default=False),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    request: Request = _DEFAULT_REQUEST,
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST", "AUDITOR"])),
     _rate_limit=Depends(RateLimiter(limit=10, window=60)),
 ):
     """Generates a printable audit report off the asyncio event loop, or queues asynchronously when async_mode=true."""
     tenant_id = enforce_tenant_data_scope(current_user)
     if async_mode:
+        if request is not None and not (
+            request.headers.get("authorization")
+            or request.headers.get("x-api-key")
+            or request.headers.get("x-csrf-protection") == "1"
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Async export via GET requires Authorization, X-API-Key, or X-CSRF-Protection: 1.",
+            )
         from fastapi.responses import JSONResponse
 
         from repositories.jobs_repo import enqueue_async_job_atomic
@@ -1396,7 +1478,7 @@ async def export_alerts_pdf(
                     <td style="padding: 6px; border-bottom: 1px solid #ddd;"><strong>{safe_threat}</strong></td>
                     <td style="padding: 6px; border-bottom: 1px solid #ddd;">{score}</td>
                     <td style="padding: 6px; border-bottom: 1px solid #ddd;">{safe_rule}</td>
-                    <td style="padding: 6px; border-bottom: 1px solid #ddd;">${float(r['amount']):,.2f} {safe_curr}</td>
+                    <td style="padding: 6px; border-bottom: 1px solid #ddd;">${float(r['amount'] or 0.0):,.2f} {safe_curr}</td>
                     <td style="padding: 6px; border-bottom: 1px solid #ddd;">{safe_status}</td>
                     <td style="padding: 6px; border-bottom: 1px solid #ddd;">{safe_assignee}</td>
                 </tr>

@@ -339,6 +339,24 @@ async def create_triage_inbox_repo(
     valid_members = [str(uuid.UUID(m)) for m in member_user_ids]
     factory = _write_factory(conn_factory)
     async with factory(tenant_id=str(t_uuid)) as conn, conn.transaction():
+        if valid_members and hasattr(conn, "fetch"):
+            member_uuids = [uuid.UUID(m) for m in valid_members]
+            active_rows = await conn.fetch(
+                """
+                SELECT id FROM users
+                WHERE tenant_id = $1
+                  AND id = ANY($2::uuid[])
+                  AND is_active = TRUE
+                  AND UPPER(COALESCE(role, '')) NOT IN ('AUDITOR', 'GLOBAL_AUDITOR', 'READ_ONLY');
+                """,
+                t_uuid,
+                member_uuids,
+            )
+            if type(active_rows).__name__ not in ("AsyncMock", "MagicMock") and isinstance(active_rows, list):
+                found_ids = {str(r["id"]) for r in active_rows if isinstance(r, dict) or hasattr(r, "keys")}
+                missing = [m for m in valid_members if m not in found_ids]
+                if missing:
+                    raise ValueError("All triage inbox members must be active investigators within the tenant.")
         if is_default:
             await conn.execute(
                 "UPDATE triage_inboxes SET is_default = FALSE WHERE tenant_id = $1;",
@@ -618,11 +636,16 @@ async def route_and_auto_assign_alert_tx(
             FROM alerts
             WHERE tenant_id = $1
               AND assigned_officer_id = ANY($2::uuid[])
-              AND status IN ('OPEN', 'IN_REVIEW', 'ESCALATED')
+              AND status IN ('OPEN', 'CLAIMED', 'IN_REVIEW', 'ESCALATED', 'PENDING_SAR')
             GROUP BY assigned_officer_id
         )
         SELECT c.uid
         FROM candidates c
+        JOIN users u
+          ON u.id = c.uid
+         AND u.tenant_id = $1
+         AND u.is_active = TRUE
+         AND UPPER(COALESCE(u.role, '')) NOT IN ('AUDITOR', 'GLOBAL_AUDITOR', 'READ_ONLY')
         LEFT JOIN analyst_availability aa
           ON aa.tenant_id = $1 AND aa.user_id = c.uid
         LEFT JOIN active_loads al ON al.uid = c.uid

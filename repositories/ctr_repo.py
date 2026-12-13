@@ -147,7 +147,7 @@ async def submit_ctr_filing_atomic(
             tracking_id=tracking_id,
             account_number=str(ctr.get("account_number") or ctr["account_id"] or "UNKNOWN"),
             owner_name=str(ctr.get("owner_name") or "UNKNOWN"),
-            amount=ctr["amount"],
+            amount=ctr.get("aggregate_amount_usd") or ctr["amount"],
             currency=str(ctr.get("currency") or "USD"),
             cash_direction=str(ctr.get("cash_in_out") or "CASH_IN"),
             transaction_date=ctr.get("created_at") or now_utc,

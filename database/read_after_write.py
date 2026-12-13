@@ -49,12 +49,15 @@ def compute_caller_stickiness_id(
     *,
     authorization_header: str | None = None,
     cookie_header: str | None = None,
+    api_key_header: str | None = None,
     tenant_id: str | None = None,
     user_id: str | None = None,
 ) -> str:
     """Builds a non-PII SHA-256 fingerprint identifying the caller's session/actor."""
     if tenant_id and user_id:
         raw = f"tu:{tenant_id}:{user_id}"
+    elif api_key_header and api_key_header.strip():
+        raw = f"apikey:{api_key_header.strip()}"
     elif authorization_header and authorization_header.startswith("Bearer "):
         raw = f"bearer:{authorization_header[7:].strip()}"
     elif cookie_header and "access_token=" in cookie_header:

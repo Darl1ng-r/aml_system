@@ -190,24 +190,12 @@ async def list_rules(
                     }
                     for r in rows
                 ]
-        except Exception as e:  # noqa: BLE001
-            logger.warning("Failed to query rule_configs from DB: %s. Falling back to default list.", e)
-
-        fallback = get_rules_config().get("rules", {})
-        return [
-            {
-                "id": f"local-{name}",
-                "rule_name": name,
-                "enabled": conf.get("enabled", True),
-                "config": {k: v for k, v in conf.items() if k != "enabled"},
-                "version": 1,
-                "etag": build_version_etag("rule", 1),
-                "updated_by_name": "LOCAL_CONFIG",
-                "updated_at": "",
-                "description": f"Standard {name} monitoring rule",
-            }
-            for name, conf in fallback.items()
-        ]
+        except Exception as e:
+            logger.warning("Failed to query rule_configs from DB: %s", e)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Rule configuration database temporarily unavailable.",
+            ) from e
 
     payload = await cache_aside.get_or_load(
         namespace="rules_list",
@@ -460,6 +448,7 @@ async def test_rule_simulation(
         receiver_bic=payload.receiver_bic,
         timestamp=datetime.now(UTC),
         tenant_id=tenant_id,
+        dry_run=True,
     )
 
     return {
@@ -495,8 +484,6 @@ async def update_legacy_rules_config(
 
     async def _execute_global_update():
         try:
-            db_ok = False
-            disk_ok = False
             try:
                 from database.postgres import get_async_db_conn as _get_db
                 await persist_global_rules_config_atomic(
@@ -505,26 +492,17 @@ async def update_legacy_rules_config(
                     tenant_id=tenant_id,
                     conn_factory=_get_db,
                 )
-                db_ok = True
-            except Exception:
+            except Exception as db_exc:
                 logger.exception("Failed to persist rules to PostgreSQL")
-
-            try:
-                await asyncio.to_thread(_write_config_sync, CONFIG_PATH, payload)
-                disk_ok = True
-            except (OSError, TypeError, ValueError):
-                logger.exception("Failed to write local rules file")
-
-            if not db_ok and not disk_ok:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="Failed to persist rules configuration to database and local storage.",
-                )
-            if not db_ok:
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail="Failed to persist rules configuration to primary database.",
-                )
+                ) from db_exc
+
+            try:
+                await asyncio.to_thread(_write_config_sync, CONFIG_PATH, payload)
+            except (OSError, TypeError, ValueError):
+                logger.exception("Failed to write local rules file")
 
             RulesEngine.reload_config()
             if tenant_id:

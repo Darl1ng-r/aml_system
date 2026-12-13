@@ -139,8 +139,9 @@ async def _populate_redis_whitelist(
         if expires_at:
             exp_dt = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=UTC)
             delta = int((exp_dt - now).total_seconds())
-            if delta > 0:
-                ttl = delta
+            if delta <= 0:
+                return
+            ttl = delta
 
         # Scope-isolated cache keys: a customer-scoped whitelist MUST NEVER write to
         # the tenant-wide entity key (which would suppress sanctions for every other customer!).
@@ -284,7 +285,7 @@ async def _check_l2_whitelist(
 
         keys_to_check = []
         if entity_name:
-            norm_name = entity_name.strip().lower()
+            norm_name = _norm_wl_name(entity_name)
             keys_to_check.append((f"{tenant_id}:{rule_upper}:entity:{norm_name}", _build_redis_key(tenant_id, rule_upper, norm_name), False))
             keys_to_check.append((f"{tenant_id}:*:entity:{norm_name}", _build_redis_key(tenant_id, "*", norm_name), False))
         if customer_id:
@@ -366,8 +367,9 @@ async def _hydrate_redis_l2(
         if expires_at_val and hasattr(expires_at_val, "__sub__"):
             exp_dt = expires_at_val if getattr(expires_at_val, "tzinfo", None) else expires_at_val.replace(tzinfo=UTC)
             delta = int((exp_dt - now).total_seconds())
-            if delta > 0:
-                ttl = delta
+            if delta <= 0:
+                return
+            ttl = delta
         # Hydrate strictly into the matched row's own scope — NEVER poison entity-wide cache from a customer row!
         row_cust_id = db_entry.get("customer_id")
         if row_cust_id:
@@ -661,6 +663,20 @@ async def revoke_whitelist_entry(
             tenant_id=str(tenant_id),
             details={"entity_name": row["matched_entity_name"], "rule": row["matched_rule"]},
         )
+
+    try:
+        redis = await get_async_redis_client()
+        if redis:
+            rule_upper = str(row["matched_rule"] or "*").strip().upper()
+            del_keys = []
+            if row.get("customer_id"):
+                del_keys.append(_build_redis_key(str(tenant_id), rule_upper, str(row["customer_id"]), is_customer=True))
+            elif row.get("matched_entity_name"):
+                del_keys.append(_build_redis_key(str(tenant_id), rule_upper, _norm_wl_name(str(row["matched_entity_name"]))))
+            for dk in del_keys:
+                await redis.delete(dk)
+    except Exception as redis_err:  # noqa: BLE001
+        logger.debug("Redis L2 whitelist key delete skipped on revoke: %s", redis_err)
 
     clear_local_whitelist_cache(broadcast=True)
     return {"id": str(entry_uuid), "status": "REVOKED", "revoked_by": revoked_by, "revoked_at": now.isoformat()}

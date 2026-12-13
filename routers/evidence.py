@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from pydantic import Field
 
 from config import settings
-from database.postgres import get_async_db_conn
+from database.postgres import get_async_db_conn, get_async_db_read_conn
 from observability.logging import log_audit_event
 from observability.sanitizer import sanitize_text
 from repositories.case_repo import (
@@ -281,6 +281,15 @@ async def list_case_evidence(
         raise HTTPException(status_code=400, detail="Invalid case ID format")
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="CASE",
+        resource_id=str(raw_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
 
     try:
         rows = await list_case_evidence_repo(
@@ -342,6 +351,15 @@ async def upload_case_evidence(
         raise HTTPException(status_code=400, detail="Invalid case ID format")
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="CASE",
+        resource_id=str(case_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
     user_id = current_user.get("id")
     user_uuid = None
     if user_id:
@@ -530,6 +548,15 @@ async def presign_evidence_upload(
         raise HTTPException(status_code=400, detail="Invalid case ID format")
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="CASE",
+        resource_id=str(case_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
     meta = validate_upload_metadata(
         payload.filename,
         payload.content_type,
@@ -648,6 +675,15 @@ async def confirm_presigned_evidence_upload(
         raise HTTPException(status_code=400, detail="Invalid expected_sha256: must be 64 lowercase hex characters.")
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="CASE",
+        resource_id=str(case_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
     user_id = current_user.get("id")
     user_uuid = None
     if user_id:
@@ -887,6 +923,15 @@ async def presign_evidence_download(
         raise HTTPException(status_code=400, detail="Invalid UUID format")
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="CASE",
+        resource_id=str(raw_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
     row = await fetch_case_evidence_for_download_repo(
         raw_uuid=raw_uuid,
         ev_uuid=ev_uuid,
@@ -975,6 +1020,15 @@ async def download_case_evidence(
         raise HTTPException(status_code=400, detail="Invalid UUID format")
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="CASE",
+        resource_id=str(raw_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
     row = await fetch_case_evidence_for_download_repo(
         raw_uuid=raw_uuid,
         ev_uuid=ev_uuid,
@@ -1047,6 +1101,15 @@ async def delete_case_evidence(
         raise HTTPException(status_code=400, detail="Invalid UUID format")
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="CASE",
+        resource_id=str(raw_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
 
     from services.ransomware_guard import (
         RansomwareContainmentError,

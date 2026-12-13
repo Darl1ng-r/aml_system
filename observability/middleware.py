@@ -398,10 +398,12 @@ class ReadAfterWriteStickinessMiddleware:
         method = str(scope.get("method", "GET")).upper()
         auth_hdr = _extract_header_from_scope(scope, b"authorization")
         cookie_hdr = _extract_header_from_scope(scope, b"cookie")
+        api_key_hdr = _extract_header_from_scope(scope, b"x-api-key")
         consistency_hdr = (_extract_header_from_scope(scope, b"x-read-consistency") or "").strip().lower()
         caller_fp = compute_caller_stickiness_id(
             authorization_header=auth_hdr,
             cookie_header=cookie_hdr,
+            api_key_header=api_key_hdr,
         )
 
         force_primary = False

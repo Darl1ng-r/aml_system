@@ -32,8 +32,10 @@ async def sync_watchlists(
 
         from routers.metrics import ws_manager
         from services.cache_aside import build_cache_key, invalidate_cache_keys_after_commit
+        from services.screening_engine import bump_watchlist_cache_version
 
         tenant_id = enforce_tenant_data_scope(current_user)
+        await bump_watchlist_cache_version()
         await invalidate_cache_keys_after_commit(
             [build_cache_key("watchlist_status", str(tenant_id), "providers")],
             namespace="watchlist_status",

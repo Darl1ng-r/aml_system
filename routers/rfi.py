@@ -85,6 +85,15 @@ async def create_case_rfi(
         raise HTTPException(status_code=400, detail="Invalid case ID.")
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="CASE",
+        resource_id=str(case_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
 
     async def _execute_create():
         raw_token, token_hash = generate_rfi_token(tenant_id)
@@ -173,6 +182,15 @@ async def list_case_rfis(
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid case ID.")
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="CASE",
+        resource_id=str(case_uuid),
+        conn_factory=get_async_db_read_conn,
+    )
     rows = await list_case_rfis_repo(
         case_uuid=case_uuid,
         tenant_id=str(tenant_id),

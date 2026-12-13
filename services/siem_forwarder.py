@@ -191,7 +191,7 @@ class SiemForwarderService:
         """Probes the external SIEM HTTP Event Collector with a synthetic heartbeat event."""
         if not target_url:
             raise ValueError("No SIEM destination URL configured for this tenant.")
-        url = validate_siem_destination_url(target_url)
+        url = await asyncio.to_thread(validate_siem_destination_url, target_url)
         tok = token or ""
         test_payload = self.format_event("SIEM_HEARTBEAT_PROBE", {"status": "TEST_PROBE", "msg": "AML Sentinel Probe"})
 
@@ -328,7 +328,7 @@ class SiemForwarderService:
         updated_by: str,
     ) -> dict[str, Any]:
         """Persists tenant SIEM config exclusively to PostgreSQL `siem_configs` with encrypted token."""
-        validated_url = validate_siem_destination_url(destination_url)
+        validated_url = await asyncio.to_thread(validate_siem_destination_url, destination_url)
         normalized_fmt = (fmt or "SPLUNK_HEC").upper()
 
         from database.postgres import get_async_db_conn
@@ -427,7 +427,7 @@ async def dispatch_siem_outbox_event(event: dict[str, Any]) -> tuple[bool, str |
         return True, None
 
     try:
-        safe_url = validate_siem_destination_url(cfg["destination_url"])
+        safe_url = await asyncio.to_thread(validate_siem_destination_url, cfg["destination_url"])
     except ValueError as ssrf_err:
         return False, f"SSRF validation rejected SIEM destination: {ssrf_err}"
 

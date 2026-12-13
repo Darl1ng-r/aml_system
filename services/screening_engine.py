@@ -54,7 +54,10 @@ HOMOGLYPH_MAP = {
     "\u03A7": "X", "\u03C7": "x",
 }
 HOMOGLYPH_TRANS = str.maketrans(HOMOGLYPH_MAP)
-ZERO_WIDTH_RE = re.compile(r"[\u200B-\u200D\uFEFF\u00A0\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]")
+ZERO_WIDTH_RE = re.compile(r"[\u200B-\u200D\uFEFF]")
+UNICODE_SPACE_RE = re.compile(r"[\u00A0\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]")
+_WATCHLIST_CACHE_VERSION = 1
+_WATCHLIST_VER_KEY = "aml:watchlist:cache_version"
 
 OFAC_SDN_LIST = "OFAC SDN List"
 UN_SANCTIONS_LIST = "UN Consolidated Sanctions List"
@@ -75,11 +78,42 @@ SANCTIONS_BASELINE = [
 def normalize_screening_name(text: str) -> str:
     if not text:
         return ""
-    cleaned = ZERO_WIDTH_RE.sub("", text)
+    cleaned = UNICODE_SPACE_RE.sub(" ", text)
+    cleaned = ZERO_WIDTH_RE.sub("", cleaned)
     cleaned = cleaned.translate(HOMOGLYPH_TRANS)
     nfkd = unicodedata.normalize("NFKD", cleaned)
     stripped = "".join(c for c in nfkd if unicodedata.category(c) != "Mn")
     return " ".join(stripped.split()).lower()
+
+
+async def get_watchlist_cache_version() -> int:
+    try:
+        from database.redis_db import get_async_redis_client
+
+        redis = await get_async_redis_client()
+        if redis:
+            val = await redis.get(_WATCHLIST_VER_KEY)
+            if val is not None:
+                return int(val)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Watchlist cache version read skipped: %s", exc)
+    return _WATCHLIST_CACHE_VERSION
+
+
+async def bump_watchlist_cache_version() -> int:
+    global _WATCHLIST_CACHE_VERSION
+    _WATCHLIST_CACHE_VERSION += 1
+    try:
+        from database.redis_db import get_async_redis_client
+
+        redis = await get_async_redis_client()
+        if redis:
+            new_val = await redis.incr(_WATCHLIST_VER_KEY)
+            if new_val is not None:
+                _WATCHLIST_CACHE_VERSION = int(new_val)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Watchlist cache version bump skipped: %s", exc)
+    return _WATCHLIST_CACHE_VERSION
 
 
 def levenshtein_ratio(s1: str, s2: str) -> float:
@@ -105,7 +139,7 @@ def name_similarity_score(s1: str, s2: str) -> float:
     token_sort = rapidfuzz.fuzz.token_sort_ratio(norm_s1, norm_s2) / 100.0
 
     len_ratio = min(len(norm_s1), len(norm_s2)) / max(len(norm_s1), len(norm_s2))
-    token_set = (rapidfuzz.fuzz.token_set_ratio(norm_s1, norm_s2) / 100.0) * (len_ratio ** 0.15)
+    token_set = (rapidfuzz.fuzz.token_set_ratio(norm_s1, norm_s2) / 100.0) * (len_ratio ** 0.5)
 
     return max(lev, jw, token_sort, token_set)
 
@@ -259,7 +293,7 @@ async def perform_sanctions_search(name: str, threshold: float, es: Any = None, 
             except Exception as es_err:  # noqa: BLE001
                 logger.warning("Elasticsearch sanctions search offline/bypass (%s); falling back to PostgreSQL...", es_err)
 
-        if not es_succeeded:
+        if not es_succeeded or best_similarity < threshold:
             pg_sim, pg_src, pg_match = await _eval_pg_sanctions(name, tenant_id)
             if pg_sim > best_similarity:
                 best_similarity, best_source_list, best_matched_name = pg_sim, pg_src, pg_match
@@ -281,10 +315,11 @@ async def perform_sanctions_search(name: str, threshold: float, es: Any = None, 
             else None,
         }
 
+    wl_ver = await get_watchlist_cache_version()
     return await cache_aside.get_or_load(
         namespace="screening_sanctions",
         tenant_id=tenant_id or "global",
-        key=f"{norm_name}:{threshold:.2f}",
+        key=f"{norm_name}:{threshold:.4f}:v{wl_ver}",
         loader=_compute_sanctions,
         base_ttl=300,
     )
@@ -413,10 +448,11 @@ async def perform_pep_search(name: str, threshold: float, es: Any, tenant_id: st
             "matched_entry": None,
         }
 
+    wl_ver = await get_watchlist_cache_version()
     return await cache_aside.get_or_load(
         namespace="screening_pep",
         tenant_id=tenant_id or "global",
-        key=f"{norm_name}:{threshold:.2f}",
+        key=f"{norm_name}:{threshold:.4f}:v{wl_ver}",
         loader=_compute_pep,
         base_ttl=300,
     )

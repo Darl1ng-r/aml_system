@@ -49,7 +49,17 @@ def _inject_trace_headers(correlation_id: str | None = None) -> list[tuple[str, 
 
 # ── Singleton async producer ───────────────────────────────────────────────────
 _producer = None
-_producer_lock = asyncio.Lock()
+_producer_lock: asyncio.Lock | None = None
+_producer_lock_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_producer_lock() -> asyncio.Lock:
+    global _producer_lock, _producer_lock_loop
+    loop = asyncio.get_running_loop()
+    if _producer_lock is None or _producer_lock_loop is not loop:
+        _producer_lock = asyncio.Lock()
+        _producer_lock_loop = loop
+    return _producer_lock
 
 
 def build_kafka_security_kwargs() -> dict:
@@ -103,9 +113,10 @@ async def _get_producer():
     if _producer is not None:
         return _producer
 
-    async with _producer_lock:
+    async with _get_producer_lock():
         if _producer is not None:  # double-check after acquiring lock
             return _producer
+        p = None
         try:
             from aiokafka import AIOKafkaProducer
             p = AIOKafkaProducer(
@@ -124,6 +135,11 @@ async def _get_producer():
             logger.info("AIOKafka producer connected to %s", KAFKA_BOOTSTRAP_SERVERS)
         except Exception:
             logger.exception("Failed to start Kafka producer")
+            if p is not None:
+                try:
+                    await asyncio.wait_for(p.stop(), timeout=5.0)
+                except Exception as stop_exc:  # noqa: BLE001
+                    logger.debug("Redpanda producer stop cleanup warning: %s", stop_exc)
             _producer = None
     return _producer
 
@@ -180,6 +196,13 @@ async def publish_transaction_async(
         return True
     except Exception:
         logger.exception("Failed to publish tx %s", transaction_payload.get("transaction_id"))
+        global _producer
+        if _producer is producer:
+            try:
+                await asyncio.wait_for(producer.stop(), timeout=3.0)
+            except Exception as stop_exc:  # noqa: BLE001
+                logger.debug("Redpanda producer stop cleanup warning: %s", stop_exc)
+            _producer = None
         return False
 
 

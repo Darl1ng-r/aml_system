@@ -272,7 +272,10 @@ async def process_raw_message_with_outcome(msg, tp, dlq_producer, consumer) -> M
             return MessageOutcome.BLOCKED
         record_worker_dlq_message("scoring_worker", "poison_pill")
         record_worker_message("scoring_worker", "dlq")
-        await consumer.commit({tp: msg.offset + 1})
+        try:
+            await consumer.commit({tp: msg.offset + 1})
+        except Exception as commit_exc:  # noqa: BLE001
+            logger.warning("Kafka commit failed (rebalance or transient error) for offset %s: %s", msg.offset, commit_exc)
         return MessageOutcome.DLQ_COMMITTED
 
     tx_id = payload.get("transaction_id", "unknown")
@@ -293,7 +296,10 @@ async def process_raw_message_with_outcome(msg, tp, dlq_producer, consumer) -> M
         for attempt in range(1, MAX_RETRY_ATTEMPTS + 1):
             try:
                 await score_transaction(payload)
-                await consumer.commit({tp: msg.offset + 1})
+                try:
+                    await consumer.commit({tp: msg.offset + 1})
+                except Exception as commit_exc:  # noqa: BLE001
+                    logger.warning("Kafka commit failed (rebalance or transient error) for offset %s: %s", msg.offset, commit_exc)
                 record_worker_batch_duration("scoring_worker", time.monotonic() - t0)
                 record_worker_message("scoring_worker", "committed")
                 return MessageOutcome.COMMITTED
@@ -333,7 +339,10 @@ async def process_raw_message_with_outcome(msg, tp, dlq_producer, consumer) -> M
 
         record_worker_dlq_message("scoring_worker", "max_retries_exceeded")
         record_worker_message("scoring_worker", "dlq")
-        await consumer.commit({tp: msg.offset + 1})
+        try:
+            await consumer.commit({tp: msg.offset + 1})
+        except Exception as commit_exc:  # noqa: BLE001
+            logger.warning("Kafka commit failed (rebalance or transient error) for offset %s: %s", msg.offset, commit_exc)
         return MessageOutcome.DLQ_COMMITTED
 
 
@@ -468,6 +477,12 @@ async def main():
                 await dlq_producer.stop()
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Scoring worker DLQ producer stop warning: %s", exc)
+        if _background_tasks:
+            pending_tasks = list(_background_tasks)
+            try:
+                await asyncio.wait_for(asyncio.gather(*pending_tasks, return_exceptions=True), timeout=10.0)
+            except Exception as drain_exc:  # noqa: BLE001
+                logger.warning("Scoring worker background task drain warning: %s", drain_exc)
         shutdown_compute_executors(wait=False)
         if metrics_srv is not None:
             metrics_srv.stop()

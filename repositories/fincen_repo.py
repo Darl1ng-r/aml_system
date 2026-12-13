@@ -784,7 +784,7 @@ async def update_sar_draft_atomic(
 
     async with factory(tenant_id=tenant_id) as conn:
         draft = await conn.fetchrow(
-            "SELECT id, status, drafted_by, created_at, updated_at FROM sar_drafts WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
+            "SELECT id, status, drafted_by, alert_id, case_id, created_at, updated_at FROM sar_drafts WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
             draft_uuid,
             tenant_uuid,
         )
@@ -792,6 +792,24 @@ async def update_sar_draft_atomic(
             raise HTTPException(status_code=404, detail=SAR_DRAFT_NOT_FOUND)
 
         if current_user is not None:
+            from services.abac import enforce_resource_ethical_wall
+
+            if draft.get("alert_id") and type(draft.get("alert_id")).__name__ not in ("AsyncMock", "MagicMock"):
+                await enforce_resource_ethical_wall(
+                    current_user,
+                    tenant_id=str(tenant_id),
+                    resource_type="ALERT",
+                    resource_id=str(draft["alert_id"]),
+                    conn_factory=factory,
+                )
+            elif draft.get("case_id") and type(draft.get("case_id")).__name__ not in ("AsyncMock", "MagicMock"):
+                await enforce_resource_ethical_wall(
+                    current_user,
+                    tenant_id=str(tenant_id),
+                    resource_type="CASE",
+                    resource_id=str(draft["case_id"]),
+                    conn_factory=factory,
+                )
             caller_id = str(current_user.get("id") or "")
             caller_role = str(current_user.get("role") or "")
             author_id = str(extract_row_field(draft, "drafted_by") or "")

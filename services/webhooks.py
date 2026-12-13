@@ -10,6 +10,7 @@ Signature Format (Stripe / Standard Webhook compatible):
   Header: X-Sentinel-Signature-256: sha256=<hex(HMAC_SHA256(secret, f"{ts}.{raw_body}"))>
 """
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -254,7 +255,7 @@ async def deliver_single_webhook(
         return False, None, err_msg
 
     try:
-        safe_url = validate_siem_destination_url(url)
+        safe_url = await asyncio.to_thread(validate_siem_destination_url, url)
     except ValueError as ssrf_err:
         err_msg = f"SSRF validation rejected webhook URL: {ssrf_err}"
         logger.warning(err_msg)

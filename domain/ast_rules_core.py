@@ -185,12 +185,20 @@ def _eval_leaf(node: Mapping[str, Any], ctx: Mapping[str, Any]) -> tuple[bool, l
             a_dec = _to_dec_safe(actual)
             e_dec = _to_dec_safe(expected)
             if a_dec is None or e_dec is None:
-                ok = (a_dec == e_dec) if op == "==" else (a_dec != e_dec)
-            else:
-                ok = (a_dec == e_dec) if op == "==" else (a_dec != e_dec)
+                return False, []
+            ok = (a_dec == e_dec) if op == "==" else (a_dec != e_dec)
             return ok, [f"{field} {op} {expected}"] if ok else []
         if isinstance(expected, bool):
-            ok = (bool(actual) is expected) if op == "==" else (bool(actual) is not expected)
+            if actual is None:
+                a_bool = False
+            elif isinstance(actual, bool):
+                a_bool = actual
+            elif isinstance(actual, (int, float)):
+                a_bool = bool(actual)
+            else:
+                s_val = str(actual).strip().lower()
+                a_bool = s_val in ("true", "1", "yes", "y", "on")
+            ok = (a_bool is expected) if op == "==" else (a_bool is not expected)
             return ok, [f"{field} {op} {expected}"] if ok else []
         a_str = "" if actual is None else str(actual).strip().upper()
         e_str = "" if expected is None else str(expected).strip().upper()
@@ -198,6 +206,14 @@ def _eval_leaf(node: Mapping[str, Any], ctx: Mapping[str, Any]) -> tuple[bool, l
         return ok, [f"{field}({a_str}) {op} {e_str}"] if ok else []
 
     if op in ("IN", "NOT_IN"):
+        if field in _NUMERIC_FIELDS:
+            a_dec = _to_dec_safe(actual)
+            norm_decs = {d for item in (expected or []) if (d := _to_dec_safe(item)) is not None}
+            if a_dec is None:
+                return False, []
+            present = a_dec in norm_decs
+            ok = present if op == "IN" else (not present)
+            return ok, [f"{field}({a_dec}) {op} {sorted(norm_decs)[:5]}"] if ok else []
         norm_items = {str(item).strip().upper() for item in (expected or [])}
         a_str = "" if actual is None else str(actual).strip().upper()
         present = bool(a_str) and a_str in norm_items

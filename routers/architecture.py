@@ -167,6 +167,15 @@ async def append_case_domain_event(
             detail="case_id must be between 1 and 128 characters.",
         )
 
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="CASE",
+        resource_id=clean_case_id,
+    )
+
     async def _exec():
         cmd = RecordCaseEventCommand(
             tenant_id=str(tenant_id),
@@ -213,6 +222,14 @@ async def replay_case_aggregate(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="case_id must be between 1 and 128 characters.",
         )
+    from services.abac import enforce_resource_ethical_wall
+
+    await enforce_resource_ethical_wall(
+        current_user,
+        tenant_id=str(tenant_id),
+        resource_type="CASE",
+        resource_id=clean_case_id,
+    )
     parsed_as_of: datetime | None = None
     if as_of:
         try:

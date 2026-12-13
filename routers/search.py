@@ -20,6 +20,7 @@ from repositories.analytics_repo import (
     search_sars_global_repo,
 )
 from services.auth import RoleChecker, enforce_tenant_data_scope
+from services.masking import MASKED_ROLES, mask_account_number, mask_name
 from services.rate_limiter import RateLimiter
 
 logger = logging.getLogger("aml.search")
@@ -38,6 +39,7 @@ async def global_search(
 ) -> dict[str, Any]:
     """Searches Accounts, Cases, Alerts, and SAR Drafts in parallel under strict tenant RLS."""
     tenant_id = enforce_tenant_data_scope(current_user)
+    is_masked_role = str(current_user.get("role") or "").upper() in MASKED_ROLES
     escaped_q = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     pattern = f"%{escaped_q}%"
 
@@ -49,17 +51,21 @@ async def global_search(
                 limit=limit,
                 read_conn_factory=get_async_db_read_conn,
             )
-            return [
-                {
-                    "type": "ACCOUNT",
-                    "id": str(r["id"]),
-                    "title": r["owner_name"] or r["account_number"],
-                    "subtitle": f"{r['account_number']} · {r['status'] or 'ACTIVE'}",
-                    "badge": f"Risk {round(float(r['risk_score'] or 0.0) * 100)}%",
-                    "url": f"/customers?id={r['id']}&account={r['account_number']}",
-                }
-                for r in rows
-            ]
+            results = []
+            for r in rows:
+                disp_acct = mask_account_number(str(r["account_number"] or "")) if is_masked_role else str(r["account_number"] or "")
+                disp_owner = mask_name(str(r["owner_name"])) if (is_masked_role and r["owner_name"]) else (r["owner_name"] or disp_acct)
+                results.append(
+                    {
+                        "type": "ACCOUNT",
+                        "id": str(r["id"]),
+                        "title": disp_owner or disp_acct,
+                        "subtitle": f"{disp_acct} · {r['status'] or 'ACTIVE'}",
+                        "badge": f"Risk {round(float(r['risk_score'] or 0.0) * 100)}%",
+                        "url": f"/customers?id={r['id']}" if is_masked_role else f"/customers?id={r['id']}&account={r['account_number']}",
+                    }
+                )
+            return results
         except Exception as exc:  # noqa: BLE001
             logger.debug("Global search accounts error: %s", exc)
             return []

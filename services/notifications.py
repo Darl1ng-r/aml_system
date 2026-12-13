@@ -118,7 +118,7 @@ async def run_sla_escalation_sweep(
         """
         SELECT id, rule_name, threat_level, status, created_at
         FROM alerts
-        WHERE status IN ('OPEN', 'IN_REVIEW', 'ESCALATED')
+        WHERE status IN ('NEW', 'OPEN', 'CLAIMED', 'IN_REVIEW', 'ESCALATED', 'PENDING_SAR')
           AND (
               (threat_level = 'CRITICAL' AND created_at < NOW() - INTERVAL '24 hours')
               OR (threat_level = 'HIGH' AND created_at < NOW() - INTERVAL '72 hours')
@@ -236,7 +236,7 @@ async def run_sla_escalation_sweep(
             SELECT id, title, priority, status, created_at,
                    COALESCE(sla_paused_seconds, 0) AS sla_paused_seconds
             FROM cases
-            WHERE status IN ('OPEN', 'IN_INVESTIGATION', 'ESCALATED', 'PENDING_MLRO')
+            WHERE status IN ('OPEN', 'IN_REVIEW', 'INVESTIGATING', 'PENDING_SAR')
               AND sla_paused_at IS NULL
               AND (
                   (priority = 'CRITICAL' AND EXTRACT(EPOCH FROM (NOW() - created_at)) - COALESCE(sla_paused_seconds, 0) > 24 * 3600)

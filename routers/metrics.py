@@ -80,7 +80,8 @@ class ConnectionManager:
         is_global = message.get("is_system_broadcast", False)
         disconnected = []
 
-        for connection, info in self.active_connections.items():
+        targets: list[tuple[WebSocket, str]] = []
+        for connection, info in list(self.active_connections.items()):
             conn_role = str(info.get("role") or "")
             is_overseer = conn_role in ["SUPER_ADMIN", "GLOBAL_AUDITOR"]
             if target:
@@ -95,12 +96,17 @@ class ConnectionManager:
                 outbound = masked_payload_cache
             else:
                 outbound = payload
+            targets.append((connection, outbound))
 
-            try:
-                await asyncio.wait_for(connection.send_text(outbound), timeout=2.0)
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("WebSocket send failed; marking connection disconnected: %s", exc)
-                disconnected.append(connection)
+        if targets:
+            results = await asyncio.gather(
+                *(asyncio.wait_for(conn.send_text(out), timeout=2.0) for conn, out in targets),
+                return_exceptions=True,
+            )
+            for (conn, _), res in zip(targets, results):
+                if isinstance(res, Exception):
+                    logger.debug("WebSocket send failed; marking connection disconnected: %s", res)
+                    disconnected.append(conn)
 
         for conn in disconnected:
             self.disconnect(conn)
@@ -132,7 +138,7 @@ class ConnectionManager:
                 logger.debug("WebSocket graceful close skipped: %s", exc)
             self.disconnect(conn)
             uid = str(info.get("user_id") or "")
-            peer_ip = str(info.get("ip") or "")
+            peer_ip = str(info.get("peer_ip") or info.get("ip") or "")
             if uid and peer_ip:
                 try:
                     await _release_distributed_ws_slot(uid, peer_ip)

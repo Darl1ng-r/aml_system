@@ -66,7 +66,8 @@ class DomainEvent:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        ts = self.occurred_at.astimezone(UTC).isoformat()
+        occ = self.occurred_at
+        ts = (occ.replace(tzinfo=UTC) if occ.tzinfo is None else occ.astimezone(UTC)).isoformat()
         return {
             "event_id": self.event_id,
             "event_type": self.event_type,

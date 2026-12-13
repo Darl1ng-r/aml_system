@@ -49,6 +49,8 @@ def compute_sla_pause_delta_seconds(sla_paused_at: datetime | None, now_utc: dat
     if sla_paused_at is None:
         return 0
     now = now_utc or datetime.now(UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
     if sla_paused_at.tzinfo is None:
         sla_paused_at = sla_paused_at.replace(tzinfo=UTC)
     return max(0, int((now - sla_paused_at).total_seconds()))

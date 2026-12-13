@@ -276,18 +276,20 @@ def generate_fincen_ctrx_xml(
     acct_sub = ET.SubElement(p_sub, "Account", {"SeqNum": "9"})
     ET.SubElement(acct_sub, "AccountNumberText").text = _xml_safe(account_number or "UNKNOWN")
 
+    amt_whole = amt_dec.quantize(Decimal(1), rounding=ROUND_HALF_UP)
+
     # CurrencyTransactionActivity
     cta = ET.SubElement(activity, "CurrencyTransactionActivity", {"SeqNum": "10"})
     ET.SubElement(cta, "AggregateTransactionIndicator").text = "Y"
     ET.SubElement(cta, "TransactionDateText").text = tx_date
     ET.SubElement(cta, "CurrencyCode").text = curr
-    ET.SubElement(cta, "TotalCashInReceiveAmountText").text = "0" if is_cash_out else f"{amt_dec:.0f}"
-    ET.SubElement(cta, "TotalCashOutAmountText").text = f"{amt_dec:.0f}" if is_cash_out else "0"
+    ET.SubElement(cta, "TotalCashInReceiveAmountText").text = "0" if is_cash_out else str(amt_whole)
+    ET.SubElement(cta, "TotalCashOutAmountText").text = str(amt_whole) if is_cash_out else "0"
     ET.SubElement(cta, "AmountUSD").text = f"{amt_dec:.2f}"
 
     detail = ET.SubElement(cta, "CurrencyTransactionActivityDetail", {"SeqNum": "11"})
     ET.SubElement(detail, "CurrencyTransactionActivityDetailTypeCode").text = "55" if is_cash_out else "46"
-    ET.SubElement(detail, "DetailTransactionAmountText").text = f"{amt_dec:.0f}"
+    ET.SubElement(detail, "DetailTransactionAmountText").text = str(amt_whole)
     ET.SubElement(detail, "InternalCTRReference").text = _xml_safe(ctr_id)
 
     ET.indent(root, space="  ")

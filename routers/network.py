@@ -209,6 +209,29 @@ async def _expand_pg_fallback(entity_id: str, tenant_id: str | None, hops: int =
     return parsed
 
 
+def _mask_graph_payload(payload: dict) -> dict:
+    from services.masking import mask_account_number, mask_name
+
+    for node in payload.get("nodes", []):
+        props = node.get("properties")
+        if isinstance(props, dict):
+            raw_acc = props.get("account_number")
+            raw_owner = props.get("owner_name") or props.get("name")
+            if raw_acc:
+                props["account_number"] = mask_account_number(str(raw_acc))
+            if raw_owner:
+                masked_o = mask_name(str(raw_owner))
+                if "owner_name" in props:
+                    props["owner_name"] = masked_o
+                if "name" in props:
+                    props["name"] = masked_o
+            if node.get("label"):
+                node["label"] = props.get("owner_name") or props.get("account_number") or mask_name(str(node["label"]))
+        elif node.get("label"):
+            node["label"] = mask_name(str(node["label"]))
+    return payload
+
+
 @router.get("/entities/{entity_id}/network")
 @router.get("/nodes/{entity_id}/neighbors")
 @router.get("/expand/{entity_id}")
@@ -219,19 +242,23 @@ async def expand_graph_node(
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
     """Dynamically expands a target graph node via Neo4j with automatic PostgreSQL fallback."""
+    from services.masking import MASKED_ROLES
+
     tenant_id = enforce_tenant_data_scope(current_user)
+    is_masked_role = str(current_user.get("role") or "").upper() in MASKED_ROLES
     neo_err = None
     if str(entity_id or "").strip().lower() not in ("", "auto", "default"):
         try:
             neo_res = await _expand_neo4j(entity_id, tenant_id, hops=hops)
             if neo_res and neo_res.get("nodes"):
-                return neo_res
+                return _mask_graph_payload(neo_res) if is_masked_role else neo_res
         except Exception as err:  # noqa: BLE001
             neo_err = err
             logger.info("Neo4j expansion unavailable (%s); executing in-engine PostgreSQL fallback...", err)
 
     try:
-        return await _expand_pg_fallback(entity_id, tenant_id, hops=hops)
+        pg_res = await _expand_pg_fallback(entity_id, tenant_id, hops=hops)
+        return _mask_graph_payload(pg_res) if is_masked_role else pg_res
     except HTTPException:
         raise
     except Exception:
