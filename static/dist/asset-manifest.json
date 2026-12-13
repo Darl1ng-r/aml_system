@@ -1,19 +1,19 @@
 {
   "version": 1,
-  "build_hash": "v-dc30d2f7370a",
-  "total_raw_bytes": 505513,
-  "total_min_bytes": 333374,
-  "saved_bytes": 172139,
+  "build_hash": "v-777c730feb25",
+  "total_raw_bytes": 505782,
+  "total_min_bytes": 333503,
+  "saved_bytes": 172279,
   "assets": {
     "app.js": {
-      "dist": "dist/app.9f1ed5b1.min.js",
-      "url": "/static/dist/app.9f1ed5b1.min.js",
-      "hash": "9f1ed5b1",
-      "sha256": "9f1ed5b11d7b35346f0d661c1e30a6fd6774c30713e56687d3990f9bb8b307fc",
-      "raw_bytes": 106625,
-      "min_bytes": 68815,
-      "brotli_bytes": 17283,
-      "gzip_bytes": 20076
+      "dist": "dist/app.c2142348.min.js",
+      "url": "/static/dist/app.c2142348.min.js",
+      "hash": "c2142348",
+      "sha256": "c2142348fc33b916931f3cb110e50dffbb14f21c5014158113ad7fabb6e73d54",
+      "raw_bytes": 106894,
+      "min_bytes": 68944,
+      "brotli_bytes": 17338,
+      "gzip_bytes": 20132
     },
     "sentinel-i18n.js": {
       "dist": "dist/sentinel-i18n.371854a6.min.js",

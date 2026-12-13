@@ -500,7 +500,7 @@
   "kyc_risk_tier": "HIGH"
 }</textarea>
           <div style="margin-top:0.75rem;">
-            <label>Dry-Run Evaluation Output</label>
+            <div class="ops-report-title">Dry-Run Evaluation Output</div>
             <pre id="astDryRunOutput" class="json-box">Click "Dry-Run Test" to validate AST safety bounds and evaluate live.</pre>
           </div>
         </div>
@@ -539,7 +539,7 @@
       const role = currentUserRole;
       if (!role || role === 'SUPER_ADMIN' || role === 'SUPERADMIN') return;
       document.querySelectorAll('[data-role]').forEach((el) => {
-        const allowed = String(el.getAttribute('data-role') || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
+        const allowed = String(el.dataset.role || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
         if (allowed.length && !allowed.includes(role)) {
           el.style.display = 'none';
         }

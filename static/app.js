@@ -524,9 +524,14 @@ function initWebSocket() {
                 log(`WebSocket closed due to policy/auth (${ev.code}); automatic reconnect halted.`, 'warn');
                 return;
             }
-            // Full Jitter Exponential Backoff using Math.random() (fixes P2-04 & P2-06)
+            // Full Jitter Exponential Backoff using crypto PRNG (fixes P2-04 & P2-06)
+            const randUnit = () => {
+                const buf = new Uint32Array(1);
+                crypto.getRandomValues(buf);
+                return buf[0] / 4294967296;
+            };
             const ceiling = Math.min(30000, 1000 * Math.pow(2, Math.min(wsReconnectAttempts, 5)));
-            const retryDelay = Math.max(500, Math.round(Math.random() * ceiling));
+            const retryDelay = Math.max(500, Math.round(randUnit() * ceiling));
             wsReconnectAttempts++;
             if (window.SentinelShell) {
                 window.SentinelShell.setConnectionState(
@@ -540,7 +545,9 @@ function initWebSocket() {
     } catch (e) {
         log(`WebSocket initialization error: ${e.message}`, 'warn');
         if (wsHeartbeatTimer) clearInterval(wsHeartbeatTimer);
-        wsReconnectTimer = setTimeout(initWebSocket, Math.round(2000 + Math.random() * 3000));
+        const buf = new Uint32Array(1);
+        crypto.getRandomValues(buf);
+        wsReconnectTimer = setTimeout(initWebSocket, Math.round(2000 + (buf[0] / 4294967296) * 3000));
     }
 }
 
