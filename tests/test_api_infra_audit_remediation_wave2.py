@@ -427,3 +427,53 @@ def test_section4_prometheus_slo_rules_manifest_valid():
         "AMLReadReplicaLagHigh",
         "AMLOutboxBacklogGrowing",
     }.issubset(alert_names)
+
+
+@pytest.mark.asyncio
+async def test_trusted_proxy_middleware_supports_websocket_scope():
+    """TrustedProxyMiddleware must handle websocket scopes via HTTPConnection without AssertionError."""
+    from services.trusted_proxy import TrustedProxyMiddleware
+
+    seen_state = {}
+
+    async def _inner(scope, receive, send):
+        seen_state.update(scope.get("state", {}))
+
+    mw = TrustedProxyMiddleware(_inner)
+    ws_scope = {
+        "type": "websocket",
+        "asgi": {"version": "3.0"},
+        "scheme": "ws",
+        "path": "/ws/live-stream",
+        "headers": [
+            (b"host", b"127.0.0.1:8000"),
+            (b"x-forwarded-for", b"203.0.113.10"),
+        ],
+        "client": ("127.0.0.1", 54321),
+    }
+
+    async def _noop_receive():
+        return {"type": "websocket.disconnect", "code": 1000}
+
+    async def _noop_send(_msg):
+        return None
+
+    await mw(ws_scope, _noop_receive, _noop_send)
+    assert seen_state["peer_ip"] == "127.0.0.1"
+    assert seen_state["proxy_trusted"] is True
+    assert seen_state["client_ip"] == "203.0.113.10"
+
+
+def test_ws_live_stream_rejects_unauthenticated_without_500():
+    """Unauthenticated /ws/live-stream through full middleware stack must close cleanly (1008), not HTTP 500."""
+    from fastapi.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+
+    with (
+        TestClient(app) as client,
+        pytest.raises(WebSocketDisconnect) as exc_info,
+        client.websocket_connect("/ws/live-stream"),
+    ):
+        pass
+
+    assert exc_info.value.code == 1008

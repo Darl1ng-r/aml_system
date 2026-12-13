@@ -11,6 +11,7 @@ import logging
 import os
 
 from fastapi import Request
+from starlette.requests import HTTPConnection
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
@@ -92,7 +93,7 @@ def _extract_ip_from_real_ip(real_ip: str) -> str | None:
         return None
 
 
-def get_trusted_client_ip(request: Request, trusted_networks=None) -> str:
+def get_trusted_client_ip(request: HTTPConnection, trusted_networks=None) -> str:
     """
     Resolves the genuine client IP address.
     Only trusts X-Forwarded-For / X-Real-IP if the direct TCP peer is within a trusted CIDR.
@@ -134,7 +135,7 @@ def get_trusted_client_ip(request: Request, trusted_networks=None) -> str:
     return peer_ip
 
 
-def is_direct_peer_trusted(request: Request, trusted_networks=None) -> bool:
+def is_direct_peer_trusted(request: HTTPConnection, trusted_networks=None) -> bool:
     """Returns True iff the direct TCP socket peer is inside trusted proxy/CDN CIDRs."""
     if not request.client or not getattr(request.client, "host", None):
         return False
@@ -150,13 +151,13 @@ class TrustedProxyMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope.get("type") in {"http", "websocket"}:
-            request = Request(scope)
+            conn = HTTPConnection(scope)
             state = scope.setdefault("state", {})
             state["peer_ip"] = (
-                request.client.host if request.client and getattr(request.client, "host", None) else "0.0.0.0"  # nosec B104
+                conn.client.host if conn.client and getattr(conn.client, "host", None) else "0.0.0.0"  # nosec B104
             )
-            state["proxy_trusted"] = is_direct_peer_trusted(request, self.trusted_networks)
-            state["client_ip"] = get_trusted_client_ip(request, self.trusted_networks)
+            state["proxy_trusted"] = is_direct_peer_trusted(conn, self.trusted_networks)
+            state["client_ip"] = get_trusted_client_ip(conn, self.trusted_networks)
         await self.app(scope, receive, send)
 
     async def dispatch(self, request: Request, call_next):
