@@ -571,6 +571,33 @@ class RulesEngine:
             degraded_rules=tuple(dict.fromkeys(degraded_list)),
         )
 
+        # Wire FATF Rec 16 / EU TFR Travel Rule validator (`services/travel_rule.py`) into live VASP/wire evaluation
+        if "travel_rule_complete" not in meta and (
+            meta.get("originator_info") is not None
+            or meta.get("beneficiary_info") is not None
+            or str(meta.get("channel") or "").upper().strip() in ("CRYPTO", "VASP", "DIGITAL_ASSET", "WIRE", "SWIFT")
+        ):
+            orig_info = meta.get("originator_info")
+            bene_info = meta.get("beneficiary_info")
+            if isinstance(orig_info, dict) or isinstance(bene_info, dict):
+                try:
+                    from services.travel_rule import validate_travel_rule
+
+                    tr_ok, tr_missing = validate_travel_rule(
+                        amount=meta.get("original_amount", amount_usd),
+                        currency=str(meta.get("original_currency", "USD")).upper(),
+                        channel=meta.get("channel"),
+                        originator_info=orig_info if isinstance(orig_info, dict) else {},
+                        beneficiary_info=bene_info if isinstance(bene_info, dict) else {},
+                        amount_usd=amount_usd,
+                    )
+                    meta = dict(meta)
+                    meta["travel_rule_complete"] = tr_ok
+                    if tr_missing:
+                        meta["travel_rule_missing_fields"] = tr_missing
+                except Exception as tr_exc:  # noqa: BLE001
+                    logger.debug("Travel Rule validation skipped: %s", tr_exc)
+
         tx_input = TransactionInput(
             amount_original=_dec(meta.get("original_amount", amount_usd)),
             currency=str(meta.get("original_currency", "USD")).upper(),
@@ -602,6 +629,74 @@ class RulesEngine:
             config,
             fail_closed_sanctions=fail_closed_sanctions,
         )
+
+        # Phase 2: Evaluate ACTIVE tenant Custom JSON-AST rules & apply approved Rule Snoozes
+        if tenant_id:
+            triggered_list = list(provenance.triggered_rules)
+            try:
+                from services.workflow_ops import evaluate_tenant_custom_ast_rules, filter_snoozed_rules
+
+                ast_ctx = {
+                    "amount_base_usd": tx_input.amount_base_usd,
+                    "amount_original": tx_input.amount_original,
+                    "currency": tx_input.currency,
+                    "country": tx_input.country,
+                    "channel": tx_input.channel,
+                    "merchant": tx_input.merchant,
+                    "sender_bic": tx_input.sender_bic,
+                    "receiver_bic": tx_input.receiver_bic,
+                    "sender_country": tx_input.sender_bic[4:6] if tx_input.sender_bic and len(tx_input.sender_bic) >= 6 else None,
+                    "receiver_country": tx_input.receiver_bic[4:6] if tx_input.receiver_bic and len(tx_input.receiver_bic) >= 6 else None,
+                    "kyc_risk_tier": tx_input.kyc_risk_tier,
+                    "today_count": merged_snap.today_count,
+                    "today_amount_usd": merged_snap.today_amount_usd,
+                    "sub_7d_count": merged_snap.sub_7d_count,
+                    "sub_7d_amount_usd": merged_snap.sub_7d_amount_usd,
+                    "conduit_inflow_24h_usd": merged_snap.conduit_inflow_24h_usd,
+                    "conduit_outflow_24h_usd": merged_snap.conduit_outflow_24h_usd,
+                    "velocity_avg_amount_usd": merged_snap.velocity_avg_amount_usd,
+                    "sanctions_hit": merged_snap.sanctions_hit,
+                    "has_reverse_tx": merged_snap.has_reverse_tx,
+                }
+                ast_hits = await evaluate_tenant_custom_ast_rules(
+                    tenant_id=str(tenant_id),
+                    context=ast_ctx,
+                    mode="ACTIVE",
+                )
+                for ast_key, _ in ast_hits:
+                    if ast_key not in triggered_list:
+                        triggered_list.append(ast_key)
+
+                if triggered_list:
+                    idents = [
+                        v for v in (sender_name, sender_account_number, str(sender_id or "")) if v
+                    ]
+                    filtered, suppressed = await filter_snoozed_rules(
+                        tenant_id=str(tenant_id),
+                        triggered_rules=triggered_list,
+                        account_id=str(sender_id) if sender_id else None,
+                        entity_identifiers=idents,
+                    )
+                    if suppressed:
+                        logger.info(
+                            "Suppressed snoozed rule(s) %s for sender=%s (tenant=%s)",
+                            suppressed,
+                            sender_id,
+                            tenant_id,
+                        )
+                    triggered_list = filtered
+
+                if tuple(triggered_list) != provenance.triggered_rules:
+                    provenance = RuleProvenance(
+                        ruleset_hash=provenance.ruleset_hash,
+                        evaluated_at=provenance.evaluated_at,
+                        triggered_rules=tuple(triggered_list),
+                        degraded_rules=provenance.degraded_rules,
+                        tier_discount=provenance.tier_discount,
+                    )
+            except Exception as wf_exc:  # noqa: BLE001
+                logger.debug("Custom AST / rule snooze phase skipped: %s", wf_exc)
+
         record_rule_evaluation_duration(time.monotonic() - t0)
         return provenance
 

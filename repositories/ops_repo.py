@@ -18,6 +18,7 @@ from typing import Any
 from fastapi import HTTPException, status
 
 import database.postgres as _pg
+from database.postgres import maybe_transaction
 from services.audit import record_audit_event_tx
 
 logger = logging.getLogger(__name__)
@@ -743,37 +744,86 @@ async def query_pep_entities_pg_repo(
         raise ValueError(f"Unsupported pep_entities column selection: {columns!r}")
     safe_columns = ", ".join(selected_cols)
     factory = _read_factory(read_conn_factory)
-    search_pattern = f"%{name.strip()}%"
     clean_name = name.strip()
+    search_pattern = f"%{clean_name}%"
     async with factory(tenant_id=tenant_id) as conn:
+        t_uuid = None
         if tenant_id:
             try:
                 t_uuid = uuid.UUID(str(tenant_id))
+            except ValueError:
+                t_uuid = None
+
+        async def _run_trgm_query():
+            if t_uuid is not None:
                 return list(
                     await conn.fetch(
                         f"""
                         SELECT {safe_columns}
                         FROM pep_entities
                         WHERE (tenant_id = $1 OR tenant_id IS NULL)
-                          AND is_active = true
-                          AND (name ILIKE $2 OR $3 ILIKE '%' || name || '%')
+                          AND (
+                              name % $2
+                              OR name ILIKE $3
+                              OR $2 ILIKE '%' || name || '%'
+                          )
+                        ORDER BY similarity(name, $2) DESC
                         LIMIT 100;
                         """,  # nosec B608  # allowlisted column identifiers + bound asyncpg $N params
                         t_uuid,
-                        search_pattern,
                         clean_name,
+                        search_pattern,
                     )
                     or []
                 )
-            except ValueError:
-                pass
+            return list(
+                await conn.fetch(
+                    f"""
+                    SELECT {safe_columns}
+                    FROM pep_entities
+                    WHERE tenant_id IS NULL
+                      AND (
+                          name % $1
+                          OR name ILIKE $2
+                          OR $1 ILIKE '%' || name || '%'
+                      )
+                    ORDER BY similarity(name, $1) DESC
+                    LIMIT 100;
+                    """,  # nosec B608  # allowlisted column identifiers + bound asyncpg $N params
+                    clean_name,
+                    search_pattern,
+                )
+                or []
+            )
+
+        try:
+            async with maybe_transaction(conn):
+                return await _run_trgm_query()
+        except Exception as trgm_exc:  # noqa: BLE001
+            logger.debug("pg_trgm pep_entities query fallback to ILIKE: %s", trgm_exc)
+
+        if t_uuid is not None:
+            return list(
+                await conn.fetch(
+                    f"""
+                    SELECT {safe_columns}
+                    FROM pep_entities
+                    WHERE (tenant_id = $1 OR tenant_id IS NULL)
+                      AND (name ILIKE $2 OR $3 ILIKE '%' || name || '%')
+                    LIMIT 100;
+                    """,  # nosec B608  # allowlisted column identifiers + bound asyncpg $N params
+                    t_uuid,
+                    search_pattern,
+                    clean_name,
+                )
+                or []
+            )
         return list(
             await conn.fetch(
                 f"""
                 SELECT {safe_columns}
                 FROM pep_entities
                 WHERE tenant_id IS NULL
-                  AND is_active = true
                   AND (name ILIKE $1 OR $2 ILIKE '%' || name || '%')
                 LIMIT 100;
                 """,  # nosec B608  # allowlisted column identifiers + bound asyncpg $N params
@@ -782,3 +832,165 @@ async def query_pep_entities_pg_repo(
             )
             or []
         )
+
+
+async def query_sanctions_entries_pg_repo(
+    *,
+    norm_name: str,
+    tenant_id: str | None = None,
+    limit: int = 50,
+    read_conn_factory: Any = None,
+) -> list[Any]:
+    """
+    Fuzzy PostgreSQL `pg_trgm` candidate lookup against `sanctions_entries`
+    (covering both `normalized_name` and `aliases_text` via GIN trigram indexes).
+    """
+    clean = (norm_name or "").strip().lower()
+    if not clean:
+        return []
+    pattern = f"%{clean}%"
+    safe_limit = max(1, min(int(limit), 200))
+    factory = _read_factory(read_conn_factory)
+    t_uuid = None
+    if tenant_id:
+        try:
+            t_uuid = uuid.UUID(str(tenant_id))
+        except ValueError:
+            t_uuid = None
+
+    async with factory(tenant_id=tenant_id) as conn:
+        try:
+            async with maybe_transaction(conn):
+                if t_uuid is not None:
+                    return list(
+                        await conn.fetch(
+                            """
+                            SELECT name, normalized_name, aliases, source_list, entity_type, program, country
+                            FROM sanctions_entries
+                            WHERE (tenant_id = $1 OR tenant_id IS NULL)
+                              AND is_active = TRUE
+                              AND (
+                                  normalized_name % $2
+                                  OR aliases_text % $2
+                                  OR normalized_name ILIKE $3
+                                  OR aliases_text ILIKE $3
+                              )
+                            ORDER BY GREATEST(
+                                similarity(normalized_name, $2),
+                                similarity(aliases_text, $2)
+                            ) DESC
+                            LIMIT $4;
+                            """,
+                            t_uuid,
+                            clean,
+                            pattern,
+                            safe_limit,
+                        )
+                        or []
+                    )
+                return list(
+                    await conn.fetch(
+                        """
+                        SELECT name, normalized_name, aliases, source_list, entity_type, program, country
+                        FROM sanctions_entries
+                        WHERE tenant_id IS NULL
+                          AND is_active = TRUE
+                          AND (
+                              normalized_name % $1
+                              OR aliases_text % $1
+                              OR normalized_name ILIKE $2
+                              OR aliases_text ILIKE $2
+                          )
+                        ORDER BY GREATEST(
+                            similarity(normalized_name, $1),
+                            similarity(aliases_text, $1)
+                        ) DESC
+                        LIMIT $3;
+                        """,
+                        clean,
+                        pattern,
+                        safe_limit,
+                    )
+                    or []
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("PostgreSQL sanctions_entries pg_trgm query skipped: %s", exc)
+            return []
+
+
+async def upsert_sanctions_entries_pg_repo(
+    *,
+    records: list[dict[str, Any]],
+    tenant_id: str | None = None,
+    conn_factory: Any = None,
+) -> int:
+    """Bulk upserts normalized OFAC/UN/EU/custom sanctions records into PostgreSQL `sanctions_entries`."""
+    if not records:
+        return 0
+    import json
+
+    factory = _write_factory(conn_factory)
+    t_uuid = None
+    if tenant_id:
+        try:
+            t_uuid = uuid.UUID(str(tenant_id))
+        except ValueError:
+            t_uuid = None
+
+    rows: list[tuple[Any, ...]] = []
+    for rec in records:
+        name = str(rec.get("name") or "").strip()
+        if not name:
+            continue
+        source_list = str(rec.get("source_list") or "Unknown List").strip()[:128]
+        uid = str(rec.get("uid") or "").strip()[:128]
+        norm_name = str(rec.get("normalized_name") or name).strip().lower()
+        if not uid:
+            import hashlib
+
+            uid = hashlib.sha256(f"{source_list.lower()}:{norm_name}".encode()).hexdigest()[:32]
+        aliases = rec.get("aliases") or []
+        if isinstance(aliases, str):
+            aliases = [aliases]
+        clean_aliases = [str(a).strip() for a in aliases if str(a).strip()]
+        aliases_text = " ".join(a.lower() for a in clean_aliases)[:4000]
+        rows.append(
+            (
+                t_uuid,
+                uid,
+                name,
+                norm_name,
+                json.dumps(clean_aliases),
+                aliases_text,
+                source_list,
+                str(rec.get("entity_type") or "Individual")[:64],
+                str(rec.get("program") or "")[:255],
+                str(rec.get("country") or "")[:16] or None,
+            )
+        )
+
+    if not rows:
+        return 0
+
+    async with factory(tenant_id=tenant_id) as conn:
+        await conn.executemany(
+            """
+            INSERT INTO sanctions_entries (
+                tenant_id, external_uid, name, normalized_name,
+                aliases, aliases_text, source_list, entity_type, program, country,
+                is_active, indexed_at
+            ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, TRUE, NOW())
+            ON CONFLICT (external_uid, source_list) DO UPDATE SET
+                name = EXCLUDED.name,
+                normalized_name = EXCLUDED.normalized_name,
+                aliases = EXCLUDED.aliases,
+                aliases_text = EXCLUDED.aliases_text,
+                entity_type = EXCLUDED.entity_type,
+                program = EXCLUDED.program,
+                country = EXCLUDED.country,
+                is_active = TRUE,
+                indexed_at = NOW();
+            """,
+            rows,
+        )
+    return len(rows)

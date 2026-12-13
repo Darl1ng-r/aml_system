@@ -64,7 +64,8 @@ def build_audit_filter_clause(
     if date_from:
         try:
             params.append(datetime.fromisoformat(date_from))
-            conditions.append(f"created_at >= ${p_idx}")
+            # Predicate on both `occurred_at` (partition key) and `created_at` enables monthly partition pruning
+            conditions.append(f"occurred_at >= ${p_idx} AND created_at >= ${p_idx}")
             p_idx += 1
         except ValueError:
             pass
@@ -72,7 +73,7 @@ def build_audit_filter_clause(
     if date_to:
         try:
             params.append(datetime.fromisoformat(date_to))
-            conditions.append(f"created_at <= ${p_idx}")
+            conditions.append(f"occurred_at <= ${p_idx} AND created_at <= ${p_idx}")
             p_idx += 1
         except ValueError:
             pass

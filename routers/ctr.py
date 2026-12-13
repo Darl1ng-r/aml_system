@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 
 from database.pagination import encode_keyset_cursor
 from domain.state_machine import CorruptedDomainStateError, DomainStateTransitionError
-from repositories.ctr_repo import list_ctr_filings_repo, submit_ctr_filing_atomic
+from repositories.ctr_repo import get_ctr_filing_xml_repo, list_ctr_filings_repo, submit_ctr_filing_atomic
 from services.auth import RoleChecker, enforce_tenant_data_scope
 from services.idempotency import run_idempotent_operation
 from services.rate_limiter import RateLimiter
@@ -118,4 +118,28 @@ async def submit_ctr_filing(
         handler=_execute_submit,
         success_status_code=status.HTTP_200_OK,
         required=True,
+    )
+
+
+@router.get("/filings/{id}/xml")
+async def export_ctr_filing_xml(
+    id: str,
+    current_user: dict = Depends(RoleChecker(["ANALYST", "L1_ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN", "AUDITOR"])),
+    _rate_limit=Depends(RateLimiter(limit=30, window=60)),
+):
+    """Exports an official FinCEN BSA `EFilingBatchXML` (`FormTypeCode="CTRX"`) XML payload."""
+    try:
+        ctr_uuid = uuid.UUID(id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid CTR ID format.")
+
+    tenant_id = enforce_tenant_data_scope(current_user)
+    res = await get_ctr_filing_xml_repo(ctr_uuid=ctr_uuid, tenant_id=tenant_id)
+    if res is None:
+        raise HTTPException(status_code=404, detail="CTR filing record not found.")
+    tracking_id, xml_payload = res
+    return Response(
+        content=xml_payload,
+        media_type="application/xml",
+        headers={"Content-Disposition": f'attachment; filename="{tracking_id}.xml"'},
     )

@@ -18,7 +18,7 @@ from typing import Any
 import rapidfuzz
 
 from config import SANCTIONS_INDEX
-from repositories.ops_repo import query_pep_entities_pg_repo
+from repositories.ops_repo import query_pep_entities_pg_repo, query_sanctions_entries_pg_repo
 
 # Retain canonical screening logger name for existing SIEM/QA alerting & log assertions
 logger = logging.getLogger("routers.screening")
@@ -127,6 +127,8 @@ async def _search_es_sanctions_hits(es: Any, name: str, norm_name: str) -> list[
                 "should": [
                     {"match": {"name": {"query": name, "fuzziness": "AUTO", "prefix_length": 1}}},
                     {"match": {"name": {"query": norm_name, "fuzziness": "AUTO", "prefix_length": 1}}},
+                    {"match": {"aliases": {"query": name, "fuzziness": "AUTO", "prefix_length": 1}}},
+                    {"match": {"aliases": {"query": norm_name, "fuzziness": "AUTO", "prefix_length": 1}}},
                 ]
             }
         }
@@ -155,6 +157,38 @@ async def _eval_pg_sanctions(name: str, tenant_id: str | None) -> tuple[float, s
     best_similarity = 0.0
     best_source_list = UNKNOWN_LIST
     best_matched_name = ""
+    norm_name = normalize_screening_name(name)
+
+    # 1. Primary PostgreSQL-native sanctions table (`sanctions_entries` via GIN pg_trgm)
+    try:
+        import json
+
+        sanctions_rows = await query_sanctions_entries_pg_repo(
+            norm_name=norm_name,
+            tenant_id=tenant_id,
+        )
+        for row in sanctions_rows:
+            primary_name = str(row["name"] or "")
+            raw_aliases = row.get("aliases") if hasattr(row, "get") else row["aliases"]
+            if isinstance(raw_aliases, str):
+                try:
+                    raw_aliases = json.loads(raw_aliases)
+                except ValueError:
+                    raw_aliases = []
+            candidates = [primary_name] + [str(a) for a in (raw_aliases or []) if a]
+            src_list = str(
+                (row.get("source_list") if hasattr(row, "get") else row["source_list"]) or UNKNOWN_LIST
+            )
+            for cand in candidates:
+                sim = name_similarity_score(name, cand)
+                if sim > best_similarity:
+                    best_similarity = sim
+                    best_source_list = src_list
+                    best_matched_name = primary_name or cand
+    except Exception as sanc_err:  # noqa: BLE001
+        logger.debug("PostgreSQL sanctions_entries lookup skipped: %s", sanc_err)
+
+    # 2. Secondary fallback against `pep_entities` (pg_trgm + ILIKE)
     try:
         rows = await query_pep_entities_pg_repo(
             name=name,
@@ -352,23 +386,37 @@ async def perform_pep_search(name: str, threshold: float, es: Any, tenant_id: st
         res = override(name, threshold, es, tenant_id=tenant_id)
         return await res if hasattr(res, "__await__") else res
 
-    try:
-        es_res = await _search_es_pep(es, name, threshold)
-        if es_res and es_res["match_found"]:
-            return es_res
-    except Exception as e:  # noqa: BLE001
-        logger.warning("Elasticsearch PEP search bypass/fallback: %s", e)
+    from services.cache_aside import cache_aside
 
-    pg_res = await _search_pg_pep(name, threshold, tenant_id)
-    if pg_res and pg_res["match_found"]:
-        return pg_res
-    if pg_res:
-        return pg_res
+    norm_name = normalize_screening_name(name)
 
-    return {
-        "match_found": False,
-        "score": 0.0,
-        "pep_tier": None,
-        "source_list": None,
-        "matched_entry": None,
-    }
+    async def _compute_pep() -> dict:
+        if es is not None:
+            try:
+                es_res = await _search_es_pep(es, name, threshold)
+                if es_res and es_res["match_found"]:
+                    return es_res
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Elasticsearch PEP search bypass/fallback: %s", e)
+
+        pg_res = await _search_pg_pep(name, threshold, tenant_id)
+        if pg_res and pg_res["match_found"]:
+            return pg_res
+        if pg_res:
+            return pg_res
+
+        return {
+            "match_found": False,
+            "score": 0.0,
+            "pep_tier": None,
+            "source_list": None,
+            "matched_entry": None,
+        }
+
+    return await cache_aside.get_or_load(
+        namespace="screening_pep",
+        tenant_id=tenant_id or "global",
+        key=f"{norm_name}:{threshold:.2f}",
+        loader=_compute_pep,
+        base_ttl=300,
+    )

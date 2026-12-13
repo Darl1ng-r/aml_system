@@ -803,7 +803,7 @@ async def persist_scored_transaction_atomic(
                 },
             )
 
-        # Evaluate SHADOW challenger rules silently into rule_shadow_hits
+        # Evaluate SHADOW challenger rules silently into rule_shadow_hits (with BIC/timestamp/snapshot parity)
         if tenant_id:
             from services.rule_backtest import evaluate_shadow_rules
 
@@ -815,6 +815,9 @@ async def persist_scored_transaction_atomic(
                 amount_base_usd=amount_base_usd,
                 country=country,
                 channel=channel,
+                sender_bic=acct_meta.get("sender_bic") if isinstance(acct_meta, Mapping) else None,
+                receiver_bic=acct_meta.get("receiver_bic") if isinstance(acct_meta, Mapping) else None,
+                tx_timestamp=dt,
             )
 
         # Persist deduplicated primary alert with provenance
@@ -831,26 +834,74 @@ async def persist_scored_transaction_atomic(
                 "provenance": provenance_doc,
             }
 
-            await conn.execute(
-                """
-                INSERT INTO alerts (
-                    tenant_id, transaction_id, rule_name, threat_level, ai_risk_score,
-                    explainability_payload, ruleset_hash, model_version, evaluated_at
+            inbox_id = None
+            assigned_to = None
+            if tenant_id:
+                try:
+                    from repositories.workflow_ops_repo import route_and_auto_assign_alert_tx
+
+                    inbox_id, assigned_to = await _run_in_savepoint(
+                        conn,
+                        lambda: route_and_auto_assign_alert_tx(
+                            conn=conn,
+                            tenant_id=tenant_id,
+                            alert_ctx={
+                                "rule_name": rule_name,
+                                "threat_level": threat_level,
+                                "amount_base_usd": amount_base_usd,
+                                "country": country,
+                                "channel": channel,
+                            },
+                        ),
+                    )
+                except Exception as route_exc:  # noqa: BLE001
+                    logger.debug("Triage inbox routing skipped: %s", route_exc)
+
+            if inbox_id is not None or assigned_to is not None:
+                await conn.execute(
+                    """
+                    INSERT INTO alerts (
+                        tenant_id, transaction_id, rule_name, threat_level, ai_risk_score,
+                        explainability_payload, ruleset_hash, model_version, evaluated_at,
+                        inbox_id, assigned_officer_id
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                    ON CONFLICT (tenant_id, transaction_id, rule_name)
+                    WHERE transaction_id IS NOT NULL AND rule_name IS NOT NULL DO NOTHING;
+                    """,
+                    tenant_id,
+                    tx_id,
+                    rule_name,
+                    threat_level,
+                    scoring["dynamic_score"],
+                    json.dumps(explainability_payload),
+                    ruleset_hash,
+                    model_version,
+                    eval_utc,
+                    inbox_id,
+                    assigned_to,
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                ON CONFLICT (tenant_id, transaction_id, rule_name)
-                WHERE transaction_id IS NOT NULL AND rule_name IS NOT NULL DO NOTHING;
-                """,
-                tenant_id,
-                tx_id,
-                rule_name,
-                threat_level,
-                scoring["dynamic_score"],
-                json.dumps(explainability_payload),
-                ruleset_hash,
-                model_version,
-                eval_utc,
-            )
+            else:
+                await conn.execute(
+                    """
+                    INSERT INTO alerts (
+                        tenant_id, transaction_id, rule_name, threat_level, ai_risk_score,
+                        explainability_payload, ruleset_hash, model_version, evaluated_at
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                    ON CONFLICT (tenant_id, transaction_id, rule_name)
+                    WHERE transaction_id IS NOT NULL AND rule_name IS NOT NULL DO NOTHING;
+                    """,
+                    tenant_id,
+                    tx_id,
+                    rule_name,
+                    threat_level,
+                    scoring["dynamic_score"],
+                    json.dumps(explainability_payload),
+                    ruleset_hash,
+                    model_version,
+                    eval_utc,
+                )
 
         # BSA 31 CFR 1010.311 CTR & 31 CFR 1010.313 Structuring — enforced on BOTH sync and async!
         ctr_decision = await _evaluate_and_persist_ctr_tx(

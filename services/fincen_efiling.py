@@ -221,16 +221,19 @@ class FinCENEfilingClient:
 
     async def submit_sar(self, sar_xml: str, alert_id: str, fiu_format: str | None = None) -> dict[str, Any]:
         """Submits a Suspicious Activity Report electronically to FinCEN / FIU."""
-        from services.sar_validator import validate_sar_xml_async
-        is_valid, val_errors = await validate_sar_xml_async(sar_xml, fiu_format=fiu_format)
-        if not is_valid:
-            raise ValueError(f"Invalid FinCEN SAR XML schema structure: {'; '.join(val_errors)}")
+        from services.sar_validator import validate_sar_xml_detailed_async
+
+        val_detail = await validate_sar_xml_detailed_async(sar_xml, fiu_format=fiu_format)
+        if not val_detail["valid"]:
+            val_errors = val_detail["errors"]
+            raise ValueError(f"Invalid FinCEN SAR XML schema structure: {'; '.join(val_errors)}")  # type: ignore[arg-type]
 
         transport_mode = self._resolve_transport_mode()
 
         payload_bytes = sar_xml.encode("utf-8")
         signature = self.generate_signature(payload_bytes, require_key=(transport_mode != "sandbox"))
         tracking_id = f"BSA-{datetime.now(UTC).strftime('%Y')}-{uuid.uuid4().hex[:10].upper()}"
+        xsd_checked = bool(val_detail.get("xsd_schema_checked", False))
 
         if transport_mode == "sandbox":
             logger.info("[FinCEN Sandbox] Simulating electronic SAR filing for alert %s | Tracking ID: %s", alert_id, tracking_id)
@@ -241,7 +244,8 @@ class FinCENEfilingClient:
                 "submitted_at": datetime.now(UTC).isoformat(),
                 "fincen_confirmation_message": "Report successfully validated and ingested by FinCEN BSA E-Filing System (Sandbox Verified).",
                 "transport": "SANDBOX",
-                "xsd_validated": True,
+                "structural_validated": True,
+                "xsd_validated": xsd_checked,
                 "sandbox": True,
             }
 

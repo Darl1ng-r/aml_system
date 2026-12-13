@@ -99,6 +99,11 @@ export interface Schemas {
     sar_xml_generate?: boolean | null;
     status?: string | null;
   };
+  AnalystAvailabilityPayload: {
+    is_available?: boolean;
+    max_open_alerts?: number;
+    unavailable_until?: string | null;
+  };
   ArchitectureBlueprintResponse: {
     architecture_style: string;
     bounded_contexts: Schemas['BoundedContextDescriptor'][];
@@ -274,6 +279,18 @@ export interface Schemas {
     swift_bic?: string | null;
     tenant_id: string;
     ubos?: Schemas['UboDetail'][];
+  };
+  CustomASTDryRunPayload: {
+    ast_expression: Record<string, unknown>;
+    sample_context: Record<string, unknown>;
+  };
+  CustomASTRulePayload: {
+    ast_expression: Record<string, unknown>;
+    description?: string;
+    mode?: string;
+    name: string;
+    risk_score_floor?: number;
+    rule_key: string;
   };
   DomainEventResponse: {
     actor_id: string;
@@ -669,6 +686,13 @@ export interface Schemas {
     round_trip_window_hours?: number;
     sar_filing_sla_hours?: number;
   };
+  RoutingRuleCreatePayload: {
+    conditions?: Record<string, unknown>;
+    inbox_id: string;
+    is_active?: boolean;
+    name: string;
+    priority?: number;
+  };
   RuleBacktestPayload: {
     candidate_config?: Record<string, unknown>;
     lookback_days?: number;
@@ -681,6 +705,13 @@ export interface Schemas {
     expected_version?: number | null;
     mode?: string | null;
     shadow_config?: Record<string, unknown> | null;
+  };
+  RuleSnoozeRequestPayload: {
+    account_id?: string | null;
+    entity_identifier: string;
+    expires_at: string;
+    reason: string;
+    rule_name: string;
   };
   RuleTestPayload: {
     amount: number | string;
@@ -896,6 +927,14 @@ export interface Schemas {
     sender_account: string;
     timestamp: string;
   };
+  TriageInboxCreatePayload: {
+    auto_assign_enabled?: boolean;
+    description?: string;
+    is_default?: boolean;
+    member_user_ids?: string[];
+    name: string;
+    sla_hours?: number;
+  };
   UBOEdgeCreateRequest: {
     child_company_name: string;
     jurisdiction?: string;
@@ -1004,6 +1043,13 @@ export interface Schemas {
     error?: string | null;
     http_status?: number | null;
     target_url: string;
+  };
+  WhitelistRequestPayload: {
+    customer_id?: string | null;
+    expires_at?: string | null;
+    matched_entity_name: string;
+    matched_rule: string;
+    notes?: string | null;
   };
 }
 
@@ -1114,6 +1160,7 @@ export type ApiEndpoints = {
   "/api/v1/cases/{id}/reassign": "POST";
   "/api/v1/ctr/filings": "GET";
   "/api/v1/ctr/filings/{id}/submit": "POST";
+  "/api/v1/ctr/filings/{id}/xml": "GET";
   "/api/v1/customers": "GET";
   "/api/v1/customers/": "GET";
   "/api/v1/customers/pkyc/rescreen-delta": "POST";
@@ -1159,6 +1206,12 @@ export type ApiEndpoints = {
   "/api/v1/fincen/sars": "POST";
   "/api/v1/fincen/sars/{id}": "GET";
   "/api/v1/fincen/sars/{id}/status": "GET";
+  "/api/v1/governance/snoozes": "GET" | "POST";
+  "/api/v1/governance/snoozes/{snooze_id}/approve": "POST";
+  "/api/v1/governance/snoozes/{snooze_id}/revoke": "POST";
+  "/api/v1/governance/whitelists": "GET" | "POST";
+  "/api/v1/governance/whitelists/{entry_id}/approve": "POST";
+  "/api/v1/governance/whitelists/{entry_id}/revoke": "POST";
   "/api/v1/health/slo": "GET";
   "/api/v1/health/system": "GET";
   "/api/v1/jobs": "GET" | "POST";
@@ -1207,6 +1260,8 @@ export type ApiEndpoints = {
   "/api/v1/rfi/{rfi_id}/cancel": "POST";
   "/api/v1/rules": "GET";
   "/api/v1/rules/config": "GET" | "PUT";
+  "/api/v1/rules/custom-ast": "GET" | "POST";
+  "/api/v1/rules/custom-ast/dry-run": "POST";
   "/api/v1/rules/test": "POST";
   "/api/v1/rules/{rule_name}": "PATCH";
   "/api/v1/rules/{rule_name}/backtest": "POST";
@@ -1236,6 +1291,9 @@ export type ApiEndpoints = {
   "/api/v1/transactions/export/ndjson": "GET";
   "/api/v1/transactions/ingest": "POST";
   "/api/v1/transactions/{id}": "GET";
+  "/api/v1/triage/availability": "PUT";
+  "/api/v1/triage/inboxes": "GET" | "POST";
+  "/api/v1/triage/routing-rules": "GET" | "POST";
   "/api/v1/watchlist/rescreen": "POST";
   "/api/v1/watchlist/status": "GET";
   "/api/v1/watchlist/sync": "POST";

@@ -100,6 +100,19 @@ async def run_pkyc_delta_rescreen(
         pep_res = await perform_pep_search(owner_name, 0.82, es=es_client, tenant_id=str(tenant_uuid))
 
         sanc_hit = bool(sanc_res and sanc_res.get("match_found"))
+        if sanc_hit:
+            try:
+                from services.whitelisting import is_entity_whitelisted
+
+                if await is_entity_whitelisted(
+                    str(tenant_uuid),
+                    owner_name,
+                    "SANCTIONS_HIT",
+                    customer_id=str(acc_id),
+                ):
+                    sanc_hit = False
+            except Exception as wl_exc:  # noqa: BLE001
+                logger.debug("pKYC whitelist suppression check skipped: %s", wl_exc)
         pep_hit = bool(pep_res and pep_res.get("match_found"))
         new_risk, material_delta = evaluate_pkyc_material_delta(
             prior_risk,

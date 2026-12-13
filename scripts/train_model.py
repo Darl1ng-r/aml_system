@@ -1,21 +1,17 @@
 """
-AML Model Training Pipeline — XGBoost on Real Labeled Transaction Data
-=======================================================================
-Trains a production-grade XGBoost classifier on the HI-Small_Trans.csv
-dataset (5M labeled transactions with Is Laundering ground truth).
+AML Model Training Pipeline — Calibrated XGBoost on IBM-AML Synthetic Benchmark Data
+=====================================================================================
+Trains a Platt-calibrated XGBoost classifier on the IBM-AML synthetic benchmark
+dataset (`HI-Small_Trans.csv`, 5M simulated transactions with `Is Laundering` labels).
+NOTE: For institutional production deployment, retrain on institution-specific labeled
+historical SAR/alert dispositions before assigning live risk weights (SR 11-7).
 
 Feature Engineering:
   - amount_norm        : Log-normalized transaction amount
   - amount_ratio       : Received / Paid amount ratio (currency conversion marker)
   - hour               : Hour of day (behavioral timing signal)
-  - pay_format_encoded : Payment format (one-hot encoded)
+  - pay_format_encoded : Payment format (normalized ordinal code)
   - currency_risk      : High-risk currency indicator
-
-Output:
-  services/aml_model.joblib        — Serialized XGBoost pipeline (StandardScaler + model)
-  services/model_params.json       — Coefficients for legacy logistic regression fallback inference
-  services/model_report.json       — Full classification metrics and SHAP feature importances
-  scripts/model_training_report.json — Threshold calibration table for analyst decision-making
 """
 
 import csv
@@ -257,14 +253,20 @@ def main():
     cv_scores = cross_val_score(pipeline, X_train, y_train, cv=cv, scoring="roc_auc", n_jobs=-1)
     logger.info(f"CV ROC-AUC: {np.mean(cv_scores):.4f} ± {np.std(cv_scores):.4f}  [{time.time()-t1:.1f}s]")
 
-    # ── 6. Final fit on full training set ─────────────────────
-    logger.info("Fitting final model on full training set...")
+    # ── 6. Final fit + Platt Sigmoid Probability Calibration (SR 11-7) ──
+    from sklearn.calibration import CalibratedClassifierCV
+
+    logger.info("Fitting final model + 3-fold Platt sigmoid probability calibration...")
     t2 = time.time()
     pipeline.fit(X_train, y_train)
-    logger.info(f"Training complete in {time.time()-t2:.1f}s")
+    calibrated_pipeline = CalibratedClassifierCV(
+        estimator=pipeline, method="sigmoid", cv=3
+    )
+    calibrated_pipeline.fit(X_train, y_train)
+    logger.info(f"Calibrated training complete in {time.time()-t2:.1f}s")
 
     # ── 7. Evaluation on held-out test set ────────────────────
-    y_pred_prob = pipeline.predict_proba(X_test)[:, 1]
+    y_pred_prob = calibrated_pipeline.predict_proba(X_test)[:, 1]
 
     roc_auc = roc_auc_score(y_test, y_pred_prob)
     pr_auc = average_precision_score(y_test, y_pred_prob)

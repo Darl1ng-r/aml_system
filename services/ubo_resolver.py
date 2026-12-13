@@ -48,22 +48,44 @@ async def find_cross_entity_mdm_links(
       2. Shared Device fingerprints across distinct accounts' transactions
       3. Shared Counterparty corridors (multiple accounts wiring to the same beneficiary)
     """
-    subject = await conn.fetchrow(
-        """
-        SELECT id, account_number, owner_name, tax_id, swift_bic, status, risk_score
-        FROM accounts
-        WHERE account_number = $1;
-        """,
-        account_number,
-    )
+    try:
+        subject = await conn.fetchrow(
+            """
+            SELECT id, account_number, owner_name, tax_id, tax_id_hash, swift_bic, status, risk_score
+            FROM accounts
+            WHERE account_number = $1;
+            """,
+            account_number,
+        )
+    except Exception:  # noqa: BLE001
+        subject = await conn.fetchrow(
+            """
+            SELECT id, account_number, owner_name, tax_id, swift_bic, status, risk_score
+            FROM accounts
+            WHERE account_number = $1;
+            """,
+            account_number,
+        )
     if not subject:
         return {"account_number": account_number, "found": False, "links": []}
 
     acc_id = subject["id"]
     links: list[dict[str, Any]] = []
 
-    # 1. Shared Tax ID
-    if subject.get("tax_id"):
+    # 1. Shared Tax ID (prefers HMAC blind index `tax_id_hash` over plaintext `tax_id`)
+    tax_id_hash = subject.get("tax_id_hash") if hasattr(subject, "get") else None
+    if tax_id_hash:
+        tax_rows = await conn.fetch(
+            """
+            SELECT id, account_number, owner_name, status, risk_score
+            FROM accounts
+            WHERE tax_id_hash = $1 AND id <> $2
+            LIMIT 20;
+            """,
+            tax_id_hash,
+            acc_id,
+        )
+    elif subject.get("tax_id"):
         tax_rows = await conn.fetch(
             """
             SELECT id, account_number, owner_name, status, risk_score
@@ -74,18 +96,20 @@ async def find_cross_entity_mdm_links(
             subject["tax_id"],
             acc_id,
         )
-        for r in (tax_rows or []):
-            links.append({
-                "link_type": "SHARED_TAX_ID",
-                "confidence": 0.98,
-                "linked_account_id": str(r["id"]),
-                "linked_account_number": r["account_number"],
-                "linked_owner_name": r["owner_name"],
-                "shared_attribute": "tax_id",
-                "risk_score": float(r["risk_score"] or 0.0),
-            })
+    else:
+        tax_rows = []
+    for r in (tax_rows or []):
+        links.append({
+            "link_type": "SHARED_TAX_ID",
+            "confidence": 0.98,
+            "linked_account_id": str(r["id"]),
+            "linked_account_number": r["account_number"],
+            "linked_owner_name": r["owner_name"],
+            "shared_attribute": "tax_id",
+            "risk_score": float(r["risk_score"] or 0.0),
+        })
 
-    # 2. Shared Device Fingerprint across transactions
+    # 2. Shared Device Fingerprint across transactions (bounded to 180-day window)
     dev_rows = await conn.fetch(
         """
         WITH subject_devices AS (
@@ -95,12 +119,14 @@ async def find_cross_entity_mdm_links(
               AND device IS NOT NULL
               AND device <> ''
               AND device <> 'UNKNOWN'
+              AND timestamp >= NOW() - INTERVAL '180 days'
         )
         SELECT DISTINCT a.id, a.account_number, a.owner_name, a.risk_score, t.device
         FROM transactions t
         JOIN subject_devices sd ON t.device = sd.device
         JOIN accounts a ON t.sender_account_id = a.id
         WHERE t.sender_account_id <> $1
+          AND t.timestamp >= NOW() - INTERVAL '180 days'
         LIMIT 20;
         """,
         acc_id,

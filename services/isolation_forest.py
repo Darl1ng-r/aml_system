@@ -168,6 +168,63 @@ class IsolationForestScratch:
         score = 2.0 ** (-avg_path / c_denom)
         return float(score)
 
+    @staticmethod
+    def _serialize_node(node: Node | None) -> dict | None:
+        if node is None:
+            return None
+        return {
+            "sf": node.split_feature,
+            "sv": node.split_value,
+            "sz": node.size,
+            "l": IsolationForestScratch._serialize_node(node.left),
+            "r": IsolationForestScratch._serialize_node(node.right),
+        }
+
+    @staticmethod
+    def _deserialize_node(data: dict | None) -> Node | None:
+        if not data:
+            return None
+        return Node(
+            left=IsolationForestScratch._deserialize_node(data.get("l")),
+            right=IsolationForestScratch._deserialize_node(data.get("r")),
+            split_feature=data.get("sf"),
+            split_value=data.get("sv"),
+            size=int(data.get("sz", 0)),
+        )
+
+    def to_json_dict(self) -> dict:
+        """Pure-JSON serialization (zero pickle RCE surface) for cross-pod PostgreSQL persistence."""
+        return {
+            "n_estimators": self.n_estimators,
+            "max_samples": self.max_samples,
+            "seed": self.seed,
+            "actual_subsample_size": self.actual_subsample_size,
+            "fitted": self.fitted,
+            "model_version": self.model_version,
+            "trees": [
+                {"max_depth": t.max_depth, "root": self._serialize_node(t.root)}
+                for t in self.trees
+            ],
+        }
+
+    @classmethod
+    def from_json_dict(cls, data: dict) -> "IsolationForestScratch":
+        model = cls(
+            n_estimators=int(data.get("n_estimators", 50)),
+            max_samples=int(data.get("max_samples", 256)),
+            seed=int(data.get("seed", 42)),
+        )
+        model.actual_subsample_size = int(data.get("actual_subsample_size", model.max_samples))
+        model.fitted = bool(data.get("fitted", False))
+        model.model_version = str(data.get("model_version", f"iforest-v2-s{model.seed}"))
+        trees = []
+        for t_data in data.get("trees", []):
+            tree = IsolationTree(max_depth=int(t_data.get("max_depth", 8)))
+            tree.root = cls._deserialize_node(t_data.get("root"))
+            trees.append(tree)
+        model.trees = trees
+        return model
+
 
 # System-wide baseline model + tenant-isolated bounded LRU model cache (max 256 tenants)
 _iforest_model: IsolationForestScratch | None = None
@@ -314,6 +371,8 @@ async def retrain_system_iforest(tenant_id: str | None = None):
             set_tenant_iforest_model(tenant_id, trained_model)
             if _iforest_model is None:
                 _iforest_model = trained_model
+            if tenant_id:
+                await _persist_tenant_iforest_model(tenant_id, trained_model, int(X_train.shape[0]))
             logger.info(
                 "Isolation Forest trained (%s, tenant=%s) on %d samples.",
                 trained_model.model_version,
@@ -322,6 +381,62 @@ async def retrain_system_iforest(tenant_id: str | None = None):
             )
         except Exception:
             logger.exception("Failed to retrain Isolation Forest")
+
+
+async def _persist_tenant_iforest_model(
+    tenant_id: str, model: IsolationForestScratch, sample_count: int
+) -> None:
+    """Persists JSON-serialized Isolation Forest to `tenant_ml_models` for cross-pod consistency."""
+    try:
+        import json
+        import uuid
+
+        from database.postgres import get_async_db_conn
+
+        t_uuid = uuid.UUID(str(tenant_id))
+        payload = json.dumps(model.to_json_dict(), separators=(",", ":"))
+        async with get_async_db_conn(tenant_id=str(t_uuid)) as conn:
+            await conn.execute(
+                """
+                INSERT INTO tenant_ml_models (tenant_id, model_version, tree_payload_json, sample_count, updated_at)
+                VALUES ($1, $2, $3, $4, NOW())
+                ON CONFLICT (tenant_id) DO UPDATE SET
+                    model_version = EXCLUDED.model_version,
+                    tree_payload_json = EXCLUDED.tree_payload_json,
+                    sample_count = EXCLUDED.sample_count,
+                    updated_at = NOW();
+                """,
+                t_uuid,
+                model.model_version[:64],
+                payload,
+                int(sample_count),
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Skipping tenant_ml_models persistence: %s", exc)
+
+
+async def _load_tenant_iforest_model(tenant_id: str) -> IsolationForestScratch | None:
+    """Hydrates a previously persisted per-tenant Isolation Forest from PostgreSQL `tenant_ml_models`."""
+    try:
+        import json
+        import uuid
+
+        from database.postgres import get_async_db_read_conn
+
+        t_uuid = uuid.UUID(str(tenant_id))
+        async with get_async_db_read_conn(tenant_id=str(t_uuid)) as conn:
+            row = await conn.fetchrow(
+                "SELECT tree_payload_json FROM tenant_ml_models WHERE tenant_id = $1;",
+                t_uuid,
+            )
+            if row and row["tree_payload_json"]:
+                model = IsolationForestScratch.from_json_dict(json.loads(row["tree_payload_json"]))
+                if model.fitted and model.trees:
+                    set_tenant_iforest_model(tenant_id, model)
+                    return model
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Skipping tenant_ml_models hydration: %s", exc)
+    return None
 
 
 async def get_iforest_score(
@@ -335,6 +450,8 @@ async def get_iforest_score(
 ) -> float:
     """Offloads Isolation Forest tree traversal onto the bounded ML compute bulkhead."""
     model = get_tenant_iforest_model(tenant_id)
+    if model is None and tenant_id:
+        model = await _load_tenant_iforest_model(tenant_id)
     if model is None:
         await retrain_system_iforest(tenant_id=tenant_id)
         model = get_tenant_iforest_model(tenant_id)

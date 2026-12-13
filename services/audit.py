@@ -143,35 +143,54 @@ async def record_audit_event_tx(
         return await fn()
 
     prev_hash = GENESIS_AUDIT_HASH
+    if t_uuid is not None and hasattr(conn, "execute"):
+        # Serialize hash-chain appends per tenant inside the active transaction
+        # so concurrent requests never fork prev_hash (prevents false TAMPERED chains).
+        # Acquired OUTSIDE the fallback try/except so hardened-mode lock failures
+        # fail closed and NEVER silently fork back to GENESIS_AUDIT_HASH.
+        try:
+            await _run_in_savepoint(
+                lambda: conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended('audit_log_chain:' || $1, 0));",
+                    str(t_uuid),
+                )
+            )
+        except Exception as exc:
+            from config import settings as _audit_settings
+
+            if getattr(_audit_settings, "is_hardened", _audit_settings.is_production):
+                logger.error("CRITICAL: Audit hash-chain advisory lock failed in hardened mode: %s", exc)
+                raise
+            logger.debug("Advisory lock skipped during audit append: %s", exc)
+
     try:
         if t_uuid is not None and hasattr(conn, "fetchval"):
-            # Serialize hash-chain appends per tenant inside the active transaction
-            # so concurrent requests never fork prev_hash (prevents false TAMPERED chains).
-            if hasattr(conn, "execute"):
-                try:
-                    await _run_in_savepoint(
-                        lambda: conn.execute(
-                            "SELECT pg_advisory_xact_lock(hashtext('audit_log_chain:' || $1));",
-                            str(t_uuid),
-                        )
-                    )
-                except Exception as exc:
-                    from config import settings as _audit_settings
-
-                    if getattr(_audit_settings, "is_hardened", _audit_settings.is_production):
-                        raise
-                    logger.debug("Advisory lock skipped during audit append: %s", exc)
+            # Partition-pruning fast path: check recent 90 days via partition key `occurred_at` first
             last_hash = await _run_in_savepoint(
                 lambda: conn.fetchval(
                     """
                     SELECT record_hash FROM audit_log
-                    WHERE tenant_id = $1 AND record_hash IS NOT NULL
-                    ORDER BY created_at DESC, id DESC
+                    WHERE tenant_id = $1
+                      AND occurred_at >= NOW() - INTERVAL '90 days'
+                      AND record_hash IS NOT NULL
+                    ORDER BY occurred_at DESC, created_at DESC, id DESC
                     LIMIT 1;
                     """,
-                    t_uuid
+                    t_uuid,
                 )
             )
+            if not (isinstance(last_hash, str) and len(last_hash) == 64):
+                last_hash = await _run_in_savepoint(
+                    lambda: conn.fetchval(
+                        """
+                        SELECT record_hash FROM audit_log
+                        WHERE tenant_id = $1 AND record_hash IS NOT NULL
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT 1;
+                        """,
+                        t_uuid,
+                    )
+                )
             if isinstance(last_hash, str) and len(last_hash) == 64:
                 prev_hash = last_hash
     except Exception as exc:  # noqa: BLE001
@@ -205,8 +224,8 @@ async def record_audit_event_tx(
                     actor_ip, actor_user_agent, session_id,
                     action, resource_type, resource_id,
                     before_state, after_state, details,
-                    created_at, prev_hash, record_hash
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);
+                    occurred_at, created_at, prev_hash, record_hash
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $15, $16);
                 """,
                 t_uuid,
                 str(actor_id),
@@ -229,36 +248,71 @@ async def record_audit_event_tx(
     except Exception as exc:
         exc_name = type(exc).__name__
         exc_msg = str(exc).lower()
-        is_legacy_missing_col = exc_name == "UndefinedColumnError" or (
-            "column" in exc_msg and ("prev_hash" in exc_msg or "record_hash" in exc_msg) and "does not exist" in exc_msg
-        )
-        if not is_legacy_missing_col:
-            raise
-        logger.debug("Audit insert falling back to pre-028 schema: %s", exc)
-        # Backward-compatible fallback strictly if migration 028 columns are not yet present
-        await conn.execute(
-            """
-            INSERT INTO audit_log (
-                tenant_id, actor_id, actor_username, actor_role,
-                actor_ip, actor_user_agent, session_id,
-                action, resource_type, resource_id,
-                before_state, after_state, details
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
-            """,
-            t_uuid,
-            str(actor_id),
-            actor_username or str(actor_id),
-            str(actor_role),
-            actor_ip,
-            actor_user_agent,
-            session_id,
-            action,
-            resource_type,
-            str(resource_id),
-            json.dumps(before_state, default=str) if before_state is not None else None,
-            json.dumps(after_state, default=str) if after_state is not None else None,
-            json.dumps(details or {}, default=str)
-        )
+        is_missing_occurred_at = (
+            exc_name == "UndefinedColumnError" or ("column" in exc_msg and "does not exist" in exc_msg)
+        ) and "occurred_at" in exc_msg
+        if is_missing_occurred_at:
+            logger.debug("Audit insert falling back to pre-040 schema without occurred_at: %s", exc)
+            await _run_in_savepoint(
+                lambda: conn.execute(
+                    """
+                    INSERT INTO audit_log (
+                        tenant_id, actor_id, actor_username, actor_role,
+                        actor_ip, actor_user_agent, session_id,
+                        action, resource_type, resource_id,
+                        before_state, after_state, details,
+                        created_at, prev_hash, record_hash
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);
+                    """,
+                    t_uuid,
+                    str(actor_id),
+                    actor_username or str(actor_id),
+                    str(actor_role),
+                    actor_ip,
+                    actor_user_agent,
+                    session_id,
+                    action,
+                    resource_type,
+                    str(resource_id),
+                    json.dumps(before_state, default=str) if before_state is not None else None,
+                    json.dumps(after_state, default=str) if after_state is not None else None,
+                    json.dumps(details or {}, default=str),
+                    created_at,
+                    prev_hash,
+                    record_hash,
+                )
+            )
+        else:
+            is_legacy_missing_col = exc_name == "UndefinedColumnError" or (
+                "column" in exc_msg and ("prev_hash" in exc_msg or "record_hash" in exc_msg) and "does not exist" in exc_msg
+            )
+            if not is_legacy_missing_col:
+                raise
+            logger.debug("Audit insert falling back to pre-028 schema: %s", exc)
+            # Backward-compatible fallback strictly if migration 028 columns are not yet present
+            await conn.execute(
+                """
+                INSERT INTO audit_log (
+                    tenant_id, actor_id, actor_username, actor_role,
+                    actor_ip, actor_user_agent, session_id,
+                    action, resource_type, resource_id,
+                    before_state, after_state, details
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
+                """,
+                t_uuid,
+                str(actor_id),
+                actor_username or str(actor_id),
+                str(actor_role),
+                actor_ip,
+                actor_user_agent,
+                session_id,
+                action,
+                resource_type,
+                str(resource_id),
+                json.dumps(before_state, default=str) if before_state is not None else None,
+                json.dumps(after_state, default=str) if after_state is not None else None,
+                json.dumps(details or {}, default=str)
+            )
     if not kwargs.get("skip_prometheus_metric"):
         try:
             from observability.prometheus import record_audit_event

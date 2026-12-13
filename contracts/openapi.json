@@ -605,6 +605,37 @@
         "title": "AlertPatch",
         "type": "object"
       },
+      "AnalystAvailabilityPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "is_available": {
+            "default": true,
+            "title": "Is Available",
+            "type": "boolean"
+          },
+          "max_open_alerts": {
+            "default": 25,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Max Open Alerts",
+            "type": "integer"
+          },
+          "unavailable_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Until"
+          }
+        },
+        "title": "AnalystAvailabilityPayload",
+        "type": "object"
+      },
       "ArchitectureBlueprintResponse": {
         "properties": {
           "architecture_style": {
@@ -1805,6 +1836,76 @@
           "account_number"
         ],
         "title": "CorporateOnboard",
+        "type": "object"
+      },
+      "CustomASTDryRunPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "ast_expression": {
+            "additionalProperties": true,
+            "title": "Ast Expression",
+            "type": "object"
+          },
+          "sample_context": {
+            "additionalProperties": true,
+            "title": "Sample Context",
+            "type": "object"
+          }
+        },
+        "required": [
+          "ast_expression",
+          "sample_context"
+        ],
+        "title": "CustomASTDryRunPayload",
+        "type": "object"
+      },
+      "CustomASTRulePayload": {
+        "additionalProperties": false,
+        "properties": {
+          "ast_expression": {
+            "additionalProperties": true,
+            "title": "Ast Expression",
+            "type": "object"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Description",
+            "type": "string"
+          },
+          "mode": {
+            "default": "SHADOW",
+            "pattern": "^(ACTIVE|SHADOW|DISABLED)$",
+            "title": "Mode",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 3,
+            "title": "Name",
+            "type": "string"
+          },
+          "risk_score_floor": {
+            "default": 0.8,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Risk Score Floor",
+            "type": "number"
+          },
+          "rule_key": {
+            "maxLength": 100,
+            "minLength": 3,
+            "pattern": "^[A-Za-z0-9_]+$",
+            "title": "Rule Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_key",
+          "name",
+          "ast_expression"
+        ],
+        "title": "CustomASTRulePayload",
         "type": "object"
       },
       "DomainEventResponse": {
@@ -4289,6 +4390,46 @@
         "title": "RiskAppetiteConfig",
         "type": "object"
       },
+      "RoutingRuleCreatePayload": {
+        "additionalProperties": false,
+        "properties": {
+          "conditions": {
+            "additionalProperties": true,
+            "title": "Conditions",
+            "type": "object"
+          },
+          "inbox_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "title": "Inbox Id",
+            "type": "string"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "priority": {
+            "default": 100,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Priority",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inbox_id",
+          "name"
+        ],
+        "title": "RoutingRuleCreatePayload",
+        "type": "object"
+      },
       "RuleBacktestPayload": {
         "additionalProperties": false,
         "properties": {
@@ -4393,6 +4534,54 @@
           }
         },
         "title": "RulePatchPayload",
+        "type": "object"
+      },
+      "RuleSnoozeRequestPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "entity_identifier": {
+            "maxLength": 255,
+            "minLength": 2,
+            "title": "Entity Identifier",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          },
+          "rule_name": {
+            "maxLength": 128,
+            "minLength": 2,
+            "title": "Rule Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_identifier",
+          "rule_name",
+          "reason",
+          "expires_at"
+        ],
+        "title": "RuleSnoozeRequestPayload",
         "type": "object"
       },
       "RuleTestPayload": {
@@ -5999,6 +6188,53 @@
         "title": "TransactionRequest",
         "type": "object"
       },
+      "TriageInboxCreatePayload": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_assign_enabled": {
+            "default": true,
+            "title": "Auto Assign Enabled",
+            "type": "boolean"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "member_user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Member User Ids",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "sla_hours": {
+            "default": 72,
+            "maximum": 720.0,
+            "minimum": 1.0,
+            "title": "Sla Hours",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "TriageInboxCreatePayload",
+        "type": "object"
+      },
       "UBOEdgeCreateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6667,6 +6903,65 @@
           "target_url"
         ],
         "title": "WebhookTestResponse",
+        "type": "object"
+      },
+      "WhitelistRequestPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "customer_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Id"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "matched_entity_name": {
+            "maxLength": 200,
+            "minLength": 2,
+            "title": "Matched Entity Name",
+            "type": "string"
+          },
+          "matched_rule": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Matched Rule",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "required": [
+          "matched_entity_name",
+          "matched_rule"
+        ],
+        "title": "WhitelistRequestPayload",
         "type": "object"
       }
     },
@@ -12253,6 +12548,52 @@
         ]
       }
     },
+    "/api/v1/ctr/filings/{id}/xml": {
+      "get": {
+        "description": "Exports an official FinCEN BSA `EFilingBatchXML` (`FormTypeCode=\"CTRX\"`) XML payload.",
+        "operationId": "export_ctr_filing_xml_api_v1_ctr_filings__id__xml_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Export Ctr Filing Xml",
+        "tags": [
+          "Currency Transaction Reports (CTR)"
+        ]
+      }
+    },
     "/api/v1/customers": {
       "get": {
         "description": "Lists customer accounts with aggregated risk status and search.",
@@ -14721,7 +15062,7 @@
     },
     "/api/v1/fincen/sar/generate-narrative": {
       "post": {
-        "description": "AI/NLP assisted SAR Narrative Generator (FinCEN Guidance FIN-2003-2 compliant).",
+        "description": "Grounded 5-part SAR Narrative Draft Generator (FinCEN Guidance FIN-2003-2 structured template).",
         "operationId": "generate_sar_narrative_api_v1_fincen_sar_generate_narrative_post",
         "requestBody": {
           "content": {
@@ -15034,6 +15375,374 @@
         "summary": "Get Fincen Status",
         "tags": [
           "FinCEN E-Filing"
+        ]
+      }
+    },
+    "/api/v1/governance/snoozes": {
+      "get": {
+        "operationId": "list_rule_snoozes_api_v1_governance_snoozes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status_filter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status Filter"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Rule Snoozes",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      },
+      "post": {
+        "operationId": "request_rule_snooze_api_v1_governance_snoozes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleSnoozeRequestPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Request Rule Snooze",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      }
+    },
+    "/api/v1/governance/snoozes/{snooze_id}/approve": {
+      "post": {
+        "operationId": "approve_rule_snooze_api_v1_governance_snoozes__snooze_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "snooze_id",
+            "required": true,
+            "schema": {
+              "title": "Snooze Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Approve Rule Snooze",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      }
+    },
+    "/api/v1/governance/snoozes/{snooze_id}/revoke": {
+      "post": {
+        "operationId": "revoke_rule_snooze_api_v1_governance_snoozes__snooze_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "snooze_id",
+            "required": true,
+            "schema": {
+              "title": "Snooze Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Revoke Rule Snooze",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      }
+    },
+    "/api/v1/governance/whitelists": {
+      "get": {
+        "operationId": "list_whitelists_api_v1_governance_whitelists_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status_filter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status Filter"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Whitelists",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      },
+      "post": {
+        "operationId": "create_whitelist_request_api_v1_governance_whitelists_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhitelistRequestPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Create Whitelist Request",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      }
+    },
+    "/api/v1/governance/whitelists/{entry_id}/approve": {
+      "post": {
+        "operationId": "approve_whitelist_api_v1_governance_whitelists__entry_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Approve Whitelist",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      }
+    },
+    "/api/v1/governance/whitelists/{entry_id}/revoke": {
+      "post": {
+        "operationId": "revoke_whitelist_api_v1_governance_whitelists__entry_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Revoke Whitelist",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
         ]
       }
     },
@@ -15769,7 +16478,7 @@
     },
     "/api/v1/ml/feedback-stats": {
       "get": {
-        "description": "Retrieves tenant-scoped feedback loop metrics and false positive reduction rate.",
+        "description": "Retrieves tenant-scoped feedback loop metrics and labeled false-positive ratio.",
         "operationId": "get_feedback_stats_api_v1_ml_feedback_stats_get",
         "responses": {
           "200": {
@@ -17666,6 +18375,144 @@
         ]
       }
     },
+    "/api/v1/rules/custom-ast": {
+      "get": {
+        "operationId": "list_custom_ast_rules_api_v1_rules_custom_ast_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mode"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Custom Ast Rules",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      },
+      "post": {
+        "operationId": "upsert_custom_ast_rule_api_v1_rules_custom_ast_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomASTRulePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Upsert Custom Ast Rule",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      }
+    },
+    "/api/v1/rules/custom-ast/dry-run": {
+      "post": {
+        "operationId": "dry_run_ast_rule_api_v1_rules_custom_ast_dry_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomASTDryRunPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Dry Run Ast Rule",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      }
+    },
     "/api/v1/rules/test": {
       "post": {
         "description": "Evaluates a synthetic transaction against current rule definitions without side effects.",
@@ -19398,6 +20245,182 @@
         "summary": "Get Transaction By Id",
         "tags": [
           "Transactions"
+        ]
+      }
+    },
+    "/api/v1/triage/availability": {
+      "put": {
+        "operationId": "update_my_availability_api_v1_triage_availability_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalystAvailabilityPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Update My Availability",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      }
+    },
+    "/api/v1/triage/inboxes": {
+      "get": {
+        "operationId": "list_inboxes_api_v1_triage_inboxes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Inboxes",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      },
+      "post": {
+        "operationId": "create_inbox_api_v1_triage_inboxes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriageInboxCreatePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Create Inbox",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      }
+    },
+    "/api/v1/triage/routing-rules": {
+      "get": {
+        "operationId": "list_routing_rules_api_v1_triage_routing_rules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Routing Rules",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
+        ]
+      },
+      "post": {
+        "operationId": "create_routing_rule_api_v1_triage_routing_rules_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutingRuleCreatePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Create Routing Rule",
+        "tags": [
+          "Compliance Governance & Triage Workflows"
         ]
       }
     },

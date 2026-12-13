@@ -353,9 +353,31 @@ async def expand_network_pg_fallback_repo(
             target_entity = seed_row["account_number"]
 
         escaped_entity = target_entity.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        # Hypernode protection (caps expansion across high-fanout payroll/exchange hubs > 50 counterparties)
+        # and 180-day temporal window bound so interactive network expansion never explodes combinatorially.
         rows = await conn.fetch(
             """
-            WITH RECURSIVE visited_accounts(acc_id, depth) AS (
+            WITH RECURSIVE recent_edges AS (
+                SELECT
+                    t.sender_account_id AS u,
+                    t.receiver_account_id AS v
+                FROM transactions t
+                WHERE ($2::text IS NULL OR t.tenant_id = $2::uuid)
+                  AND t.timestamp >= NOW() - INTERVAL '180 days'
+                  AND t.sender_account_id <> t.receiver_account_id
+                GROUP BY t.sender_account_id, t.receiver_account_id
+            ),
+            hypernodes AS (
+                SELECT acc_id
+                FROM (
+                    SELECT u AS acc_id, v AS peer FROM recent_edges
+                    UNION ALL
+                    SELECT v AS acc_id, u AS peer FROM recent_edges
+                ) deg
+                GROUP BY acc_id
+                HAVING COUNT(DISTINCT peer) > 50
+            ),
+            visited_accounts(acc_id, depth) AS (
                 SELECT id, 0
                 FROM accounts
                 WHERE (
@@ -366,15 +388,15 @@ async def expand_network_pg_fallback_repo(
                   AND ($2::text IS NULL OR tenant_id = $2::uuid)
                 UNION
                 SELECT CASE
-                           WHEN t.sender_account_id = v.acc_id THEN t.receiver_account_id
-                           ELSE t.sender_account_id
+                           WHEN e.u = v.acc_id THEN e.v
+                           ELSE e.u
                        END,
                        v.depth + 1
                 FROM visited_accounts v
-                JOIN transactions t
-                  ON t.sender_account_id = v.acc_id OR t.receiver_account_id = v.acc_id
+                JOIN recent_edges e
+                  ON e.u = v.acc_id OR e.v = v.acc_id
                 WHERE v.depth < $3
-                  AND ($2::text IS NULL OR t.tenant_id = $2::uuid)
+                  AND (v.depth = 0 OR NOT (v.acc_id IN (SELECT acc_id FROM hypernodes)))
             )
             SELECT DISTINCT
                 t.id as tx_id,
@@ -396,6 +418,7 @@ async def expand_network_pg_fallback_repo(
             WHERE (t.sender_account_id IN (SELECT acc_id FROM visited_accounts)
                AND t.receiver_account_id IN (SELECT acc_id FROM visited_accounts))
               AND ($2::text IS NULL OR t.tenant_id = $2::uuid)
+              AND t.timestamp >= NOW() - INTERVAL '180 days'
             ORDER BY t.timestamp DESC
             LIMIT 75;
             """,

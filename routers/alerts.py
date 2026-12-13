@@ -445,6 +445,7 @@ async def _dispatch_resolution_side_effects(
         label=label,
         analyst_id=current_user["id"],
         justification=payload.justification,
+        tenant_id=str(tenant_id),
     )
 
     sar_xml = None
@@ -484,6 +485,15 @@ async def resolve_alert(
 
     target_status = "CLOSED_SAR" if payload.action == "CLOSE_SAR" else "CLOSED_FALSE_POSITIVE"
     tenant_id = enforce_tenant_data_scope(current_user)
+
+    from services.locking import enforce_resource_lock_ownership
+
+    await enforce_resource_lock_ownership(
+        resource_type="ALERT",
+        resource_id=id,
+        current_user=current_user,
+        tenant_id=str(tenant_id),
+    )
 
     async def _execute_action():
         try:

@@ -1,0 +1,169 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: aml-compliance-sla-scheduler
+  namespace: aml-system
+  labels:
+    app: aml-compliance-scheduler
+    app.kubernetes.io/name: aml-compliance-scheduler
+    app.kubernetes.io/part-of: aml-sentinel
+spec:
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app: aml-compliance-scheduler
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app: aml-compliance-scheduler
+        spec:
+          serviceAccountName: aml-maintenance-sa
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+            appArmorProfile:
+              type: RuntimeDefault
+          containers:
+          - name: sla-sweep
+            image: ghcr.io/aml-sentinel/aml-fastapi-app:${IMAGE_TAG}
+            imagePullPolicy: Always
+            command: ["python", "scripts/compliance_scheduler.py", "--task", "sla"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              privileged: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+            envFrom:
+            - configMapRef:
+                name: aml-config
+            env:
+            - name: POSTGRES_HOST
+              value: "aml-postgres-primary"
+            - name: POSTGRES_PORT
+              value: "5432"
+            - name: POSTGRES_USER
+              value: "aml_app"
+            - name: AML_APP_PASSWORD
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: AML_APP_PASSWORD } }
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "256Mi"
+                ephemeral-storage: "64Mi"
+              limits:
+                cpu: "500m"
+                memory: "512Mi"
+                ephemeral-storage: "128Mi"
+            volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: tls-certs
+              mountPath: /var/run/secrets/tls
+              readOnly: true
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 32Mi
+          - name: tls-certs
+            secret:
+              secretName: aml-internal-services-tls-secret
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: aml-compliance-daily-qa-pkyc
+  namespace: aml-system
+  labels:
+    app: aml-compliance-scheduler
+    app.kubernetes.io/name: aml-compliance-scheduler
+    app.kubernetes.io/part-of: aml-sentinel
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app: aml-compliance-scheduler
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app: aml-compliance-scheduler
+        spec:
+          serviceAccountName: aml-maintenance-sa
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+            appArmorProfile:
+              type: RuntimeDefault
+          containers:
+          - name: qa-pkyc-sweep
+            image: ghcr.io/aml-sentinel/aml-fastapi-app:${IMAGE_TAG}
+            imagePullPolicy: Always
+            command: ["python", "scripts/compliance_scheduler.py", "--task", "all"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              privileged: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+            envFrom:
+            - configMapRef:
+                name: aml-config
+            env:
+            - name: POSTGRES_HOST
+              value: "aml-postgres-primary"
+            - name: POSTGRES_PORT
+              value: "5432"
+            - name: POSTGRES_USER
+              value: "aml_app"
+            - name: AML_APP_PASSWORD
+              valueFrom: { secretKeyRef: { name: aml-secrets, key: AML_APP_PASSWORD } }
+            resources:
+              requests:
+                cpu: "200m"
+                memory: "512Mi"
+                ephemeral-storage: "64Mi"
+              limits:
+                cpu: "1000m"
+                memory: "1Gi"
+                ephemeral-storage: "128Mi"
+            volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: tls-certs
+              mountPath: /var/run/secrets/tls
+              readOnly: true
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 32Mi
+          - name: tls-certs
+            secret:
+              secretName: aml-internal-services-tls-secret

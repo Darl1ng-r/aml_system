@@ -71,19 +71,20 @@ async def get_feedback_stats(
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST", "AUDITOR", "MLRO"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
-    """Retrieves tenant-scoped feedback loop metrics and false positive reduction rate."""
+    """Retrieves tenant-scoped feedback loop metrics and labeled false-positive ratio."""
     tenant_id = enforce_tenant_data_scope(current_user)
     try:
         total_samples, fp_count, sar_count = await fetch_ml_feedback_stats_repo(
             tenant_id=str(tenant_id),
             conn_factory=get_async_db_conn,
         )
-        fp_reduction_rate = round((fp_count / total_samples * 100), 1) if total_samples > 0 else 0.0
+        fp_label_ratio = round((fp_count / total_samples * 100), 1) if total_samples > 0 else 0.0
         return {
             "total_labeled_samples": total_samples,
             "false_positives_learned": fp_count,
             "true_sars_learned": sar_count,
-            "false_positive_reduction_rate": f"{fp_reduction_rate}%",
+            "false_positive_label_ratio": f"{fp_label_ratio}%",
+            "false_positive_reduction_rate": f"{fp_label_ratio}%",
             "active_learning_status": "ACTIVE_ONLINE_RETRAINING",
         }
     except Exception:
@@ -92,17 +93,10 @@ async def get_feedback_stats(
 
 
 def _resolve_attributions(parsed: dict, row: Any) -> dict:
-    attributions = parsed.get("dynamic_risk") or parsed.get("attributions") or {}
+    attributions = parsed.get("dynamic_risk") or parsed.get("attributions") or parsed.get("ml_attributions") or {}
     if not attributions or not isinstance(attributions, dict):
-        amt = float(row["amount"] or 10000.0)
-        amt_push = min(0.35, round(amt / 100000.0 * 0.35, 3))
-        return {
-            "transaction_velocity": 0.28,
-            "amount_magnitude": amt_push,
-            "jurisdiction_deviation": 0.18,
-            "counterparty_network_risk": 0.14,
-            "historical_tenure_mitigation": -0.07,
-        }
+        # Never fabricate synthetic SHAP attributions when none were recorded on the alert
+        return {}
     return attributions
 
 
@@ -125,8 +119,8 @@ def _build_waterfall_steps(attributions: dict, base_value: float) -> tuple[list,
 
     top_driver = max(
         waterfall_steps,
-        key=lambda s: s["impact"],
-        default={"feature": "Transaction Velocity", "impact": 0.28},
+        key=lambda s: abs(s["impact"]),
+        default={"feature": "Unavailable (No Recorded Attributions)", "impact": 0.0},
     )
     return waterfall_steps, top_driver
 

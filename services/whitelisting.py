@@ -70,10 +70,21 @@ async def _broadcast_whitelist_invalidation(payload: dict) -> None:
         logger.warning(f"Failed to publish whitelist invalidation to Redis: {e}")
 
 
+def _norm_wl_name(name: str) -> str:
+    """Normalizes whitelist entity names using the exact screening Unicode/homoglyph normalizer."""
+    try:
+        from services.screening_engine import normalize_screening_name
+
+        return normalize_screening_name(name)
+    except Exception:  # noqa: BLE001
+        return name.strip().lower()
+
+
 def _build_redis_key(tenant_id: str, rule: str, identifier: str, is_customer: bool = False) -> str:
     """Constructs a deterministic, namespaced Redis key for whitelist lookups."""
     prefix = "cust:" if is_customer else ""
-    return f"aml:whitelist:{tenant_id}:{rule.strip().upper()}:{prefix}{identifier.strip().lower()}"
+    norm_id = identifier.strip().lower() if is_customer else _norm_wl_name(identifier)
+    return f"aml:whitelist:{tenant_id}:{rule.strip().upper()}:{prefix}{norm_id}"
 
 
 async def _persist_whitelist_db(
@@ -161,7 +172,7 @@ async def add_to_whitelist(
     now = datetime.now(UTC)
     if expires_at is not None and expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=UTC)
-    norm_name = matched_entity_name.strip().lower()
+    norm_name = _norm_wl_name(matched_entity_name)
     rule_upper = matched_rule.strip().upper()
 
     entry = {
@@ -239,7 +250,7 @@ def _check_l1_whitelist(
     now: datetime
 ) -> bool:
     if entity_name:
-        norm_name = entity_name.strip().lower()
+        norm_name = _norm_wl_name(entity_name)
         cached = (
             _LOCAL_WHITELIST_STORE.get(f"{tenant_id}:{rule_upper}:entity:{norm_name}")
             or _LOCAL_WHITELIST_STORE.get(f"{tenant_id}:*:entity:{norm_name}")
@@ -315,6 +326,7 @@ async def _query_l3_whitelist_row(
             FROM whitelisted_entities
             WHERE tenant_id = $1::uuid
               AND disposition = 'FALSE_POSITIVE'
+              AND COALESCE(status, 'APPROVED') = 'APPROVED'
               AND (matched_rule = $2 OR matched_rule = '*')
               AND (
                   (customer_id IS NULL AND LOWER(matched_entity_name) = LOWER($3))
@@ -395,11 +407,13 @@ async def _check_l3_db_whitelist(
             "expires_at": expires_at_str,
             "notes": row.get("notes")
         }
-        # Hydrate L1 strictly into the row's scope (customer-scoped vs entity-wide)
+        # Hydrate L1 strictly into the row's scope (bounded at 5,000 entries)
+        if len(_LOCAL_WHITELIST_STORE) >= 5000:
+            _LOCAL_WHITELIST_STORE.clear()
         if db_entry.get("customer_id"):
             _LOCAL_WHITELIST_STORE[f"{tenant_id}:{rule_upper}:cust:{db_entry['customer_id']}"] = db_entry
         elif entity_name:
-            _LOCAL_WHITELIST_STORE[f"{tenant_id}:{rule_upper}:entity:{entity_name.strip().lower()}"] = db_entry
+            _LOCAL_WHITELIST_STORE[f"{tenant_id}:{rule_upper}:entity:{_norm_wl_name(entity_name)}"] = db_entry
 
         await _hydrate_redis_l2(tenant_id, rule_upper, entity_name, customer_id, expires_at_val, now, db_entry)
         return True
@@ -431,6 +445,270 @@ async def is_entity_whitelisted(
     if await _check_l2_whitelist(tenant_id, rule_upper, entity_name, customer_id, now):
         return True
     return await _check_l3_db_whitelist(tenant_id, rule_upper, entity_name, customer_id, now, conn=conn)
+
+
+async def request_whitelist_entry(
+    *,
+    tenant_id: str,
+    matched_entity_name: str,
+    matched_rule: str,
+    requested_by: str,
+    customer_id: str | None = None,
+    expires_at: datetime | None = None,
+    notes: str | None = None,
+) -> dict[str, Any]:
+    """
+    Step 1 of Four-Eyes Whitelist Governance: creates a `PENDING_APPROVAL` whitelist request.
+    Does NOT activate suppression caches until an independent second reviewer calls `approve_whitelist_entry`.
+    """
+    from services.audit import record_audit_event_tx
+
+    entry_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    rule_upper = matched_rule.strip().upper()
+    clean_name = matched_entity_name.strip()
+
+    async with get_async_db_conn(tenant_id=tenant_id) as conn, conn.transaction():
+        await conn.execute(
+            """
+            INSERT INTO whitelisted_entities (
+                id, tenant_id, customer_id, matched_entity_name, matched_rule,
+                disposition, cleared_by, cleared_at, expires_at, notes,
+                status, requested_by
+            ) VALUES ($1, $2, $3, $4, $5, 'FALSE_POSITIVE', $6, $7, $8, $9, 'PENDING_APPROVAL', $6);
+            """,
+            entry_id,
+            uuid.UUID(str(tenant_id)),
+            customer_id,
+            clean_name,
+            rule_upper,
+            requested_by,
+            now,
+            expires_at,
+            notes or "Pending Four-Eyes approval.",
+        )
+        await record_audit_event_tx(
+            conn=conn,
+            action="WHITELIST_REQUESTED",
+            actor_id=requested_by,
+            actor_username=requested_by,
+            actor_role="ANALYST",
+            resource_type="WHITELIST_ENTRY",
+            resource_id=str(entry_id),
+            tenant_id=str(tenant_id),
+            details={"entity_name": clean_name, "rule": rule_upper, "customer_id": customer_id},
+        )
+    return {
+        "id": str(entry_id),
+        "tenant_id": str(tenant_id),
+        "customer_id": customer_id,
+        "matched_entity_name": clean_name,
+        "matched_rule": rule_upper,
+        "status": "PENDING_APPROVAL",
+        "requested_by": requested_by,
+        "expires_at": expires_at.isoformat() if expires_at else None,
+    }
+
+
+async def approve_whitelist_entry(
+    *,
+    entry_id: str,
+    tenant_id: str,
+    approved_by: str,
+    approver_role: str = "MLRO",
+) -> dict[str, Any]:
+    """
+    Step 2 of Four-Eyes Whitelist Governance: enforces Segregation of Duties (`approved_by != requested_by`),
+    transitions `PENDING_APPROVAL -> APPROVED`, writes WORM audit, and activates L1/L2 caches.
+    """
+    from services.audit import record_audit_event_tx
+
+    entry_uuid = uuid.UUID(str(entry_id))
+    now = datetime.now(UTC)
+
+    async with get_async_db_conn(tenant_id=tenant_id) as conn, conn.transaction():
+        row = await conn.fetchrow(
+            """
+            SELECT id, tenant_id, customer_id, matched_entity_name, matched_rule,
+                   requested_by, cleared_by, status, expires_at, notes
+            FROM whitelisted_entities
+            WHERE id = $1 AND tenant_id = $2
+            FOR UPDATE;
+            """,
+            entry_uuid,
+            uuid.UUID(str(tenant_id)),
+        )
+        if not row:
+            raise LookupError("Whitelist entry not found.")
+        if str(row.get("status") or "").upper() != "PENDING_APPROVAL":
+            raise ValueError(f"Whitelist entry cannot be approved from status '{row.get('status')}'.")
+        requester = str(row.get("requested_by") or row.get("cleared_by") or "").strip().lower()
+        if requester and requester == approved_by.strip().lower():
+            raise PermissionError(
+                "Four-Eyes Segregation of Duties violation: approver must differ from requester."
+            )
+
+        await conn.execute(
+            """
+            UPDATE whitelisted_entities
+            SET status = 'APPROVED',
+                approved_by = $1,
+                approved_at = $2,
+                cleared_by = $1,
+                cleared_at = $2
+            WHERE id = $3 AND tenant_id = $4;
+            """,
+            approved_by,
+            now,
+            entry_uuid,
+            uuid.UUID(str(tenant_id)),
+        )
+        await record_audit_event_tx(
+            conn=conn,
+            action="WHITELIST_APPROVED",
+            actor_id=approved_by,
+            actor_username=approved_by,
+            actor_role=approver_role,
+            resource_type="WHITELIST_ENTRY",
+            resource_id=str(entry_uuid),
+            tenant_id=str(tenant_id),
+            details={
+                "entity_name": row["matched_entity_name"],
+                "rule": row["matched_rule"],
+                "requested_by": row.get("requested_by"),
+            },
+        )
+
+    norm_name = _norm_wl_name(str(row["matched_entity_name"]))
+    rule_upper = str(row["matched_rule"]).strip().upper()
+    cust_id = row.get("customer_id")
+    exp_val = row.get("expires_at")
+    entry = {
+        "id": str(entry_uuid),
+        "tenant_id": str(tenant_id),
+        "customer_id": str(cust_id) if cust_id else None,
+        "matched_entity_name": row["matched_entity_name"],
+        "matched_rule": rule_upper,
+        "disposition": "FALSE_POSITIVE",
+        "status": "APPROVED",
+        "requested_by": row.get("requested_by"),
+        "approved_by": approved_by,
+        "cleared_by": approved_by,
+        "cleared_at": now.isoformat(),
+        "expires_at": exp_val.isoformat() if hasattr(exp_val, "isoformat") else exp_val,
+        "notes": row.get("notes"),
+    }
+    cache_key = None if cust_id else f"{tenant_id}:{rule_upper}:entity:{norm_name}"
+    cust_cache_key = f"{tenant_id}:{rule_upper}:cust:{cust_id}" if cust_id else None
+    if len(_LOCAL_WHITELIST_STORE) >= 5000:
+        _LOCAL_WHITELIST_STORE.clear()
+    if cust_cache_key:
+        _LOCAL_WHITELIST_STORE[cust_cache_key] = entry
+    elif cache_key:
+        _LOCAL_WHITELIST_STORE[cache_key] = entry
+
+    await _populate_redis_whitelist(str(tenant_id), rule_upper, norm_name, cust_id, entry, now, exp_val)
+    await _broadcast_whitelist_invalidation(
+        {
+            "action": "SYNC",
+            "tenant_id": str(tenant_id),
+            "cache_key": cache_key,
+            "cust_cache_key": cust_cache_key,
+            "entry": entry,
+        }
+    )
+    return entry
+
+
+async def revoke_whitelist_entry(
+    *,
+    entry_id: str,
+    tenant_id: str,
+    revoked_by: str,
+    revoker_role: str = "MLRO",
+) -> dict[str, Any]:
+    """Revokes an active whitelist entry and clears L1/L2 caches cluster-wide."""
+    from services.audit import record_audit_event_tx
+
+    entry_uuid = uuid.UUID(str(entry_id))
+    now = datetime.now(UTC)
+
+    async with get_async_db_conn(tenant_id=tenant_id) as conn, conn.transaction():
+        row = await conn.fetchrow(
+            """
+            UPDATE whitelisted_entities
+            SET status = 'REVOKED', revoked_by = $1, revoked_at = $2, expires_at = $2
+            WHERE id = $3 AND tenant_id = $4
+            RETURNING id, matched_entity_name, matched_rule, customer_id;
+            """,
+            revoked_by,
+            now,
+            entry_uuid,
+            uuid.UUID(str(tenant_id)),
+        )
+        if not row:
+            raise LookupError("Whitelist entry not found.")
+        await record_audit_event_tx(
+            conn=conn,
+            action="WHITELIST_REVOKED",
+            actor_id=revoked_by,
+            actor_username=revoked_by,
+            actor_role=revoker_role,
+            resource_type="WHITELIST_ENTRY",
+            resource_id=str(entry_uuid),
+            tenant_id=str(tenant_id),
+            details={"entity_name": row["matched_entity_name"], "rule": row["matched_rule"]},
+        )
+
+    clear_local_whitelist_cache(broadcast=True)
+    return {"id": str(entry_uuid), "status": "REVOKED", "revoked_by": revoked_by, "revoked_at": now.isoformat()}
+
+
+async def list_whitelist_entries(*, tenant_id: str, status_filter: str | None = None) -> list[dict[str, Any]]:
+    async with get_async_db_read_conn(tenant_id=tenant_id) as conn:
+        if status_filter:
+            rows = await conn.fetch(
+                """
+                SELECT id, customer_id, matched_entity_name, matched_rule, status,
+                       requested_by, approved_by, cleared_by, cleared_at, expires_at, notes
+                FROM whitelisted_entities
+                WHERE tenant_id = $1 AND status = $2
+                ORDER BY cleared_at DESC
+                LIMIT 200;
+                """,
+                uuid.UUID(str(tenant_id)),
+                status_filter.upper(),
+            )
+        else:
+            rows = await conn.fetch(
+                """
+                SELECT id, customer_id, matched_entity_name, matched_rule, status,
+                       requested_by, approved_by, cleared_by, cleared_at, expires_at, notes
+                FROM whitelisted_entities
+                WHERE tenant_id = $1
+                ORDER BY cleared_at DESC
+                LIMIT 200;
+                """,
+                uuid.UUID(str(tenant_id)),
+            )
+    return [
+        {
+            "id": str(r["id"]),
+            "customer_id": r["customer_id"],
+            "matched_entity_name": r["matched_entity_name"],
+            "matched_rule": r["matched_rule"],
+            "status": r.get("status", "APPROVED"),
+            "requested_by": r.get("requested_by"),
+            "approved_by": r.get("approved_by"),
+            "cleared_by": r["cleared_by"],
+            "cleared_at": _format_datetime_str(r["cleared_at"]),
+            "expires_at": _format_datetime_str(r["expires_at"]),
+            "notes": r["notes"],
+        }
+        for r in (rows or [])
+    ]
 
 
 def _handle_whitelist_pubsub_message(msg: dict | None) -> None:

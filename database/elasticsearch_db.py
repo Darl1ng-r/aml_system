@@ -33,6 +33,8 @@ def _validate_es_host_tls() -> None:
 
 def get_elasticsearch_client():
     global _es_client
+    if not getattr(settings, "enable_elasticsearch", False):
+        return None
     if _es_client is None:
         try:
             _validate_es_host_tls()
@@ -58,6 +60,8 @@ def get_elasticsearch_client():
 
 async def get_async_elasticsearch_client():
     global _async_es_client
+    if not getattr(settings, "enable_elasticsearch", False):
+        return None
     if _async_es_client is None:
         try:
             _validate_es_host_tls()

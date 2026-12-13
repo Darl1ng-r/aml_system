@@ -480,17 +480,47 @@ class TransactionIngestionService:
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Transitive counterparty taint lookup skipped: %s", exc)
 
-            dynamic_res = deps.dynamic_scorer(
-                rules_triggered=triggered_rules,
-                ml_score=ai_score,
-                amount=amount_base_usd_flt,
-                baseline=baseline,
-                iforest_score=iforest_score,
-                sender_risk=sender_risk,
-                receiver_risk=receiver_risk,
-                jurisdiction_risk=jurisdiction_risk,
-                taint_risk=taint_risk,
-            )
+            pep_tier: str | None = acct.get("pep_tier") or acct.get("sender_pep_tier")
+            if not pep_tier and acct.get("sender_name"):
+                try:
+                    from services.screening_engine import perform_pep_search
+
+                    pep_res = await perform_pep_search(
+                        str(acct["sender_name"]),
+                        0.85,
+                        es=None,
+                        tenant_id=tenant_str,
+                    )
+                    if pep_res and pep_res.get("match_found"):
+                        pep_tier = pep_res.get("pep_tier")
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("PEP tier enrichment skipped during ingestion: %s", exc)
+
+            if deps.dynamic_scorer is compute_dynamic_risk:
+                dynamic_res = deps.dynamic_scorer(
+                    rules_triggered=triggered_rules,
+                    ml_score=ai_score,
+                    amount=amount_base_usd_flt,
+                    baseline=baseline,
+                    iforest_score=iforest_score,
+                    sender_risk=sender_risk,
+                    receiver_risk=receiver_risk,
+                    jurisdiction_risk=jurisdiction_risk,
+                    pep_tier=pep_tier,
+                    taint_risk=taint_risk,
+                )
+            else:
+                dynamic_res = deps.dynamic_scorer(
+                    rules_triggered=triggered_rules,
+                    ml_score=ai_score,
+                    amount=amount_base_usd_flt,
+                    baseline=baseline,
+                    iforest_score=iforest_score,
+                    sender_risk=sender_risk,
+                    receiver_risk=receiver_risk,
+                    jurisdiction_risk=jurisdiction_risk,
+                    taint_risk=taint_risk,
+                )
             dynamic_score = float(dynamic_res["dynamic_risk_score"])
             explainability = dict(dynamic_res["explainability"])
             top_drivers = list(dynamic_res.get("top_drivers", []))
@@ -537,7 +567,7 @@ class TransactionIngestionService:
             "fx_rate_quoted_at": fx_res.quoted_at,
             "ruleset_hash": ruleset_hash,
             "model_version": model_version,
-            "iforest_version": get_iforest_version(),
+            "iforest_version": get_iforest_version(tenant_id=tenant_str),
             "evaluated_at": evaluated_at,
         }
 

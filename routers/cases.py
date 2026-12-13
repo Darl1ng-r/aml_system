@@ -355,6 +355,14 @@ async def update_case(
         )
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.locking import enforce_resource_lock_ownership
+
+    await enforce_resource_lock_ownership(
+        resource_type="CASE",
+        resource_id=str(case_uuid),
+        current_user=current_user,
+        tenant_id=str(tenant_id),
+    )
     result = await update_case_atomic(
         case_uuid=case_uuid,
         tenant_id=str(tenant_id),
@@ -407,6 +415,14 @@ async def close_case(
         raise HTTPException(status_code=400, detail=INVALID_CASE_ID)
 
     tenant_id = enforce_tenant_data_scope(current_user)
+    from services.locking import enforce_resource_lock_ownership
+
+    await enforce_resource_lock_ownership(
+        resource_type="CASE",
+        resource_id=str(case_uuid),
+        current_user=current_user,
+        tenant_id=str(tenant_id),
+    )
 
     async def _execute_close():
         return await close_case_atomic(

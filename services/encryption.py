@@ -131,8 +131,8 @@ def _resolve_raw_key_material(*, previous: bool = False) -> str | None:
     return "dev_insecure_ephemeral_pii_master_key_do_not_use_in_production"
 
 
-def _get_encryption_key(tenant_id: str | None = None) -> bytes:
-    material = _resolve_raw_key_material(previous=False)
+def _get_encryption_key(tenant_id: str | None = None, *, raw_key: str | None = None) -> bytes:
+    material = raw_key if raw_key is not None else _resolve_raw_key_material(previous=False)
     assert material is not None
     return _derive_aes_key(material, tenant_id=tenant_id)
 
@@ -241,7 +241,7 @@ def decrypt_pii_envelope(
     if len(parts) != 3:
         raise DecryptionError("Malformed enc:v3 envelope payload.")
     provider_name, wrapped_b64, body_b64 = parts
-    allowed_kms_providers = {"local", "vault", "aws_kms", "gcp_kms"}
+    allowed_kms_providers = {"local", "vault", "vault_transit", "aws_kms", "gcp_kms"}
     if provider_name not in allowed_kms_providers:
         raise DecryptionError("Unsupported KMS provider in enc:v3 envelope payload.")
     if (

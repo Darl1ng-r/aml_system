@@ -301,6 +301,7 @@ async def _fetch_graph_postgres(tenant_id: str | None, window_hours: int | None,
                 WHERE ($1::text IS NULL OR t.tenant_id = $1::uuid)
                   AND ($2::int IS NULL OR t.timestamp >= NOW() - ($2 || ' hours')::interval)
                   AND t.status IN ('COMPLETED', 'PENDING')
+                ORDER BY t.timestamp DESC
                 LIMIT $3;
                 """,
                 str(tenant_id) if tenant_id else None,
@@ -566,95 +567,124 @@ async def compute_transitive_counterparty_taint(
     account_number: str,
     tenant_id: str | None = None,
     max_hops: int = 2,
-    decay_factor: float = 0.65
+    decay_factor: float = 0.65,
+    window_days: int = 90,
+    max_hub_degree: int = 500,
 ) -> float:
     """
     Computes upstream illicit taint propagation using temporally causal graph traversal
     (upstream transfer timestamp <= downstream transfer timestamp, cycle-free).
+    Protected against hypernode combinatorial explosion (payroll/exchange/clearing hubs
+    whose in-degree exceeds `max_hub_degree` are capped from multi-hop fan-out) and
+    bounded to a sliding `window_days` temporal horizon.
     If an account received funds from an upstream high-risk entity (risk_score >= 0.75)
     up to `max_hops` away, transitive risk propagates decaying with hop distance.
     Returns taint score clamped strictly to [0.0, 1.0].
     """
     safe_hops = max(1, min(int(max_hops), 5))
     safe_decay = min(max(float(decay_factor), 0.0), 1.0)
+    safe_window_days = max(1, min(int(window_days), 365))
+    safe_hub_cap = max(10, min(int(max_hub_degree), 5000))
+    neo4j_hit = False
     try:
         driver = await get_async_neo4j_driver()
-        # Parameterize validated integer hop depth (1..5) and enforce acyclic nodes
-        cypher_query = f"""
-        MATCH path = (origin:Account)-[t:TRANSFERS_TO*1..{safe_hops}]->(target:Account {{account_number: $acc_num}})
-        WHERE origin <> target
-          AND size(apoc.coll.toSet(nodes(path))) = size(nodes(path))
-          AND ($tenant_id IS NULL OR (
-            target.tenant_id = $tenant_id
-            AND ALL(n IN nodes(path) WHERE n.tenant_id = $tenant_id)
-            AND ALL(rel IN relationships(path) WHERE rel.tenant_id IS NULL OR rel.tenant_id = $tenant_id)
-        ))
-          AND coalesce(origin.risk_score, 0.0) >= 0.75
-        WITH path, origin.risk_score AS upstream_risk, length(path) AS hops
-        RETURN max(upstream_risk * ($decay ^ hops)) AS taint_score;
-        """
-        async with driver.session() as session:
-            result = await session.run(
-                cast(LiteralString, cypher_query),
-                acc_num=account_number,
-                tenant_id=tenant_id,
-                decay=safe_decay
-            )
-            record = await result.single()
-            if record and record["taint_score"] is not None:
-                return round(min(max(float(record["taint_score"]), 0.0), 1.0), 4)
+        if driver is not None:
+            # Parameterize validated integer hop depth (1..5), acyclic nodes, and temporal causality
+            cypher_query = f"""
+            MATCH path = (origin:Account)-[rels:TRANSFERS_TO*1..{safe_hops}]->(target:Account {{account_number: $acc_num}})
+            WHERE origin <> target
+              AND size(apoc.coll.toSet(nodes(path))) = size(nodes(path))
+              AND ALL(i IN range(0, size(rels) - 2) WHERE coalesce(rels[i].timestamp, 0) <= coalesce(rels[i + 1].timestamp, 9999999999))
+              AND ($tenant_id IS NULL OR (
+                target.tenant_id = $tenant_id
+                AND ALL(n IN nodes(path) WHERE n.tenant_id = $tenant_id)
+                AND ALL(rel IN rels WHERE rel.tenant_id IS NULL OR rel.tenant_id = $tenant_id)
+            ))
+              AND coalesce(origin.risk_score, 0.0) >= 0.75
+            WITH path, origin.risk_score AS upstream_risk, length(path) AS hops
+            RETURN max(upstream_risk * ($decay ^ hops)) AS taint_score;
+            """
+            async with driver.session() as session:
+                result = await session.run(
+                    cast(LiteralString, cypher_query),
+                    acc_num=account_number,
+                    tenant_id=tenant_id,
+                    decay=safe_decay,
+                )
+                record = await result.single()
+                neo4j_hit = True
+                if record and record["taint_score"] is not None:
+                    return round(min(max(float(record["taint_score"]), 0.0), 1.0), 4)
     except Exception as e:  # noqa: BLE001
-        logger.debug(f"Neo4j transitive taint bypassed ({e}); querying PostgreSQL 16 recursive CTE directly...")
+        logger.debug("Neo4j transitive taint bypassed (%s); querying PostgreSQL recursive CTE directly...", e)
+
+    if not neo4j_hit:
         try:
             from database.postgres import get_async_db_read_conn
             async with get_async_db_read_conn(tenant_id=tenant_id) as conn:
                 row = await conn.fetchrow(
                     """
-                    WITH RECURSIVE upstream AS (
-                        SELECT 
-                            s.id AS origin_id, 
-                            s.risk_score, 
-                            1 AS hops,
-                            t.timestamp AS hop_ts,
-                            ARRAY[target.id, s.id]::uuid[] AS visited_path
+                    WITH RECURSIVE windowed_edges AS (
+                        SELECT
+                            t.sender_account_id,
+                            t.receiver_account_id,
+                            MAX(t.timestamp) AS last_ts
                         FROM transactions t
-                        JOIN accounts target ON t.receiver_account_id = target.id
-                        JOIN accounts s ON t.sender_account_id = s.id
-                        WHERE target.account_number = $1
-                          AND s.id <> target.id
-                          AND ($2::text IS NULL OR t.tenant_id = $2::uuid)
+                        WHERE ($2::text IS NULL OR t.tenant_id = $2::uuid)
                           AND t.status IN ('COMPLETED', 'PENDING')
-                          
+                          AND t.timestamp >= NOW() - make_interval(days => $5)
+                          AND t.sender_account_id <> t.receiver_account_id
+                        GROUP BY t.sender_account_id, t.receiver_account_id
+                    ),
+                    hypernodes AS (
+                        SELECT receiver_account_id AS acc_id
+                        FROM windowed_edges
+                        GROUP BY receiver_account_id
+                        HAVING COUNT(*) > $6
+                    ),
+                    upstream AS (
+                        SELECT
+                            s.id AS origin_id,
+                            s.risk_score,
+                            1 AS hops,
+                            e.last_ts AS hop_ts,
+                            ARRAY[target.id, s.id]::uuid[] AS visited_path
+                        FROM windowed_edges e
+                        JOIN accounts target ON e.receiver_account_id = target.id
+                        JOIN accounts s ON e.sender_account_id = s.id
+                        WHERE target.account_number = $1
+                          AND ($2::text IS NULL OR target.tenant_id = $2::uuid)
+
                         UNION ALL
-                        
-                        SELECT 
-                            s.id AS origin_id, 
-                            s.risk_score, 
+
+                        SELECT
+                            s.id AS origin_id,
+                            s.risk_score,
                             u.hops + 1 AS hops,
-                            t.timestamp AS hop_ts,
+                            e.last_ts AS hop_ts,
                             u.visited_path || s.id
                         FROM upstream u
-                        JOIN transactions t ON t.receiver_account_id = u.origin_id
-                        JOIN accounts s ON t.sender_account_id = s.id
+                        JOIN windowed_edges e ON e.receiver_account_id = u.origin_id
+                        JOIN accounts s ON e.sender_account_id = s.id
                         WHERE u.hops < $4
-                          AND t.timestamp <= u.hop_ts
+                          AND e.last_ts <= u.hop_ts
+                          AND NOT (u.origin_id IN (SELECT acc_id FROM hypernodes))
                           AND NOT (s.id = ANY(u.visited_path))
-                          AND ($2::text IS NULL OR t.tenant_id = $2::uuid)
-                          AND t.status IN ('COMPLETED', 'PENDING')
                     )
-                    SELECT COALESCE(MAX(risk_score * power($3::float, hops)), 0.0) as taint_score
-                    FROM upstream
-                    WHERE risk_score >= 0.75;
+                    SELECT COALESCE(MAX(risk_score * power($3::float, hops)), 0.0) AS taint_score
+                    FROM (SELECT risk_score, hops FROM upstream WHERE risk_score >= 0.75 LIMIT 2000) capped;
                     """,
                     account_number,
                     str(tenant_id) if tenant_id else None,
                     safe_decay,
-                    safe_hops
+                    safe_hops,
+                    safe_window_days,
+                    safe_hub_cap,
                 )
                 if row and row["taint_score"] is not None:
                     return round(min(max(float(row["taint_score"]), 0.0), 1.0), 4)
         except Exception as pg_err:  # noqa: BLE001
-            logger.warning(f"PostgreSQL transitive taint fallback warning: {pg_err}")
+            logger.warning("PostgreSQL transitive taint fallback warning: %s", pg_err)
 
     return 0.0
 

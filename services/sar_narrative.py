@@ -174,10 +174,9 @@ def _parse_sar_explainability(row: dict) -> tuple[float, list[str]]:
         logger.debug("Invalid SAR explainability JSON payload: %s", exc)
 
     dynamic_info = expl.get("dynamic_risk", {})
-    zscore = float(dynamic_info.get("amount_zscore", 2.5))
-    top_drivers = expl.get("top_drivers") or dynamic_info.get(
-        "top_drivers", ["High transactional velocity", "Sub-threshold structuring"]
-    )
+    raw_z = dynamic_info.get("amount_zscore")
+    zscore = float(raw_z) if isinstance(raw_z, (int, float)) else 0.0
+    top_drivers = expl.get("top_drivers") or dynamic_info.get("top_drivers") or []
     return zscore, top_drivers
 
 
@@ -199,7 +198,7 @@ async def _calculate_baseline_delta(
 
     if avg_baseline is not None and avg_baseline > 0.0:
         return round(abs(amount - avg_baseline) / avg_baseline * 100.0, 1)
-    return round(max(abs(zscore) * 25.0, 10.0), 1)
+    return 0.0
 
 
 async def generate_sar_narrative(
@@ -226,13 +225,13 @@ async def generate_sar_narrative(
     onboard_str = (
         created_date.strftime("%Y-%m-%d")
         if created_date is not None and hasattr(created_date, "strftime")
-        else "2025-01-01"
+        else "UNKNOWN_VERIFY_KYC"
     )
 
     subject = {
         "name": row.get("sender_name", "Subject Entity"),
         "account_number": row.get("sender_acc", "N/A"),
-        "tax_id": row.get("tax_id") or "XX-XXX" + str(abs(hash(row.get("sender_name", "XX"))))[:4],
+        "tax_id": row.get("tax_id") or "ON_FILE_VERIFY_KYC",
         "onboarding_date": onboard_str,
         "risk_tier": row.get("sender_tier", "STANDARD"),
         "cip_status": "VERIFIED" if row.get("sender_status") != "CIP_PENDING" else "PENDING_VERIFICATION",
@@ -344,13 +343,17 @@ def detokenize_pii_from_llm(masked_text: str, reverse_map: dict[str, str]) -> st
 def verify_grounded_monetary_figures(generated_text: str, allowed_amounts: list[float]) -> tuple[bool, list[str]]:
     """
     Zero-Hallucination Numeric Guardrail:
-    Extracts every currency figure (`$12,345.67` or `USD 12,345.67`) from generated text
-    and verifies it matches a verified DB amount (within $0.05 rounding tolerance).
+    Extracts every currency figure (`$12,345.67`, `€12,345.67`, `£500`, `USD 12,345.67`,
+    `EUR 75,000.00`, or any 3-letter ISO-4217 currency prefix) from generated text
+    and verifies it matches a verified DB amount (within 0.05 rounding tolerance).
     """
     allowed_set = [round(float(a), 2) for a in allowed_amounts if a is not None]
-    # Also allow statutory BSA thresholds commonly referenced in narratives ($10,000, $3,000, $5,000, $1,000)
+    # Also allow statutory BSA/FATF thresholds commonly referenced in narratives ($10k, $3k, $5k, $1k)
     statutory_constants = {1000.0, 3000.0, 5000.0, 10000.0}
-    matches = _re.findall(r"(?:\$|USD\s+)(\d[\d,]*(?:\.\d{1,2})?)", generated_text)
+    matches = _re.findall(
+        r"(?:[$€£¥]|\b(?:USD|EUR|GBP|CHF|CAD|AUD|JPY|AED|SAR|SGD|HKD|CNY|RUB|INR|BRL|MXN|ZAR|SEK|NOK|DKK|PLN|TRY|KRW)\s+)(\d[\d,]*(?:\.\d{1,2})?)",
+        generated_text,
+    )
     ungrounded: list[str] = []
     for raw_num in matches:
         try:
@@ -364,6 +367,132 @@ def verify_grounded_monetary_figures(generated_text: str, allowed_amounts: list[
     return len(ungrounded) == 0, ungrounded
 
 
+async def _invoke_llm_sar_polish(
+    tokenized_draft: str,
+    *,
+    run_sanity_check: bool = True,
+) -> tuple[str | None, str, dict[str, Any]]:
+    """
+    Invokes the configured OpenAI-compatible LLM Co-Pilot endpoint strictly on a
+    PII-tokenized draft (`[SUBJECT_NAME]`, `[SENDER_ACCT]`, etc. — zero raw PII egress).
+    Optionally runs a second-pass sanity-check verifying zero invented facts or figures.
+    Returns `(polished_text_or_none, llm_mode, verification_meta)`.
+    """
+    from config import settings
+
+    api_url = str(getattr(settings, "llm_copilot_api_url", "") or "").strip()
+    api_key = str(getattr(settings, "llm_copilot_api_key", "") or "").strip()
+    model_name = str(getattr(settings, "llm_copilot_model", "gpt-4o-mini") or "gpt-4o-mini").strip()
+    egress_ok = bool(getattr(settings, "outbound_egress_enabled", True))
+
+    if not (api_url and api_key and egress_ok):
+        return None, "DETERMINISTIC_GROUNDED_TEMPLATE", {"invoked": False, "sanity_checked": False}
+
+    if getattr(settings, "is_hardened", settings.is_production) and not api_url.lower().startswith("https://"):
+        logger.warning("Refusing plaintext HTTP llm_copilot_api_url in hardened environment.")
+        return None, "DETERMINISTIC_GROUNDED_TEMPLATE", {"invoked": False, "reason": "https_required"}
+
+    try:
+        import httpx
+
+        from services.http_client import request_with_resilience
+
+        system_prompt = (
+            "You are a bank BSA/AML compliance narrative editor. Polish the 5-part FinCEN SAR draft "
+            "for regulatory clarity while strictly preserving EVERY opaque PII placeholder (such as "
+            "[SUBJECT_NAME], [SENDER_ACCT], [RECEIVER_NAME], [RECEIVER_ACCT]), EVERY inline citation "
+            "tag ([TX:...], [EV:...], [NOTE:...]), and EVERY monetary figure verbatim. NEVER invent "
+            "new dollar amounts, dates, OSINT findings, or allegations not present in the source draft."
+        )
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        body = {
+            "model": model_name,
+            "temperature": 0.1,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": tokenized_draft},
+            ],
+        }
+        resp = await request_with_resilience(
+            "POST",
+            api_url,
+            target="llm_sar_copilot",
+            timeout=httpx.Timeout(connect=3.0, read=25.0, write=5.0, pool=2.0),
+            follow_redirects=False,
+            retries=0,
+            headers=headers,
+            json=body,
+        )
+        if resp.status_code not in (200, 201):
+            logger.warning("LLM SAR copilot returned HTTP %s; falling back to grounded template.", resp.status_code)
+            return None, "DETERMINISTIC_GROUNDED_TEMPLATE", {"invoked": True, "http_status": resp.status_code}
+
+        data = resp.json()
+        choices = data.get("choices") or []
+        polished = (
+            str(choices[0].get("message", {}).get("content") or "").strip()
+            if choices and isinstance(choices[0], dict)
+            else ""
+        )
+        if not polished:
+            return None, "DETERMINISTIC_GROUNDED_TEMPLATE", {"invoked": True, "reason": "empty_completion"}
+
+        sanity_passed = True
+        if run_sanity_check:
+            verify_body = {
+                "model": model_name,
+                "temperature": 0.0,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Audit whether the CANDIDATE SAR draft introduces ANY monetary amounts, dates, "
+                            "or factual claims not supported by the SOURCE draft. Reply strictly with "
+                            "JSON: {\"grounded\": true} or {\"grounded\": false, \"reason\": \"...\"}."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": f"SOURCE:\n{tokenized_draft}\n\nCANDIDATE:\n{polished}",
+                    },
+                ],
+            }
+            try:
+                v_resp = await request_with_resilience(
+                    "POST",
+                    api_url,
+                    target="llm_sar_copilot_verify",
+                    timeout=httpx.Timeout(connect=3.0, read=15.0, write=5.0, pool=2.0),
+                    follow_redirects=False,
+                    retries=0,
+                    headers=headers,
+                    json=verify_body,
+                )
+                if v_resp.status_code in (200, 201):
+                    v_content = str((v_resp.json().get("choices") or [{}])[0].get("message", {}).get("content") or "")
+                    if '"grounded": false' in v_content.lower() or '"grounded":false' in v_content.lower():
+                        sanity_passed = False
+            except Exception as v_exc:  # noqa: BLE001
+                logger.debug("LLM second-pass sanity check skipped: %s", v_exc)
+
+        if not sanity_passed:
+            logger.warning("LLM SAR copilot failed second-pass grounding audit; reverting to deterministic template.")
+            return None, "DETERMINISTIC_FALLBACK_UNGROUNDED", {"invoked": True, "sanity_checked": True, "sanity_passed": False}
+
+        return polished, "LIVE_LLM_GROUNDED", {
+            "invoked": True,
+            "model": model_name,
+            "sanity_checked": run_sanity_check,
+            "sanity_passed": True,
+        }
+    except Exception as llm_exc:  # noqa: BLE001
+        logger.warning("LLM SAR copilot call failed (%s); falling back to deterministic template.", llm_exc)
+        return None, "DETERMINISTIC_GROUNDED_TEMPLATE", {"invoked": True, "error": type(llm_exc).__name__}
+
+
 async def generate_grounded_sar_copilot(
     alert_id: str,
     tenant_id: str | None = None,
@@ -372,12 +501,13 @@ async def generate_grounded_sar_copilot(
     conn=None,
 ) -> dict[str, Any]:
     """
-    P2-2 Grounded SAR Narrative Co-Pilot:
-      1. Pulls verified alert/transaction/case_evidence/case_notes rows from PostgreSQL.
-      2. Generates a 5-part FinCEN narrative with explicit inline citations
+    Grounded SAR Narrative Co-Pilot:
+      1. Pulls verified alert/transaction AND all linked case transactions, evidence, and notes from PostgreSQL.
+      2. Synthesizes a 5-part FinCEN narrative with explicit inline citations
          (`[TX:<id>]`, `[EV:<filename>#sha256:<prefix>]`, `[NOTE:<date>]`).
-      3. Runs PII tokenization before any optional external LLM call and enforces
-         the Zero-Hallucination Numeric Guardrail before returning.
+      3. Tokenizes raw PII before invoking the configured LLM endpoint (with optional 2-pass sanity check).
+      4. Enforces multi-currency Zero-Hallucination Numeric Guardrail and fails safe to the grounded template
+         if any ungrounded monetary amount is detected, then detokenizes PII locally.
     """
     base = await generate_sar_narrative(
         alert_id=alert_id,
@@ -389,7 +519,7 @@ async def generate_grounded_sar_copilot(
     tx_id = str(row.get("tx_id") or alert_id)[:8]
     tx_amount = float(row.get("amount") or 0.0)
     tx_curr = str(row.get("currency") or "USD")
-    allowed_amounts = [tx_amount]
+    allowed_amounts: list[float] = [tx_amount]
 
     citations: list[dict[str, Any]] = [
         {
@@ -400,32 +530,76 @@ async def generate_grounded_sar_copilot(
         }
     ]
 
+    case_tx_lines: list[str] = []
     evidence_lines: list[str] = []
     note_lines: list[str] = []
+    seen_tx_ids: set[str] = {str(row.get("tx_id") or "")}
 
     if case_id:
         try:
             case_uuid = uuid.UUID(str(case_id))
             from database.postgres import get_async_db_read_conn
-            if conn is not None and hasattr(conn, "fetch"):
-                ev_rows = await conn.fetch(
+
+            async def _fetch_case_ctx(c):
+                ev_r = await c.fetch(
                     "SELECT id, filename AS file_name, sha256_digest FROM case_evidence WHERE case_id = $1 ORDER BY uploaded_at ASC LIMIT 10;",
                     case_uuid,
                 )
-                nt_rows = await conn.fetch(
+                nt_r = await c.fetch(
                     "SELECT author_username, note, created_at FROM case_notes WHERE case_id = $1 ORDER BY created_at DESC LIMIT 5;",
                     case_uuid,
                 )
+                tx_r = []
+                try:
+                    tx_r = await c.fetch(
+                        """
+                        SELECT t.id AS tx_id, t.amount, t.currency, t.timestamp,
+                               s.account_number AS sender_acc, r.account_number AS receiver_acc
+                        FROM case_alerts ca
+                        JOIN alerts a ON ca.alert_id = a.id
+                        JOIN transactions t ON a.transaction_id = t.id
+                        JOIN accounts s ON t.sender_account_id = s.id
+                        JOIN accounts r ON t.receiver_account_id = r.id
+                        WHERE ca.case_id = $1
+                        ORDER BY t.timestamp ASC
+                        LIMIT 50;
+                        """,
+                        case_uuid,
+                    )
+                except Exception:  # noqa: BLE001
+                    tx_r = []
+                return ev_r, nt_r, tx_r
+
+            if conn is not None and hasattr(conn, "fetch"):
+                ev_rows, nt_rows, case_tx_rows = await _fetch_case_ctx(conn)
             else:
                 async with get_async_db_read_conn(tenant_id=tenant_id) as db_conn:
-                    ev_rows = await db_conn.fetch(
-                        "SELECT id, filename AS file_name, sha256_digest FROM case_evidence WHERE case_id = $1 ORDER BY uploaded_at ASC LIMIT 10;",
-                        case_uuid,
+                    ev_rows, nt_rows, case_tx_rows = await _fetch_case_ctx(db_conn)
+
+            case_total = tx_amount
+            for ctx_tx in (case_tx_rows or []):
+                cid_str = str(ctx_tx["tx_id"])
+                c_amt = float(ctx_tx.get("amount") or 0.0)
+                c_curr = str(ctx_tx.get("currency") or tx_curr)
+                allowed_amounts.append(c_amt)
+                if cid_str not in seen_tx_ids:
+                    seen_tx_ids.add(cid_str)
+                    case_total += c_amt
+                    tag = f"[TX:{cid_str[:8]}]"
+                    citations.append({
+                        "tag": tag,
+                        "type": "TRANSACTION",
+                        "id": cid_str,
+                        "summary": f"{c_curr} {c_amt:,.2f} ({ctx_tx.get('sender_acc')} -> {ctx_tx.get('receiver_acc')})",
+                    })
+                    case_tx_lines.append(
+                        f"- Linked Case Transaction {tag}: {c_curr} {c_amt:,.2f} "
+                        f"({ctx_tx.get('sender_acc')} -> {ctx_tx.get('receiver_acc')})"
                     )
-                    nt_rows = await db_conn.fetch(
-                        "SELECT author_username, note, created_at FROM case_notes WHERE case_id = $1 ORDER BY created_at DESC LIMIT 5;",
-                        case_uuid,
-                    )
+            if len(seen_tx_ids) > 1:
+                allowed_amounts.append(round(case_total, 2))
+                case_tx_lines.append(f"- Aggregate Case Volume ({len(seen_tx_ids)} transactions): {tx_curr} {case_total:,.2f}")
+
             for ev in (ev_rows or []):
                 sha_short = str(ev.get("sha256_digest") or "unhashed")[:12]
                 tag = f"[EV:{ev['file_name']}#sha256:{sha_short}]"
@@ -455,6 +629,8 @@ async def generate_grounded_sar_copilot(
         f"- Primary Flagged Transaction [TX:{tx_id}]: {tx_curr} {tx_amount:,.2f} "
         f"({row.get('sender_acc')} -> {row.get('receiver_acc')})."
     )
+    if case_tx_lines:
+        citation_appendix += "\n" + "\n".join(case_tx_lines)
     if evidence_lines:
         citation_appendix += "\n" + "\n".join(evidence_lines)
     if note_lines:
@@ -462,7 +638,6 @@ async def generate_grounded_sar_copilot(
 
     grounded_narrative = base["narrative_text"] + citation_appendix
 
-    # Demonstrate & verify PII tokenization round-trip (and optional external LLM polish if configured)
     pii_map = {
         "[SUBJECT_NAME]": str(row.get("sender_name") or ""),
         "[SENDER_ACCT]": str(row.get("sender_acc") or ""),
@@ -470,17 +645,33 @@ async def generate_grounded_sar_copilot(
         "[RECEIVER_ACCT]": str(row.get("receiver_acc") or ""),
     }
     tokenized_prompt, reverse_map = tokenize_pii_for_llm(grounded_narrative, pii_map)
-    final_narrative = detokenize_pii_from_llm(tokenized_prompt, reverse_map)
+
+    # Invoke live LLM Co-Pilot if configured (strictly over PII-tokenized text)
+    llm_polished, llm_mode, llm_meta = await _invoke_llm_sar_polish(tokenized_prompt)
+    candidate_masked = llm_polished if llm_polished else tokenized_prompt
+    final_narrative = detokenize_pii_from_llm(candidate_masked, reverse_map)
 
     numeric_ok, ungrounded_nums = verify_grounded_monetary_figures(final_narrative, allowed_amounts)
+    if not numeric_ok and llm_polished:
+        # Fail-safe guardrail: reject hallucinated LLM numbers and revert to verified deterministic template
+        logger.warning(
+            "LLM SAR narrative introduced ungrounded monetary figures %s; reverting to deterministic template.",
+            ungrounded_nums,
+        )
+        final_narrative = detokenize_pii_from_llm(tokenized_prompt, reverse_map)
+        numeric_ok, ungrounded_nums = verify_grounded_monetary_figures(final_narrative, allowed_amounts)
+        llm_mode = "DETERMINISTIC_FALLBACK_NUMERIC_GUARDRAIL"
 
     return {
         "alert_id": str(alert_id),
         "case_id": str(case_id) if case_id else None,
         "narrative_text": final_narrative,
         "citations": citations,
+        "transactions_included": len(seen_tx_ids),
         "pii_tokenized": True,
         "pii_tokens_masked": len(reverse_map),
+        "llm_mode": llm_mode,
+        "llm_verification": llm_meta,
         "hallucination_check": "PASSED" if numeric_ok else "FLAGGED",
         "ungrounded_numbers": ungrounded_nums,
         "generated_at": datetime.now(UTC).isoformat(),

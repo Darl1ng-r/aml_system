@@ -113,7 +113,7 @@ async def run_sla_escalation_sweep(
     sar_escalations = 0
     created_ids: list[str] = []
 
-    # 1. Breached Open Alert SLAs (CRITICAL > 24h, HIGH > 72h)
+    # 1. Breached Open Alert SLAs (CRITICAL > 24h, HIGH > 72h, MEDIUM > 168h)
     breached_alerts = await conn.fetch(
         """
         SELECT id, rule_name, threat_level, status, created_at
@@ -122,6 +122,7 @@ async def run_sla_escalation_sweep(
           AND (
               (threat_level = 'CRITICAL' AND created_at < NOW() - INTERVAL '24 hours')
               OR (threat_level = 'HIGH' AND created_at < NOW() - INTERVAL '72 hours')
+              OR (threat_level = 'MEDIUM' AND created_at < NOW() - INTERVAL '168 hours')
           )
         ORDER BY created_at ASC
         LIMIT 50;
@@ -226,6 +227,64 @@ async def run_sla_escalation_sweep(
                 },
             )
 
+    # 3. Breached Open Case SLAs (honoring RFI `sla_paused_at` and `sla_paused_seconds`)
+    case_escalations = 0
+    active_case_breaches = 0
+    try:
+        breached_cases = await conn.fetch(
+            """
+            SELECT id, title, priority, status, created_at,
+                   COALESCE(sla_paused_seconds, 0) AS sla_paused_seconds
+            FROM cases
+            WHERE status IN ('OPEN', 'IN_INVESTIGATION', 'ESCALATED', 'PENDING_MLRO')
+              AND sla_paused_at IS NULL
+              AND (
+                  (priority = 'CRITICAL' AND EXTRACT(EPOCH FROM (NOW() - created_at)) - COALESCE(sla_paused_seconds, 0) > 24 * 3600)
+                  OR (priority = 'HIGH' AND EXTRACT(EPOCH FROM (NOW() - created_at)) - COALESCE(sla_paused_seconds, 0) > 72 * 3600)
+                  OR (priority = 'MEDIUM' AND EXTRACT(EPOCH FROM (NOW() - created_at)) - COALESCE(sla_paused_seconds, 0) > 168 * 3600)
+              )
+            ORDER BY created_at ASC
+            LIMIT 50;
+            """
+        )
+        active_case_breaches = len(breached_cases or [])
+        for c in (breached_cases or []):
+            cid = str(c["id"])
+            prio = c["priority"] or "HIGH"
+            nid = await create_notification(
+                conn=conn,
+                tenant_id=tenant_uuid,
+                category="CASE_SLA_BREACH",
+                severity="CRITICAL" if prio == "CRITICAL" else "WARNING",
+                recipient_role="MLRO",
+                title=f"Case SLA Breach: {prio} Case ({str(c.get('title') or cid[:8])[:60]})",
+                body=(
+                    f"Case {cid[:8]} exceeded its active {SLA_HOURS_BY_THREAT.get(prio, 72)}h SLA window "
+                    f"(excluding {int(c.get('sla_paused_seconds') or 0)}s paused for customer RFI)."
+                ),
+                link_url=f"/compliance-ops?case_id={cid}",
+                resource_type="CASE",
+                resource_id=cid,
+            )
+            if nid:
+                case_escalations += 1
+                created_ids.append(nid)
+                await enqueue_webhook_event_tx(
+                    conn=conn,
+                    tenant_id=str(tenant_uuid),
+                    event_type="SLA_ESCALATION",
+                    aggregate_id=cid,
+                    payload={
+                        "category": "CASE_SLA_BREACH",
+                        "case_id": cid,
+                        "priority": prio,
+                        "status": c["status"],
+                        "sla_paused_seconds": int(c.get("sla_paused_seconds") or 0),
+                    },
+                )
+    except Exception as case_sla_exc:  # noqa: BLE001
+        logger.debug("Case SLA sweep skipped (table/columns unavailable): %s", case_sla_exc)
+
     active_alert_breaches = len(breached_alerts or [])
     active_sar_urgent = len(urgent_sars or [])
     try:
@@ -237,18 +296,23 @@ async def run_sla_escalation_sweep(
 
         set_sla_active_breaches("alert_triage", active_alert_breaches)
         set_sla_active_breaches("sar_deadline", active_sar_urgent)
+        set_sla_active_breaches("case_investigation", active_case_breaches)
         if min_sar_days_remaining is not None:
             set_sar_deadline_days_remaining_min(float(min_sar_days_remaining))
         if alert_escalations > 0:
             record_sla_breach("alert_triage", "ESCALATED", count=alert_escalations)
+        if case_escalations > 0:
+            record_sla_breach("case_investigation", "ESCALATED", count=case_escalations)
     except Exception as metric_exc:  # noqa: BLE001
         logger.debug("SLA gauge update skipped: %s", metric_exc)
 
     summary = {
         "checked_at": now_utc.isoformat(),
         "alert_sla_escalations": alert_escalations,
+        "case_sla_escalations": case_escalations,
         "sar_deadline_escalations": sar_escalations,
         "active_alert_breaches": active_alert_breaches,
+        "active_case_breaches": active_case_breaches,
         "active_urgent_sars": active_sar_urgent,
         "min_sar_days_remaining": min_sar_days_remaining,
         "total_notifications_created": len(created_ids),

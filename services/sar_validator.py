@@ -192,47 +192,73 @@ def _validate_goaml_structure(root: ET.Element) -> list[str]:
     return errors
 
 
-def _try_optional_xsd_validation(xml_str: str, fiu_format: str) -> list[str]:
-    """Runs full xmlschema XSD validation if xmlschema is installed and XSD file exists."""
-    xsd_dir = os.getenv("REGULATORY_XSD_DIR", "")
+def _try_optional_xsd_validation(xml_str: str, fiu_format: str) -> tuple[bool, list[str], str | None]:
+    """
+    Runs full `xmlschema.XMLSchema` validation if `xmlschema` is installed and the XSD
+    file exists in `REGULATORY_XSD_DIR`. Returns `(xsd_checked, errors, xsd_file)` so
+    callers never falsely claim `xsd_validated=True` when only structural checks ran.
+    """
+    xsd_dir = os.getenv("REGULATORY_XSD_DIR", "").strip()
     if not xsd_dir:
-        return []
+        return False, [], None
     xsd_file = "BSABatch.xsd" if "FINCEN" in fiu_format.upper() else "goAML_5.0.xsd"
     xsd_path = os.path.join(xsd_dir, xsd_file)
     if not os.path.exists(xsd_path):
-        return []
+        return False, [], None
     try:
         import xmlschema  # type: ignore
+
         schema = xmlschema.XMLSchema(xsd_path)
         if not schema.is_valid(xml_str):
-            return [str(err) for err in schema.iter_errors(xml_str)][:10]
+            return True, [str(err) for err in schema.iter_errors(xml_str)][:10], xsd_file
+        return True, [], xsd_file
     except ImportError:
-        pass
+        return False, [], None
     except Exception as exc:  # noqa: BLE001
-        return [f"XSD validation error: {exc}"]
-    return []
+        return True, [f"XSD validation error: {exc}"], xsd_file
 
 
-def validate_regulatory_xml(xml_str: str, fiu_format: str | None = None) -> tuple[bool, list[str]]:
+def validate_regulatory_xml_detailed(
+    xml_str: str, fiu_format: str | None = None
+) -> dict[str, object]:
     """
-    Validates a FinCEN SAR or UNODC goAML 5.0 XML document.
-    Returns: (is_valid: bool, errors: list[str])
+    Validates a FinCEN SAR/CTR or UNODC goAML 5.0 XML document and reports
+    truthfully whether full XSD schema validation ran vs. structural validation only.
     """
     if not xml_str or not isinstance(xml_str, str) or not xml_str.strip():
-        return False, ["XML payload is empty."]
+        return {
+            "valid": False,
+            "structural_valid": False,
+            "xsd_schema_checked": False,
+            "xsd_file": None,
+            "errors": ["XML payload is empty."],
+        }
 
     # Security: Block XXE / DTD entity expansion attacks
     if _XXE_FORBIDDEN_RE.search(xml_str):
-        return False, ["Security violation: XML DOCTYPE / ENTITY declarations (XXE) are strictly forbidden."]
+        return {
+            "valid": False,
+            "structural_valid": False,
+            "xsd_schema_checked": False,
+            "xsd_file": None,
+            "errors": ["Security violation: XML DOCTYPE / ENTITY declarations (XXE) are strictly forbidden."],
+        }
 
     try:
         try:
             from defusedxml import ElementTree as _SafeET  # type: ignore
+
             root = _SafeET.fromstring(xml_str)
         except ImportError:
             root = ET.fromstring(xml_str)  # nosec B314  # DTD/ENTITY declarations rejected above
     except ET.ParseError as exc:
-        return False, [f"Malformed XML syntax: {exc}"]
+        return {
+            "valid": False,
+            "structural_valid": False,
+            "xsd_schema_checked": False,
+            "xsd_file": None,
+            "errors": [f"Malformed XML syntax: {exc}"],
+        }
 
     root_name = _strip_ns(root.tag)
     resolved_format = (fiu_format or ("GOAML_5" if root_name == "report" else "FINCEN_BSABATCH")).upper()
@@ -242,10 +268,29 @@ def validate_regulatory_xml(xml_str: str, fiu_format: str | None = None) -> tupl
     else:
         errors = _validate_fincen_structure(root)
 
-    if not errors:
-        errors.extend(_try_optional_xsd_validation(xml_str, resolved_format))
+    structural_valid = len(errors) == 0
+    xsd_checked = False
+    xsd_file: str | None = None
+    if structural_valid:
+        xsd_checked, xsd_errors, xsd_file = _try_optional_xsd_validation(xml_str, resolved_format)
+        errors.extend(xsd_errors)
 
-    return len(errors) == 0, errors
+    return {
+        "valid": len(errors) == 0,
+        "structural_valid": structural_valid,
+        "xsd_schema_checked": xsd_checked,
+        "xsd_file": xsd_file,
+        "errors": errors,
+    }
+
+
+def validate_regulatory_xml(xml_str: str, fiu_format: str | None = None) -> tuple[bool, list[str]]:
+    """
+    Validates a FinCEN SAR or UNODC goAML 5.0 XML document.
+    Returns: (is_valid: bool, errors: list[str])
+    """
+    detail = validate_regulatory_xml_detailed(xml_str, fiu_format=fiu_format)
+    return bool(detail["valid"]), list(detail["errors"])  # type: ignore[arg-type]
 
 
 async def validate_sar_xml_async(
@@ -256,3 +301,13 @@ async def validate_sar_xml_async(
     from services.compute_executor import run_analytics_compute
 
     return await run_analytics_compute(validate_regulatory_xml, xml_payload, fiu_format, timeout=5.0)
+
+
+async def validate_sar_xml_detailed_async(
+    xml_payload: str,
+    fiu_format: str | None = None,
+) -> dict[str, object]:
+    """Non-blocking detailed XML/XSD validator distinguishing structural vs. XSD checks."""
+    from services.compute_executor import run_analytics_compute
+
+    return await run_analytics_compute(validate_regulatory_xml_detailed, xml_payload, fiu_format, timeout=5.0)

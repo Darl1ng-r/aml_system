@@ -95,6 +95,18 @@ class STRBatchEngine:
         xml_bytes = ET.tostring(root, encoding="utf-8")
         return xml_bytes.decode("utf-8")
 
+    @staticmethod
+    def construct_bsa_efiling_xml(batch_id: str, alerts: list[dict[str, Any]]) -> str:
+        """Compiles SAR alerts into an official FinCEN BSA `EFilingBatchXML` (`FormTypeCode="SARX"`)."""
+        from services.fincen_efiling import fincen_client
+        from services.regulatory_xml import generate_fincen_sarx_batch_xml
+
+        return generate_fincen_sarx_batch_xml(
+            batch_id=batch_id,
+            alerts=alerts,
+            transmitter_tin=str(getattr(fincen_client, "tin", "") or "UNCONFIGURED"),
+        )
+
     async def generate_batch(self, tenant_id: str) -> dict[str, Any]:
         """
         Queries all un-batched CLOSED_SAR alerts using `FOR UPDATE OF a SKIP LOCKED` (T-05)

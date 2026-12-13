@@ -112,11 +112,21 @@ def _recovery_hmac_keys() -> list[tuple[str, bytes]]:
     """
     keys: list[tuple[str, bytes]] = []
     try:
+        import os
+
         from config import settings
         from services.encryption import _get_encryption_key
 
-        primary_raw = (getattr(settings, "pii_encryption_key", "") or "").strip()
-        prev_raw = (getattr(settings, "pii_encryption_key_previous", "") or "").strip()
+        primary_raw = (
+            getattr(settings, "pii_encryption_key", "")
+            or os.getenv("PII_ENCRYPTION_KEY", "")
+            or ""
+        ).strip()
+        prev_raw = (
+            getattr(settings, "pii_encryption_key_previous", "")
+            or os.getenv("PII_ENCRYPTION_KEY_PREVIOUS", "")
+            or ""
+        ).strip()
         if primary_raw:
             keys.append(("hmac_v2", _derive_recovery_key_from_raw(primary_raw)))
         if prev_raw:
@@ -169,6 +179,22 @@ def generate_recovery_codes(count: int = 8) -> tuple[list[str], list[str]]:
         hashed_codes.append(_hash_recovery_code_hmac(code))
 
     return plaintext_codes, hashed_codes
+
+
+def is_mfa_required_for_role(role: str | None) -> bool:
+    """
+    Returns True if `settings.mfa_enforced_roles` mandates TOTP MFA enrollment for `role`.
+    Accepts comma-separated role names (case-insensitive, e.g. 'SUPER_ADMIN,ADMIN,MLRO').
+    """
+    if not role:
+        return False
+    from config import settings
+
+    raw = (getattr(settings, "mfa_enforced_roles", "") or "").strip()
+    if not raw:
+        return False
+    enforced = {r.strip().upper() for r in raw.split(",") if r.strip()}
+    return str(role).strip().upper() in enforced
 
 
 def verify_and_consume_recovery_code(entered_code: str, stored_hashes: list[str]) -> tuple[bool, list[str]]:

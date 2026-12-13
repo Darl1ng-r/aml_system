@@ -194,7 +194,7 @@ class VaultTransitKMSProvider:
         if getattr(settings, "is_hardened", settings.is_production) and not self.vault_addr.lower().startswith("https://"):
             raise KMSError("Plaintext Vault Transit URL is forbidden in hardened environments.")
 
-        from services.tls import get_ssl_context
+        from services.tls_manager import get_ssl_context
 
         ssl_ctx = get_ssl_context()
         url = f"{self.vault_addr}/v1/{self.mount}/{path.lstrip('/')}"
@@ -315,7 +315,7 @@ def get_kms_provider(provider_name: str | None = None) -> KMSProvider:
     ).strip().lower()
     key_id = str(os.getenv("KMS_KEY_ID") or getattr(settings, "kms_key_id", "aml-pii") or "aml-pii")
 
-    if chosen == "vault_transit":
+    if chosen in ("vault_transit", "vault"):
         return VaultTransitKMSProvider(default_key_id=key_id)
     if chosen == "aws_kms":
         region = os.getenv("EVIDENCE_S3_REGION") or getattr(settings, "evidence_s3_region", "us-east-1")

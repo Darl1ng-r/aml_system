@@ -55,6 +55,7 @@ from routers import (
     transactions,
     watchlist,
     webhooks,
+    workflow_ops,
 )
 from services.csrf import CSRFProtectionMiddleware
 from services.trusted_proxy import TrustedProxyMiddleware
@@ -697,6 +698,7 @@ app.include_router(jobs.router)
 app.include_router(api_keys.router)
 app.include_router(enterprise.router)
 app.include_router(architecture.router)
+app.include_router(workflow_ops.router)
 
 # Mount static files directory for dashboard styling and frontend client logic
 _ASSET_MANIFEST_PATH = "static/dist/asset-manifest.json"

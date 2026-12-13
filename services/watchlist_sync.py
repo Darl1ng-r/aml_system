@@ -178,13 +178,33 @@ def _parse_ofac_entry(entry, now_iso: str) -> dict[str, Any] | None:
     full_name = f"{first_name} {last_name}".strip() if first_name else last_name.strip()
     if not full_name:
         return None
-    rec = {
+
+    programs = [
+        p.text.strip()
+        for p in entry.findall(".//{*}programList/{*}program")
+        if p.text and p.text.strip()
+    ]
+    program_str = ", ".join(programs)[:100] if programs else (remarks[:100] if remarks else "OFAC-SDN")
+
+    aliases: list[str] = []
+    seen_aliases: set[str] = {full_name.lower()}
+    for aka in entry.findall(".//{*}akaList/{*}aka"):
+        a_first = (aka.findtext(".//{*}firstName") or "").strip()
+        a_last = (aka.findtext(".//{*}lastName") or "").strip()
+        a_full = f"{a_first} {a_last}".strip() if a_first else a_last
+        if a_full and a_full.lower() not in seen_aliases:
+            seen_aliases.add(a_full.lower())
+            aliases.append(a_full)
+
+    rec: dict[str, Any] = {
         "name": full_name,
         "source_list": OFAC_SDN_LIST_NAME,
         "entity_type": sdn_type,
-        "program": remarks[:100] if remarks else "OFAC-SDN",
-        "indexed_at": now_iso
+        "program": program_str,
+        "indexed_at": now_iso,
     }
+    if aliases:
+        rec["aliases"] = aliases
     if uid:
         rec["uid"] = uid
     if title:
@@ -208,17 +228,27 @@ def _parse_un_individual(ind, now_iso: str) -> dict[str, Any] | None:
     first_name = ind.findtext("FIRST_NAME") or ""
     second_name = ind.findtext("SECOND_NAME") or ""
     third_name = ind.findtext("THIRD_NAME") or ""
-    full_name = " ".join(filter(None, [first_name, second_name, third_name])).strip()
+    fourth_name = ind.findtext("FOURTH_NAME") or ""
+    full_name = " ".join(filter(None, [first_name, second_name, third_name, fourth_name])).strip()
     program = ind.findtext("UN_LIST_TYPE") or "UN-CONSOLIDATED"
     if not full_name:
         return None
-    rec = {
+    aliases: list[str] = []
+    seen: set[str] = {full_name.lower()}
+    for alias_el in ind.findall(".//INDIVIDUAL_ALIAS/ALIAS_NAME"):
+        a_text = (alias_el.text or "").strip()
+        if a_text and a_text.lower() not in seen:
+            seen.add(a_text.lower())
+            aliases.append(a_text)
+    rec: dict[str, Any] = {
         "name": full_name,
         "source_list": UN_SANCTIONS_LIST_NAME,
         "entity_type": "Individual",
         "program": program,
-        "indexed_at": now_iso
+        "indexed_at": now_iso,
     }
+    if aliases:
+        rec["aliases"] = aliases
     if dataid:
         rec["uid"] = f"UN-IND-{dataid}"
     return rec
@@ -230,13 +260,23 @@ def _parse_un_entity(ent, now_iso: str) -> dict[str, Any] | None:
     program = ent.findtext("UN_LIST_TYPE") or "UN-CONSOLIDATED"
     if not first_name:
         return None
-    rec = {
-        "name": first_name.strip(),
+    clean_name = first_name.strip()
+    aliases: list[str] = []
+    seen: set[str] = {clean_name.lower()}
+    for alias_el in ent.findall(".//ENTITY_ALIAS/ALIAS_NAME"):
+        a_text = (alias_el.text or "").strip()
+        if a_text and a_text.lower() not in seen:
+            seen.add(a_text.lower())
+            aliases.append(a_text)
+    rec: dict[str, Any] = {
+        "name": clean_name,
         "source_list": UN_SANCTIONS_LIST_NAME,
         "entity_type": "Entity",
         "program": program,
-        "indexed_at": now_iso
+        "indexed_at": now_iso,
     }
+    if aliases:
+        rec["aliases"] = aliases
     if dataid:
         rec["uid"] = f"UN-ENT-{dataid}"
     return rec
@@ -259,19 +299,29 @@ def _parse_un_xml(content: bytes) -> list[dict[str, Any]]:
 
 def _parse_eu_entry(entity, now_iso: str) -> dict[str, Any] | None:
     logical_id = entity.get("logicalId") or ""
-    name_node = entity.find(".//{*}nameAlias")
-    name = name_node.get("wholeName") if name_node is not None else ""
+    name_nodes = entity.findall(".//{*}nameAlias")
+    whole_names: list[str] = []
+    seen_names: set[str] = set()
+    for node in name_nodes:
+        wn = (node.get("wholeName") or "").strip()
+        if wn and wn.lower() not in seen_names:
+            seen_names.add(wn.lower())
+            whole_names.append(wn)
+    if not whole_names:
+        return None
+    name = whole_names[0]
+    aliases = whole_names[1:]
     type_node = entity.find(".//{*}subjectType")
     entity_type = type_node.get("code") if type_node is not None else "Individual"
-    if not name:
-        return None
-    rec = {
-        "name": name.strip(),
+    rec: dict[str, Any] = {
+        "name": name,
         "source_list": EU_SANCTIONS_LIST_NAME,
         "entity_type": entity_type.capitalize(),
         "program": "EU-ASSET-FREEZE",
-        "indexed_at": now_iso
+        "indexed_at": now_iso,
     }
+    if aliases:
+        rec["aliases"] = aliases
     if logical_id:
         rec["uid"] = f"EU-{logical_id}"
     return rec
@@ -395,8 +445,15 @@ class WatchlistSyncEngine:
         ]
 
     async def fetch_worldcheck_feed(self) -> list[dict[str, Any]]:
-        """Simulates Refinitiv World-Check Gateway API integration with HMAC authentication."""
+        """Refinitiv World-Check commercial connector seam (returns demo fixtures only in dev/test)."""
         await asyncio.sleep(0)
+        if getattr(settings, "is_hardened", settings.is_production) and not (
+            self._worldcheck_api_key and self._worldcheck_api_secret
+        ):
+            logger.warning(
+                "World-Check API credentials not configured in hardened environment; skipping commercial demo stub."
+            )
+            return []
         logger.info("Syncing Refinitiv World-Check PEP & Sanctions Gateway...")
         return [
             {"name": "Ivan Petrov", "source_list": "Refinitiv World-Check PEP", "pep_tier": "TIER_2_GOVERNMENT_MINISTER", "position": "Minister of Energy", "country": "RU"},
@@ -405,8 +462,13 @@ class WatchlistSyncEngine:
         ]
 
     async def fetch_dowjones_feed(self) -> list[dict[str, Any]]:
-        """Simulates Dow Jones Risk & Compliance Watchlist Feed API integration."""
+        """Dow Jones Risk & Compliance commercial connector seam (returns demo fixtures only in dev/test)."""
         await asyncio.sleep(0)
+        if getattr(settings, "is_hardened", settings.is_production) and not self._dowjones_api_key:
+            logger.warning(
+                "Dow Jones API key not configured in hardened environment; skipping commercial demo stub."
+            )
+            return []
         logger.info("Syncing Dow Jones Risk & Compliance Watchlist API...")
         return [
             {"name": "Smirnow Global Investments", "source_list": "Dow Jones Risk & Compliance", "entity_type": "Entity", "country": "CH"},
@@ -415,11 +477,15 @@ class WatchlistSyncEngine:
 
     async def ensure_indices_and_seed(self, es=None) -> dict[str, Any]:
         """
-        Guarantees that `sanctions_list` and `pep_list` indices exist in Elasticsearch
-        with phonetic and keyword mappings, and automatically triggers initial sync if empty.
+        Guarantees that `sanctions_list` and `pep_list` indices exist in Elasticsearch (when enabled)
+        and triggers initial watchlist sync into PostgreSQL `sanctions_entries` + optional ES.
         """
         if es is None:
             es = await get_async_elasticsearch_client()
+
+        if es is None:
+            logger.info("Elasticsearch disabled; executing PostgreSQL-native sanctions watchlist seeding...")
+            return await self.sync_all_watchlists()
 
         index_settings = {
             "mappings": {
@@ -430,6 +496,7 @@ class WatchlistSyncEngine:
                             "keyword": {"type": "keyword"}
                         }
                     },
+                    "aliases": {"type": "text"},
                     "source_list": {"type": "keyword"},
                     "entity_type": {"type": "keyword"},
                     "program": {"type": "keyword"},
@@ -466,38 +533,58 @@ class WatchlistSyncEngine:
         return {"status": "INITIALIZED", "sanctions_count": s_count, "pep_count": p_count}
 
     async def _fetch_all_records(self) -> tuple[list, list, list, list, list]:
-        # Reuse the shared pooled httpx client + circuit breaker via request_with_resilience
-        ofac = await self.fetch_ofac_sdn_feed()
-        un = await self.fetch_un_sanctions_feed()
-        eu = await self.fetch_eu_sanctions_feed()
-        worldcheck = await self.fetch_worldcheck_feed()
-        dowjones = await self.fetch_dowjones_feed()
+        # Fetch all 5 feeds concurrently over the shared pooled httpx client + circuit breaker
+        ofac, un, eu, worldcheck, dowjones = await asyncio.gather(
+            self.fetch_ofac_sdn_feed(),
+            self.fetch_un_sanctions_feed(),
+            self.fetch_eu_sanctions_feed(),
+            self.fetch_worldcheck_feed(),
+            self.fetch_dowjones_feed(),
+        )
         return ofac, un, eu, worldcheck, dowjones
 
     async def sync_all_watchlists(self) -> dict[str, Any]:
         """
-        Executes parallel sync across OFAC, UN, EU, World-Check, and Dow Jones data sources
-        and indexes normalized records into Elasticsearch `sanctions_list` and `pep_list`
-        using efficient bulk operations.
+        Executes parallel sync across OFAC, UN, EU, World-Check, and Dow Jones data sources,
+        persisting normalized sanctions records into PostgreSQL `sanctions_entries` (pg_trgm)
+        and optionally bulk-indexing into Elasticsearch when enabled.
         """
         es = await get_async_elasticsearch_client()
         ofac_records, un_records, eu_records, worldcheck_records, dowjones_records = await self._fetch_all_records()
         all_records = ofac_records + un_records + eu_records + worldcheck_records + dowjones_records
 
         actions, indexed_sanctions, indexed_pep = _build_watchlist_bulk_actions(all_records)
-        await _execute_bulk_indexing(es, actions)
 
+        # Always persist sanctions records into PostgreSQL `sanctions_entries` (primary PG-native store)
+        pg_upserted = 0
         try:
-            await es.indices.refresh(index=SANCTIONS_INDEX)
-            await es.indices.refresh(index=PEP_INDEX)
-        except Exception as e:  # noqa: BLE001
-            logger.warning(f"Elasticsearch refresh warning: {e}")
+            from repositories.ops_repo import upsert_sanctions_entries_pg_repo
+            from services.screening_engine import normalize_screening_name
+
+            sanctions_only = []
+            for rec in all_records:
+                if "pep_tier" in rec or "PEP" in str(rec.get("source_list", "")):
+                    continue
+                enriched = dict(rec)
+                enriched["normalized_name"] = normalize_screening_name(str(rec.get("name") or ""))
+                sanctions_only.append(enriched)
+            pg_upserted = await upsert_sanctions_entries_pg_repo(records=sanctions_only)
+        except Exception as pg_exc:  # noqa: BLE001
+            logger.debug("PostgreSQL sanctions_entries upsert skipped: %s", pg_exc)
+
+        if es is not None:
+            await _execute_bulk_indexing(es, actions)
+            try:
+                await es.indices.refresh(index=SANCTIONS_INDEX)
+                await es.indices.refresh(index=PEP_INDEX)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"Elasticsearch refresh warning: {e}")
 
         await _invalidate_screening_cache()
 
         logger.info(
             f"[Watchlist Sync Engine] Completed full sync across OFAC, UN, EU, World-Check, and Dow Jones. "
-            f"Indexed {indexed_sanctions} Sanctions entries & {indexed_pep} PEP entries."
+            f"Indexed {indexed_sanctions} Sanctions entries (pg={pg_upserted}) & {indexed_pep} PEP entries."
         )
 
         return {
@@ -509,6 +596,7 @@ class WatchlistSyncEngine:
             "worldcheck_count": len(worldcheck_records),
             "dowjones_count": len(dowjones_records),
             "indexed_sanctions": indexed_sanctions,
+            "pg_sanctions_upserted": pg_upserted,
             "indexed_pep": indexed_pep,
             "synced_at": datetime.now(UTC).isoformat()
         }

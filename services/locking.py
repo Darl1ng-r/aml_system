@@ -620,3 +620,44 @@ async def get_resource_lock_status(
         logger.warning(f"DB status check error: {e}")
 
     return {"is_locked": False, "resource_type": res_type, "resource_id": str(resource_id)}
+
+
+async def enforce_resource_lock_ownership(
+    *,
+    resource_type: str,
+    resource_id: str,
+    current_user: dict[str, Any],
+    tenant_id: str | None = None,
+) -> None:
+    """
+    Server-side pessimistic edit-lock guard (`423 Locked`).
+    Allows mutations when the resource is unlocked OR locked by the calling analyst;
+    blocks mutations when another analyst actively holds the edit lock.
+    """
+    from fastapi import HTTPException, status
+
+    lock_info = await get_resource_lock_status(
+        resource_type=resource_type,
+        resource_id=str(resource_id),
+        tenant_id=str(tenant_id) if tenant_id else None,
+    )
+    if not lock_info.get("is_locked"):
+        return
+
+    holder_id = str(lock_info.get("locked_by") or "")
+    caller_id = str(current_user.get("id") or current_user.get("user_id") or "")
+    if holder_id and caller_id and holder_id == caller_id:
+        return
+
+    holder_name = lock_info.get("locked_by_name") or holder_id or "another analyst"
+    raise HTTPException(
+        status_code=status.HTTP_423_LOCKED,
+        detail={
+            "error": "resource_locked",
+            "message": f"{resource_type.upper()} {resource_id} is currently locked by {holder_name}.",
+            "locked_by": holder_id,
+            "locked_by_name": holder_name,
+            "expires_at": lock_info.get("expires_at"),
+            "seconds_remaining": lock_info.get("seconds_remaining"),
+        },
+    )

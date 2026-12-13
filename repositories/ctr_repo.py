@@ -120,7 +120,13 @@ async def submit_ctr_filing_atomic(
 
     async with get_async_db_conn(tenant_id=str(tenant_uuid)) as conn:
         ctr = await conn.fetchrow(
-            "SELECT * FROM ctr_filings WHERE id = $1 AND tenant_id = $2 FOR UPDATE;",
+            """
+            SELECT c.*, a.account_number, a.owner_name
+            FROM ctr_filings c
+            LEFT JOIN accounts a ON c.account_id = a.id
+            WHERE c.id = $1 AND c.tenant_id = $2
+            FOR UPDATE OF c;
+            """,
             ctr_uuid,
             tenant_uuid,
         )
@@ -129,6 +135,28 @@ async def submit_ctr_filing_atomic(
 
         # Pure deterministic FSM guard — prevents overwriting already-FILED tracking IDs
         validate_ctr_transition_pure(str(ctr["status"]), CTRFilingStatus.FILED.value)
+
+        import hashlib
+
+        from services.fincen_efiling import fincen_client
+        from services.regulatory_xml import generate_fincen_ctrx_xml
+        from services.sar_validator import validate_regulatory_xml
+
+        ctr_xml = generate_fincen_ctrx_xml(
+            ctr_id=str(ctr_uuid),
+            tracking_id=tracking_id,
+            account_number=str(ctr.get("account_number") or ctr["account_id"] or "UNKNOWN"),
+            owner_name=str(ctr.get("owner_name") or "UNKNOWN"),
+            amount=ctr["amount"],
+            currency=str(ctr.get("currency") or "USD"),
+            cash_direction=str(ctr.get("cash_in_out") or "CASH_IN"),
+            transaction_date=ctr.get("created_at") or now_utc,
+            transmitter_tin=str(getattr(fincen_client, "tin", "") or "UNCONFIGURED"),
+        )
+        ok_xml, xml_errors = validate_regulatory_xml(ctr_xml, fiu_format="FINCEN_BSABATCH")
+        if not ok_xml:
+            raise ValueError(f"Generated FinCEN CTRX XML failed structural validation: {'; '.join(xml_errors)}")
+        ctr_xml_sha256 = hashlib.sha256(ctr_xml.encode("utf-8")).hexdigest()
 
         await conn.execute(
             """
@@ -164,6 +192,7 @@ async def submit_ctr_filing_atomic(
                 "account_id": str(ctr["account_id"]) if ctr["account_id"] else None,
                 "amount": str(ctr["amount"]),
                 "currency": ctr["currency"],
+                "ctr_xml_sha256": ctr_xml_sha256,
                 "filed_at": now_utc.isoformat(),
             },
         )
@@ -173,6 +202,47 @@ async def submit_ctr_filing_atomic(
         "ctr_id": str(ctr_uuid),
         "status": CTRFilingStatus.FILED.value,
         "fincen_tracking_id": tracking_id,
+        "ctr_xml_sha256": ctr_xml_sha256,
+        "ctr_xml": ctr_xml,
         "filed_at": now_utc.isoformat(),
-        "message": "Currency Transaction Report (CTR) filed successfully with FinCEN.",
+        "message": "Currency Transaction Report (CTR) compiled to FinCEN CTRX XML and filed.",
     }
+
+
+async def get_ctr_filing_xml_repo(
+    *,
+    ctr_uuid: uuid.UUID,
+    tenant_id: Any,
+) -> tuple[str, str] | None:
+    """Fetches a tenant-scoped CTR record and compiles official FinCEN CTRX XML."""
+    tenant_uuid = uuid.UUID(str(tenant_id))
+    async with get_async_db_read_conn(tenant_id=str(tenant_uuid)) as conn:
+        ctr = await conn.fetchrow(
+            """
+            SELECT c.*, a.account_number, a.owner_name
+            FROM ctr_filings c
+            LEFT JOIN accounts a ON c.account_id = a.id
+            WHERE c.id = $1 AND c.tenant_id = $2;
+            """,
+            ctr_uuid,
+            tenant_uuid,
+        )
+        if not ctr:
+            return None
+
+    from services.fincen_efiling import fincen_client
+    from services.regulatory_xml import generate_fincen_ctrx_xml
+
+    tracking = str(ctr.get("fincen_tracking_id") or f"CTR-DRAFT-{str(ctr_uuid)[:8].upper()}")
+    xml_str = generate_fincen_ctrx_xml(
+        ctr_id=str(ctr_uuid),
+        tracking_id=tracking,
+        account_number=str(ctr.get("account_number") or ctr["account_id"] or "UNKNOWN"),
+        owner_name=str(ctr.get("owner_name") or "UNKNOWN"),
+        amount=ctr["amount"],
+        currency=str(ctr.get("currency") or "USD"),
+        cash_direction=str(ctr.get("cash_in_out") or "CASH_IN"),
+        transaction_date=ctr.get("created_at"),
+        transmitter_tin=str(getattr(fincen_client, "tin", "") or "UNCONFIGURED"),
+    )
+    return tracking, xml_str

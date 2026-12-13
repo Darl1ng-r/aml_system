@@ -980,28 +980,42 @@ async def _fetch_narrative_context(
 def _format_regulatory_narrative(ctx: dict) -> str:
     typo_bullets = "\n".join(
         [
-            f"  - {t.replace('_', ' ').title()} with AI anomaly factor of {ctx['risk_score']:.2f}"
+            f"  - {t.replace('_', ' ').title()} (Recorded System Risk Score: {ctx['risk_score']:.2f})"
             for t in ctx["typologies"]
         ]
     )
+    zscore_val = ctx.get("amount_zscore")
+    baseline_sentence = (
+        f"The transaction recorded a behavioral amount z-score of {float(zscore_val):.2f} against the subject's "
+        "historical 90-day rolling baseline."
+        if isinstance(zscore_val, (int, float))
+        else "Historical 90-day rolling behavioral baseline metrics were not attached to this draft request; "
+        "the filing analyst must verify baseline variance prior to submission."
+    )
     return (
         f"PART I: SUBJECT IDENTIFICATION & ACCOUNT PROFILE\n"
-        f"This Suspicious Activity Report (SAR) is submitted concerning {ctx['subject']} (Account No: {ctx['acc_num']}). "
-        f"The subject maintains commercial deposit and wire capabilities with our institution. "
-        f"Ongoing automated Customer Due Diligence (CDD) and transactional behavioral profiling flagged anomalous movement of funds inconsistent with the subject's stated corporate purpose and historical velocity baselines.\n\n"
+        f"This Suspicious Activity Report (SAR) draft concerns {ctx['subject']} (Account No: {ctx['acc_num']}). "
+        f"This draft was synthesized strictly from system-recorded transaction and alert telemetry. "
+        f"The filing investigator must verify Customer Identification Program (CIP) records, beneficial ownership "
+        f"documentation, and expected account activity on file prior to regulatory filing.\n\n"
         f"PART II: SUMMARY OF SUSPICIOUS ACTIVITY & CHRONOLOGY\n"
-        f"On or about {ctx['tx_timestamp']}, the subject initiated or received high-velocity transfer(s) totaling {ctx['currency']} {ctx['amount']:,.2f} involving counterparty {ctx['counterparty']} (Account No: {ctx['cp_acc']}). "
-        f"The activity represents a statistically significant deviation (>3.2 standard deviations) above the subject's 90-day rolling baseline volume.\n\n"
+        f"On or about {ctx['tx_timestamp']}, the subject transacted {ctx['currency']} {ctx['amount']:,.2f} "
+        f"involving counterparty {ctx['counterparty']} (Account No: {ctx['cp_acc']}). "
+        f"{baseline_sentence}\n\n"
         f"PART III: SUSPICIOUS TYPOLOGY & PATTERN ANALYSIS\n"
-        f"The transaction monitoring engine triggered the following regulatory typologies:\n"
+        f"The automated transaction monitoring engine flagged the following rule typologies:\n"
         f"{typo_bullets}\n"
-        f"Analysis indicates rapid movement of funds and deliberate fragmentation consistent with layering techniques designed to obscure the true beneficial origin and ultimate destination of proceeds.\n\n"
+        f"The investigator should review the complete multi-transaction chronology and supporting evidence "
+        f"to document why the observed pattern appears inconsistent with known customer business activity.\n\n"
         f"PART IV: COUNTERPARTY & JURISDICTIONAL INVESTIGATION\n"
-        f"Subsequent open-source intelligence (OSINT) and counterparty screening revealed that beneficiary {ctx['counterparty']} operates with limited verifiable physical operational presence. "
-        f"No legitimate underlying economic rationale or bona fide commercial contract was produced upon compliance inquiry. Beneficial Ownership (UBO) tracing indicated multi-tiered corporate shielding structures.\n\n"
+        f"Recorded Counterparty: {ctx['counterparty']} (Account No: {ctx['cp_acc']}). "
+        f"[ANALYST VERIFICATION REQUIRED]: Attach verified sanctions/PEP screening results, any Request for "
+        f"Information (RFI) customer responses, Beneficial Ownership (UBO) registry extracts, and open-source "
+        f"due diligence findings actually conducted during this investigation before MLRO approval.\n\n"
         f"PART V: CONCLUSION & DISPOSITION\n"
-        f"In accordance with 31 CFR 1020.320 and international AML/CFT standards, our institution has determined that the aforementioned transactions lack apparent lawful purpose and exhibit classic indicators of money laundering. "
-        f"The customer profile has been flagged for enhanced post-filing monitoring, and this filing is transmitted for law enforcement referral and regulatory archiving."
+        f"Prepared for compliance officer review pursuant to 31 CFR 1020.320 and applicable AML/CFT reporting "
+        f"obligations. Upon Four-Eyes MLRO sign-off, supporting transaction logs, audit trails, and documentary "
+        f"evidence are retained under WORM archival controls for five years for regulatory examination."
     )
 
 
@@ -1011,7 +1025,7 @@ async def generate_sar_narrative(
     current_user: dict = Depends(RoleChecker(["ANALYST", "L2_INVESTIGATOR", "MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=30, window=60)),
 ):
-    """AI/NLP assisted SAR Narrative Generator (FinCEN Guidance FIN-2003-2 compliant)."""
+    """Grounded 5-part SAR Narrative Draft Generator (FinCEN Guidance FIN-2003-2 structured template)."""
     tenant_id = enforce_tenant_data_scope(current_user)
     ctx = await _fetch_narrative_context(tenant_id, payload.alert_id, payload)
     narrative_text = _format_regulatory_narrative(ctx)
@@ -1022,7 +1036,8 @@ async def generate_sar_narrative(
         "character_count": len(narrative_text),
         "sections": ["PART I", "PART II", "PART III", "PART IV", "PART V"],
         "generated_at": datetime.now(UTC).isoformat(),
-        "model_version": "AML-Sentinel-NarrativeGen-v3.1",
+        "model_version": "AML-Sentinel-GroundedTemplate-v3.2",
+        "requires_analyst_verification": True,
     }
 
 

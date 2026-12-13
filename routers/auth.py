@@ -407,6 +407,16 @@ async def _process_supabase_login_success(
 
     if is_mfa_enabled:
         return await _create_mfa_challenge_ticket(user_id, role, username, email, tenant_id)
+    from services.mfa import is_mfa_required_for_role
+
+    if is_mfa_required_for_role(role):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error": "mfa_enrollment_required",
+                "message": f"Multi-Factor Authentication (MFA) is mandatory for role '{role}'. Please enroll TOTP MFA.",
+            },
+        )
 
     await reset_failed_logins(form_data.username)
     await _revoke_existing_request_cookies(request)
@@ -605,6 +615,19 @@ async def _execute_local_login(
     if is_mfa_enabled:
         return await _create_mfa_challenge_ticket(
             local_user_id, local_role, form_data.username, resolved_email, tenant_id
+        )
+    from services.mfa import is_mfa_required_for_role
+
+    if is_mfa_required_for_role(local_role):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error": "mfa_enrollment_required",
+                "message": (
+                    f"Multi-Factor Authentication (MFA) is mandatory for role '{local_role}'. "
+                    "Please enroll TOTP MFA."
+                ),
+            },
         )
 
     await _revoke_existing_request_cookies(request)

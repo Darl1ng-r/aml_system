@@ -334,7 +334,7 @@ jobs:
           REDIS_PORT: 6379
           AML_APP_PASSWORD: aml_app_password_test_2026
         run: |
-          pytest --cov=routers --cov=services --cov-fail-under=70 tests/ --ignore=tests/load_test_locust.py --ignore=tests/e2e -v
+          pytest --cov=domain --cov=routers --cov=services --cov=repositories --cov=database --cov=workers --cov-fail-under=70 tests/ --ignore=tests/load_test_locust.py --ignore=tests/e2e -v
 
       - name: Run Active In-Process DAST Smoke Probe & All Live Pre-Launch Gates
         env:

@@ -66,6 +66,10 @@ def _build_neo4j_kwargs(user: str, password: str) -> dict[str, Any]:
 
 def get_neo4j_driver():
     global _driver
+    from config import settings
+
+    if not getattr(settings, "enable_neo4j", False):
+        return None
     if _driver is None:
         try:
             uri, user, pw = _resolve_neo4j_config()
@@ -89,6 +93,10 @@ def close_neo4j_driver():
 
 async def get_async_neo4j_driver():
     global _async_driver
+    from config import settings
+
+    if not getattr(settings, "enable_neo4j", False):
+        return None
     if _async_driver is None:
         try:
             uri, user, pw = _resolve_neo4j_config()

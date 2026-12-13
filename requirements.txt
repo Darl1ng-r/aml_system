@@ -77,3 +77,6 @@ brotli==1.2.1
 h2==4.4.1
 # File Upload Security — Image Recompression & Metadata Stripping
 pillow==13.0.0
+# Regulatory E-Filing — SFTP Transport & XSD Schema Validation
+paramiko==3.5.1
+xmlschema==3.4.3
