@@ -103,6 +103,13 @@ cp .env.example .env
 > In local development, PostgreSQL binds to `127.0.0.1:5433` (avoiding conflicts with existing local PostgreSQL installs), Redis State to `127.0.0.1:6379`, Redis Cache to `127.0.0.1:6380`, Neo4j to `127.0.0.1:7474`/`7687`, Redpanda to `127.0.0.1:9092`, and Elasticsearch to `127.0.0.1:9200`. Default dev passwords in `.env.example` are automatically rejected if `ENVIRONMENT` is set to `staging` or `production`.
 
 ### 3. Start Infrastructure Services
+
+**Minimal Local Stack (Recommended — PostgreSQL 15 + Redis 7, ~300 MB RAM):**
+```bash
+docker compose -f docker-compose.local.yml up -d
+```
+
+**Full Enterprise Stack (adds Read Replica, Neo4j, Elasticsearch, 3-node Redpanda, Jaeger & Prometheus):**
 ```bash
 docker compose up -d
 docker compose ps
@@ -123,28 +130,30 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 5. Run Database Migrations & Seed Data
-Apply all **50 Alembic revisions (`001`–`050`)** to create tables, partitions, WORM triggers, and `FORCE ROW LEVEL SECURITY` policies, then seed local demo entities and watchlists:
+### 5. Run Database Migrations, Bootstrap Admin & Seed Demo Data
+Apply all **53 Alembic revisions (`001`–`053`)**, bootstrap an initial `SUPER_ADMIN` + `MLRO` pair (works in both local dev and production), and optionally seed local demo accounts & PostgreSQL `pg_trgm` watchlists (non-destructive):
 ```bash
 alembic upgrade head
+ADMIN_BOOTSTRAP_PASSWORD="ChangeMe_LocalAdmin2026!" python scripts/bootstrap_admin.py --create-default-pair
 python scripts/init_db.py
 ```
 
-### 6. Start the API & Background Workers
+### 6. Start the API & Generate Sample Live Traffic
 Launch the FastAPI application:
 ```bash
 uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-In a separate terminal, launch the asynchronous event sync worker:
+In a second terminal, fire 7 realistic AML scenarios (clean retail, structuring, sanctions hold, CTR cash deposit) so dashboards and triage queues populate immediately:
 ```bash
-python scripts/sync_worker.py
+ADMIN_BOOTSTRAP_PASSWORD="ChangeMe_LocalAdmin2026!" python scripts/demo_traffic.py
 ```
 
+*(Optional — only needed when running the full Redpanda/Neo4j stack: `python scripts/sync_worker.py`.)*
+
 ### 7. Sign In Locally
-With `ENVIRONMENT=development` (the default in `.env.example`), self-service registration is enabled for local evaluation:
-1. Open `http://localhost:8000/login` and register a local compliance account (or call `POST /api/v1/auth/register`).
-2. Self-service signup is automatically disabled fail-closed in `staging` and `production`.
+1. Open `http://localhost:8000/login` and sign in as `admin` (`SUPER_ADMIN`) or `mlro` (`MLRO`) using the password you set in Step 5.
+2. In `ENVIRONMENT=development`, self-service registration (`/api/v1/auth/register`) is also enabled for `L1_ANALYST` accounts (automatically disabled fail-closed in `staging` and `production`).
 
 ---
 

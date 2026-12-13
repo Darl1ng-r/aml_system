@@ -155,6 +155,9 @@
       <button class="tab-btn" onclick="switchTab('reports', this)">Compliance Reports &amp; Watchlists</button>
       <button class="tab-btn" onclick="switchTab('privacy', this)">Privacy &amp; Legal Holds</button>
       <button class="tab-btn" onclick="switchTab('pkyc-qa', this)" data-role="MLRO,ADMIN,AUDITOR">pKYC &amp; QA Audit</button>
+      <button class="tab-btn" onclick="switchTab('governance', this)" data-role="ANALYST,L2_INVESTIGATOR,MLRO,ADMIN,AUDITOR">Rule Snoozes &amp; Whitelists</button>
+      <button class="tab-btn" onclick="switchTab('inboxes', this)" data-role="ANALYST,L1_ANALYST,L2_INVESTIGATOR,MLRO,ADMIN">Triage Inboxes &amp; Routing</button>
+      <button class="tab-btn" onclick="switchTab('ast-rules', this)" data-role="MLRO,ADMIN,AUDITOR">Custom AST Rules</button>
       <button class="tab-btn" onclick="switchTab('siem', this)" data-role="ADMIN">SIEM Forwarder</button>
     </div>
 
@@ -343,6 +346,174 @@
         </form>
       </div>
     </section>
+
+    <!-- 9. FOUR-EYES RULE SNOOZES & ENTITY WHITELISTS -->
+    <section id="panel-governance" class="panel">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Request Per-Entity Rule Snooze (Four-Eyes)</div>
+          <form onsubmit="requestRuleSnooze(event)" class="form-grid">
+            <div><label for="snoozeEntity">Entity / Account Identifier</label><input id="snoozeEntity" required placeholder="Alice Schmidt or DE1200..."></div>
+            <div><label for="snoozeRule">AML Rule Name</label>
+              <select id="snoozeRule">
+                <option value="LARGE_TRANSACTION">LARGE_TRANSACTION</option>
+                <option value="VELOCITY_MONITORING">VELOCITY_MONITORING</option>
+                <option value="DORMANT_ACCOUNT">DORMANT_ACCOUNT</option>
+                <option value="AMOUNT_ANOMALY_HEURISTICS">AMOUNT_ANOMALY_HEURISTICS</option>
+                <option value="NEWLY_INCORPORATED_HIGH_VALUE">NEWLY_INCORPORATED_HIGH_VALUE</option>
+              </select>
+            </div>
+            <div><label for="snoozeDays">Duration (Days)</label><input id="snoozeDays" type="number" min="1" max="90" value="30" required></div>
+            <div><label for="snoozeReason">Compliance Rationale (min 10 chars)</label><input id="snoozeReason" required minlength="10" placeholder="Verified commercial property closing disbursement"></div>
+            <div style="grid-column:1/-1;"><button type="submit" class="btn btn-primary">Submit Snooze Request</button></div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Request False-Positive Whitelist (Four-Eyes)</div>
+          <form onsubmit="requestWhitelist(event)" class="form-grid">
+            <div><label for="wlEntity">Matched Entity Name</label><input id="wlEntity" required placeholder="David Smith"></div>
+            <div><label for="wlRule">Screening Rule</label>
+              <select id="wlRule">
+                <option value="SANCTIONS_HIT">SANCTIONS_HIT</option>
+                <option value="GEOGRAPHIC_RISK">GEOGRAPHIC_RISK</option>
+              </select>
+            </div>
+            <div><label for="wlCustomer">Customer / Account ID (Optional)</label><input id="wlCustomer" placeholder="Optional scope UUID"></div>
+            <div><label for="wlNotes">Adjudication Notes</label><input id="wlNotes" placeholder="Verified distinct DOB & passport"></div>
+            <div style="grid-column:1/-1;"><button type="submit" class="btn btn-primary">Submit Whitelist Request</button></div>
+          </form>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Rule Snoozes Registry</span><button class="btn" onclick="loadSnoozes()">Refresh</button></div>
+        <table>
+          <thead><tr><th>Entity</th><th>Rule</th><th>Status</th><th>Requested By</th><th>Expires</th><th>Actions</th></tr></thead>
+          <tbody id="snoozesTbody"><tr><td colspan="6" style="color:var(--text-dim); text-align:center;">Loading snoozes...</td></tr></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Entity Whitelists Registry</span><button class="btn" onclick="loadWhitelists()">Refresh</button></div>
+        <table>
+          <thead><tr><th>Entity</th><th>Rule</th><th>Status</th><th>Requested By</th><th>Approved By</th><th>Actions</th></tr></thead>
+          <tbody id="whitelistsTbody"><tr><td colspan="6" style="color:var(--text-dim); text-align:center;">Loading whitelists...</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 10. TRIAGE INBOXES, PRIORITY ROUTING & ANALYST AVAILABILITY -->
+    <section id="panel-inboxes" class="panel">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Create Triage Inbox</div>
+          <form onsubmit="createTriageInbox(event)" class="form-grid">
+            <div><label for="inboxName">Inbox Name</label><input id="inboxName" required placeholder="Crypto / VASP Desk"></div>
+            <div><label for="inboxSla">SLA Hours</label><input id="inboxSla" type="number" min="1" max="720" value="24" required></div>
+            <div><label for="inboxAuto">Auto-Assign (Least Loaded)</label>
+              <select id="inboxAuto"><option value="true">Enabled</option><option value="false">Manual</option></select>
+            </div>
+            <div><label for="inboxDefault">Default Catch-All Inbox</label>
+              <select id="inboxDefault"><option value="false">No</option><option value="true">Yes</option></select>
+            </div>
+            <div style="grid-column:1/-1;"><label for="inboxDesc">Description</label><input id="inboxDesc" placeholder="Specialist queue for VASP & high-risk corridors"></div>
+            <div style="grid-column:1/-1;"><button type="submit" class="btn btn-primary">Create Inbox</button></div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-title">My Triage Availability (Auto-Assignment)</div>
+          <form onsubmit="updateMyAvailability(event)" class="form-grid">
+            <div><label for="availStatus">Availability Status</label>
+              <select id="availStatus"><option value="true">Available for Auto-Assignment</option><option value="false">Out of Office / Unavailable</option></select>
+            </div>
+            <div><label for="availMax">Max Concurrent Open Alerts</label><input id="availMax" type="number" min="1" max="500" value="25" required></div>
+            <div style="grid-column:1/-1;"><button type="submit" class="btn btn-emerald">Update Availability</button></div>
+          </form>
+          <hr style="border:none; border-top:1px solid var(--border-subtle); margin:1rem 0;">
+          <div class="card-title" style="margin-bottom:0.5rem;">Add Priority Routing Rule</div>
+          <form onsubmit="createRoutingRule(event)" class="form-grid">
+            <div><label for="routeInbox">Target Inbox</label><select id="routeInbox" required></select></div>
+            <div><label for="routePriority">Priority (lower = first)</label><input id="routePriority" type="number" min="1" max="10000" value="10" required></div>
+            <div style="grid-column:1/-1;"><label for="routeName">Rule Name</label><input id="routeName" required placeholder="Route Critical Crypto Wires"></div>
+            <div style="grid-column:1/-1;"><label for="routeConditions">Match Conditions JSON</label><textarea id="routeConditions" rows="2" class="mono">{"channels": ["CRYPTO"], "min_amount_usd": 5000}</textarea></div>
+            <div style="grid-column:1/-1;"><button type="submit" class="btn btn-primary">Create Routing Rule</button></div>
+          </form>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title"><span>Triage Inboxes</span><button class="btn" onclick="loadInboxesAndRouting()">Refresh</button></div>
+          <table>
+            <thead><tr><th>Name</th><th>SLA</th><th>Auto-Assign</th><th>Default</th></tr></thead>
+            <tbody id="inboxesTbody"><tr><td colspan="4" style="color:var(--text-dim); text-align:center;">Loading inboxes...</td></tr></tbody>
+          </table>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>Priority Routing Rules</span></div>
+          <table>
+            <thead><tr><th>Priority</th><th>Name</th><th>Target Inbox</th><th>Conditions</th></tr></thead>
+            <tbody id="routingTbody"><tr><td colspan="4" style="color:var(--text-dim); text-align:center;">Loading routing rules...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 11. BOUNDED DECLARATIVE CUSTOM JSON-AST RULES -->
+    <section id="panel-ast-rules" class="panel">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Author Custom JSON-AST Composable Rule</div>
+          <form onsubmit="saveCustomAstRule(event)" class="form-grid">
+            <div><label for="astKey">Rule Key (UPPER_SNAKE)</label><input id="astKey" required pattern="[A-Za-z0-9_]+" placeholder="CRYPTO_HIGH_CORRIDOR"></div>
+            <div><label for="astName">Rule Name</label><input id="astName" required placeholder="Crypto High-Risk Corridor"></div>
+            <div><label for="astMode">Execution Mode</label>
+              <select id="astMode"><option value="SHADOW">SHADOW (Silent Test)</option><option value="ACTIVE">ACTIVE (Live Alerts)</option><option value="DISABLED">DISABLED</option></select>
+            </div>
+            <div><label for="astFloor">Risk Score Floor</label><input id="astFloor" type="number" step="0.01" min="0" max="1" value="0.85" required></div>
+            <div style="grid-column:1/-1;"><label for="astExpr">Bounded JSON-AST Expression (max depth 6, 48 nodes)</label>
+              <textarea id="astExpr" rows="7" class="mono">{
+  "op": "AND",
+  "conditions": [
+    {"op": "==", "field": "channel", "value": "CRYPTO"},
+    {"op": ">=", "field": "amount_base_usd", "value": "5000"},
+    {"op": "IN", "field": "country", "value": ["IR", "KP", "SY"]}
+  ]
+}</textarea>
+            </div>
+            <div style="grid-column:1/-1; display:flex; gap:0.5rem;">
+              <button type="submit" class="btn btn-primary">Save Custom AST Rule</button>
+              <button type="button" class="btn btn-emerald" onclick="dryRunAstRule()">Dry-Run Test</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Dry-Run Sample Transaction Context</div>
+          <label for="astSampleCtx">Sample Context JSON</label>
+          <textarea id="astSampleCtx" rows="7" class="mono">{
+  "channel": "CRYPTO",
+  "amount_base_usd": "7500.00",
+  "country": "IR",
+  "kyc_risk_tier": "HIGH"
+}</textarea>
+          <div style="margin-top:0.75rem;">
+            <label>Dry-Run Evaluation Output</label>
+            <pre id="astDryRunOutput" class="json-box">Click "Dry-Run Test" to validate AST safety bounds and evaluate live.</pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Custom AST Rules Registry</span><button class="btn" onclick="loadCustomAstRules()">Refresh</button></div>
+        <table>
+          <thead><tr><th>Rule Key</th><th>Name</th><th>Mode</th><th>Floor</th><th>Version</th></tr></thead>
+          <tbody id="astRulesTbody"><tr><td colspan="5" style="color:var(--text-dim); text-align:center;">Loading custom AST rules...</td></tr></tbody>
+        </table>
+      </div>
+    </section>
   </div>
 
   </div>
@@ -370,6 +541,9 @@
       else if (tab === 'ctr') loadCtrFilings();
       else if (tab === 'reports') loadReportsAndWatchlist();
       else if (tab === 'pkyc-qa') { loadPkycRuns(); loadQaQueue(); }
+      else if (tab === 'governance') { loadSnoozes(); loadWhitelists(); }
+      else if (tab === 'inboxes') loadInboxesAndRouting();
+      else if (tab === 'ast-rules') loadCustomAstRules();
       else if (tab === 'siem') loadSiemStatus();
     }
 
@@ -910,6 +1084,275 @@
         showToast(`QA review finalized: ${decision}`);
         loadQaQueue();
       } catch (err) { showToast(err.message); }
+    }
+
+    // 9. Phase 2 Governance: Four-Eyes Rule Snoozes & Entity Whitelists
+    async function loadSnoozes() {
+      const tbody = document.getElementById('snoozesTbody');
+      const esc = window.escapeHtml || ((v) => String(v ?? ''));
+      try {
+        const items = await apiJson('/api/v1/governance/snoozes');
+        if (!items.length) {
+          tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-dim);">No rule snoozes configured.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = items.map(s => `
+          <tr>
+            <td>${esc(s.entity_identifier)}</td>
+            <td class="mono">${esc(s.rule_name)}</td>
+            <td class="mono">${esc(s.status)}</td>
+            <td>${esc(s.requested_by)}</td>
+            <td class="mono">${esc((s.expires_at || '').slice(0, 10))}</td>
+            <td style="display:flex; gap:6px; flex-wrap:wrap;">
+              ${s.status === 'PENDING_APPROVAL' ? `<button class="btn btn-emerald" style="padding:4px 10px; font-size:0.75rem;" onclick="approveSnooze('${esc(s.id)}')">Approve</button>` : ''}
+              ${s.status !== 'REVOKED' ? `<button class="btn btn-danger" style="padding:4px 10px; font-size:0.75rem;" onclick="revokeSnooze('${esc(s.id)}')">Revoke</button>` : 'Revoked'}
+            </td>
+          </tr>
+        `).join('');
+      } catch (err) { tbody.innerHTML = `<tr><td colspan="6" style="color:var(--accent-crimson);">${esc(err.message)}</td></tr>`; }
+    }
+
+    async function requestRuleSnooze(e) {
+      e.preventDefault();
+      const days = Math.max(1, Number(document.getElementById('snoozeDays').value || 30));
+      const expiresAt = new Date(Date.now() + days * 86400000).toISOString();
+      try {
+        await apiJson('/api/v1/governance/snoozes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            entity_identifier: document.getElementById('snoozeEntity').value.trim(),
+            rule_name: document.getElementById('snoozeRule').value,
+            reason: document.getElementById('snoozeReason').value.trim(),
+            expires_at: expiresAt
+          })
+        });
+        showToast('Rule snooze requested (pending Four-Eyes MLRO approval).');
+        e.target.reset();
+        loadSnoozes();
+      } catch (err) { showToast(err.message); }
+    }
+
+    async function approveSnooze(id) {
+      try {
+        await apiJson(`/api/v1/governance/snoozes/${encodeURIComponent(id)}/approve`, { method: 'POST' });
+        showToast('Rule snooze approved.');
+        loadSnoozes();
+      } catch (err) { showToast(err.message); }
+    }
+
+    async function revokeSnooze(id) {
+      try {
+        await apiJson(`/api/v1/governance/snoozes/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
+        showToast('Rule snooze revoked.');
+        loadSnoozes();
+      } catch (err) { showToast(err.message); }
+    }
+
+    async function loadWhitelists() {
+      const tbody = document.getElementById('whitelistsTbody');
+      const esc = window.escapeHtml || ((v) => String(v ?? ''));
+      try {
+        const items = await apiJson('/api/v1/governance/whitelists');
+        if (!items.length) {
+          tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-dim);">No whitelist entries recorded.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = items.map(w => `
+          <tr>
+            <td>${esc(w.matched_entity_name)}</td>
+            <td class="mono">${esc(w.matched_rule)}</td>
+            <td class="mono">${esc(w.status || 'APPROVED')}</td>
+            <td>${esc(w.requested_by || w.cleared_by || '-')}</td>
+            <td>${esc(w.approved_by || '-')}</td>
+            <td style="display:flex; gap:6px; flex-wrap:wrap;">
+              ${w.status === 'PENDING_APPROVAL' ? `<button class="btn btn-emerald" style="padding:4px 10px; font-size:0.75rem;" onclick="approveWhitelist('${esc(w.id)}')">Approve</button>` : ''}
+              ${w.status !== 'REVOKED' ? `<button class="btn btn-danger" style="padding:4px 10px; font-size:0.75rem;" onclick="revokeWhitelist('${esc(w.id)}')">Revoke</button>` : 'Revoked'}
+            </td>
+          </tr>
+        `).join('');
+      } catch (err) { tbody.innerHTML = `<tr><td colspan="6" style="color:var(--accent-crimson);">${esc(err.message)}</td></tr>`; }
+    }
+
+    async function requestWhitelist(e) {
+      e.preventDefault();
+      try {
+        await apiJson('/api/v1/governance/whitelists', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            matched_entity_name: document.getElementById('wlEntity').value.trim(),
+            matched_rule: document.getElementById('wlRule').value,
+            customer_id: document.getElementById('wlCustomer').value.trim() || null,
+            notes: document.getElementById('wlNotes').value.trim() || null
+          })
+        });
+        showToast('Whitelist requested (pending Four-Eyes MLRO approval).');
+        e.target.reset();
+        loadWhitelists();
+      } catch (err) { showToast(err.message); }
+    }
+
+    async function approveWhitelist(id) {
+      try {
+        await apiJson(`/api/v1/governance/whitelists/${encodeURIComponent(id)}/approve`, { method: 'POST' });
+        showToast('Whitelist approved and activated cluster-wide.');
+        loadWhitelists();
+      } catch (err) { showToast(err.message); }
+    }
+
+    async function revokeWhitelist(id) {
+      try {
+        await apiJson(`/api/v1/governance/whitelists/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
+        showToast('Whitelist revoked.');
+        loadWhitelists();
+      } catch (err) { showToast(err.message); }
+    }
+
+    // 10. Phase 2 Triage Inboxes, Priority Routing & Analyst Availability
+    async function loadInboxesAndRouting() {
+      const inbBody = document.getElementById('inboxesTbody');
+      const rtBody = document.getElementById('routingTbody');
+      const sel = document.getElementById('routeInbox');
+      const esc = window.escapeHtml || ((v) => String(v ?? ''));
+      try {
+        const [inboxes, rules] = await Promise.all([
+          apiJson('/api/v1/triage/inboxes'),
+          apiJson('/api/v1/triage/routing-rules')
+        ]);
+        if (sel) {
+          sel.innerHTML = inboxes.map(i => `<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('');
+        }
+        inbBody.innerHTML = inboxes.length ? inboxes.map(i => `
+          <tr>
+            <td style="font-weight:600;">${esc(i.name)}</td>
+            <td class="mono">${Number(i.sla_hours)}h</td>
+            <td>${i.auto_assign_enabled ? 'Auto (Least-Loaded)' : 'Manual'}</td>
+            <td>${i.is_default ? 'Default' : '-'}</td>
+          </tr>
+        `).join('') : '<tr><td colspan="4" style="text-align:center; color:var(--text-dim);">No triage inboxes yet.</td></tr>';
+
+        rtBody.innerHTML = rules.length ? rules.map(r => `
+          <tr>
+            <td class="mono">${Number(r.priority)}</td>
+            <td>${esc(r.name)}</td>
+            <td>${esc(r.inbox_name || r.inbox_id)}</td>
+            <td class="mono" style="font-size:0.72rem;">${esc(JSON.stringify(r.conditions || {}))}</td>
+          </tr>
+        `).join('') : '<tr><td colspan="4" style="text-align:center; color:var(--text-dim);">No routing rules configured.</td></tr>';
+      } catch (err) {
+        inbBody.innerHTML = `<tr><td colspan="4" style="color:var(--accent-crimson);">${esc(err.message)}</td></tr>`;
+      }
+    }
+
+    async function createTriageInbox(e) {
+      e.preventDefault();
+      try {
+        await apiJson('/api/v1/triage/inboxes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: document.getElementById('inboxName').value.trim(),
+            description: document.getElementById('inboxDesc').value.trim(),
+            sla_hours: Number(document.getElementById('inboxSla').value || 72),
+            auto_assign_enabled: document.getElementById('inboxAuto').value === 'true',
+            is_default: document.getElementById('inboxDefault').value === 'true',
+            member_user_ids: []
+          })
+        });
+        showToast('Triage inbox created.');
+        e.target.reset();
+        loadInboxesAndRouting();
+      } catch (err) { showToast(err.message); }
+    }
+
+    async function createRoutingRule(e) {
+      e.preventDefault();
+      try {
+        const cond = JSON.parse(document.getElementById('routeConditions').value || '{}');
+        await apiJson('/api/v1/triage/routing-rules', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            inbox_id: document.getElementById('routeInbox').value,
+            priority: Number(document.getElementById('routePriority').value || 100),
+            name: document.getElementById('routeName').value.trim(),
+            conditions: cond,
+            is_active: true
+          })
+        });
+        showToast('Priority routing rule created.');
+        loadInboxesAndRouting();
+      } catch (err) { showToast(err.message); }
+    }
+
+    async function updateMyAvailability(e) {
+      e.preventDefault();
+      try {
+        await apiJson('/api/v1/triage/availability', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_available: document.getElementById('availStatus').value === 'true',
+            max_open_alerts: Number(document.getElementById('availMax').value || 25)
+          })
+        });
+        showToast('Analyst auto-assignment availability updated.');
+      } catch (err) { showToast(err.message); }
+    }
+
+    // 11. Phase 2 Bounded Custom JSON-AST Composable Rules
+    async function loadCustomAstRules() {
+      const tbody = document.getElementById('astRulesTbody');
+      const esc = window.escapeHtml || ((v) => String(v ?? ''));
+      try {
+        const items = await apiJson('/api/v1/rules/custom-ast');
+        tbody.innerHTML = items.length ? items.map(r => `
+          <tr>
+            <td class="mono">${esc(r.rule_key)}</td>
+            <td style="font-weight:600;">${esc(r.name)}</td>
+            <td class="mono">${esc(r.mode)}</td>
+            <td class="mono">${Number(r.risk_score_floor).toFixed(2)}</td>
+            <td class="mono">v${Number(r.version)}</td>
+          </tr>
+        `).join('') : '<tr><td colspan="5" style="text-align:center; color:var(--text-dim);">No custom AST rules authored yet.</td></tr>';
+      } catch (err) { tbody.innerHTML = `<tr><td colspan="5" style="color:var(--accent-crimson);">${esc(err.message)}</td></tr>`; }
+    }
+
+    async function saveCustomAstRule(e) {
+      e.preventDefault();
+      try {
+        const expr = JSON.parse(document.getElementById('astExpr').value);
+        await apiJson('/api/v1/rules/custom-ast', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            rule_key: document.getElementById('astKey').value.trim().toUpperCase(),
+            name: document.getElementById('astName').value.trim(),
+            mode: document.getElementById('astMode').value,
+            risk_score_floor: Number(document.getElementById('astFloor').value || 0.85),
+            ast_expression: expr
+          })
+        });
+        showToast('Custom AST rule saved.');
+        loadCustomAstRules();
+      } catch (err) { showToast(err.message); }
+    }
+
+    async function dryRunAstRule() {
+      const out = document.getElementById('astDryRunOutput');
+      try {
+        const expr = JSON.parse(document.getElementById('astExpr').value);
+        const ctx = JSON.parse(document.getElementById('astSampleCtx').value);
+        const res = await apiJson('/api/v1/rules/custom-ast/dry-run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ast_expression: expr, sample_context: ctx })
+        });
+        out.textContent = JSON.stringify(res, null, 2);
+      } catch (err) {
+        out.textContent = `Validation / Dry-Run Error: ${err.message}`;
+      }
     }
 
     window.addEventListener('DOMContentLoaded', loadCases);

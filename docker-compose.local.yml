@@ -1,0 +1,64 @@
+# ════════════════════════════════════════════════════════════════════════════
+# AML Sentinel — Minimal Local Self-Hosted Stack (~300 MB RAM)
+# ============================================================================
+# Starts only the two required local infrastructure services (PostgreSQL 15 +
+# Redis 7). Neo4j and Elasticsearch are disabled by default because PostgreSQL
+# provides native pg_trgm sanctions/PEP screening and recursive CTE graph math.
+#
+# Usage:
+#   docker compose -f docker-compose.local.yml up -d
+#   alembic upgrade head
+#   python scripts/bootstrap_admin.py
+#   python scripts/init_db.py
+#   uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+# ════════════════════════════════════════════════════════════════════════════
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: aml-local-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aml_db}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgrespassword}
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - aml_local_postgres_data:/var/lib/postgresql/data
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${POSTGRES_DB:-aml_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: aml-local-redis
+    user: "999:999"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    pids_limit: 128
+    mem_limit: 256m
+    command: redis-server --requirepass ${REDIS_PASSWORD:-redispassword} --maxmemory 192mb --maxmemory-policy noeviction --appendonly yes
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - aml_local_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-redispassword}", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  aml_local_postgres_data:
+  aml_local_redis_data:
