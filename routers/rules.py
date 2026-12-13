@@ -273,7 +273,7 @@ async def patch_rule(
     payload: RulePatchPayload,
     request: Request = _DEFAULT_REQUEST,
     response: Response = _DEFAULT_RESPONSE,
-    current_user: dict = Depends(RoleChecker(["ADMIN"])),
+    current_user: dict = Depends(RoleChecker(["MLRO", "ADMIN"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
     """Updates rule thresholds, parameters, and/or enabled state with optimistic concurrency."""

@@ -75,27 +75,34 @@
         ];
         if (HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules')) {
             if (!document.getElementById('sentinel-speculation-rules')) {
-                const sr = document.createElement('script');
-                sr.id = 'sentinel-speculation-rules';
-                sr.type = 'speculationrules';
-                sr.textContent = JSON.stringify({
-                    prefetch: [
-                        {
-                            where: {
-                                and: [
-                                    { href_matches: '/*' },
-                                    { not: { href_matches: '/api/*' } },
-                                    { not: { href_matches: '/login*' } },
-                                    { not: { href_matches: '/rfi/*' } },
-                                ],
+                const activeNonce =
+                    document.querySelector('script[nonce]')?.nonce ||
+                    document.querySelector('script[nonce]')?.getAttribute('nonce') ||
+                    '';
+                if (activeNonce) {
+                    const sr = document.createElement('script');
+                    sr.id = 'sentinel-speculation-rules';
+                    sr.type = 'speculationrules';
+                    sr.nonce = activeNonce;
+                    sr.textContent = JSON.stringify({
+                        prefetch: [
+                            {
+                                where: {
+                                    and: [
+                                        { href_matches: '/*' },
+                                        { not: { href_matches: '/api/*' } },
+                                        { not: { href_matches: '/login*' } },
+                                        { not: { href_matches: '/rfi/*' } },
+                                    ],
+                                },
+                                eagerness: 'moderate',
                             },
-                            eagerness: 'moderate',
-                        },
-                    ],
-                });
-                document.head.appendChild(sr);
+                        ],
+                    });
+                    document.head.appendChild(sr);
+                }
             }
-            return;
+            if (document.getElementById('sentinel-speculation-rules')) return;
         }
         // Fallback link prefetch on hover/focus for Firefox & Safari
         const prefetched = new Set([window.location.pathname]);
@@ -323,8 +330,12 @@
             body.innerHTML = '<div style="padding:20px;text-align:center;font-size:12px;color:#5C6068;">All clear — no SLA escalations or notifications.</div>';
             return;
         }
+        const safeLinkUrl = (raw) => {
+            const val = String(raw || '').trim();
+            return /^(\/|https:\/\/)/i.test(val) ? val : '#';
+        };
         body.innerHTML = items.map((n) => `
-            <a class="sentinel-notif-item${n.is_read ? '' : ' unread'}" data-notif-id="${esc(n.id)}" href="${esc(n.link_url || '#')}">
+            <a class="sentinel-notif-item${n.is_read ? '' : ' unread'}" data-notif-id="${esc(n.id)}" href="${esc(safeLinkUrl(n.link_url))}">
                 <div class="sentinel-notif-title">
                     <span>${esc(n.title)}</span>
                     <span class="sentinel-notif-sev ${esc(n.severity || 'INFO')}">${esc(n.severity || 'INFO')}</span>
@@ -355,7 +366,12 @@
                             try { sessionStorage.setItem('sentinel_unread_notif_count', String(nextUnread)); } catch (_) {}
                             return Object.assign({}, prev, { unread_count: nextUnread, items: nextItems });
                         },
-                        mutationFn: () => window.SentinelApi.mutate(`/api/v1/notifications/${encodeURIComponent(nid)}/read`, { method: 'PATCH' }),
+                        mutationFn: () => fetch(`/api/v1/notifications/${encodeURIComponent(nid)}/read`, {
+                            method: 'PATCH',
+                            credentials: 'include',
+                            headers: { 'X-CSRF-Protection': '1' },
+                            keepalive: true,
+                        }),
                         onError: () => {
                             const restored = window.SentinelQuery.getQueryData(['notifications', 'inbox']);
                             if (restored) {
@@ -366,7 +382,7 @@
                         invalidateKeys: [['notifications']],
                     }).catch(() => {});
                 } else {
-                    fetch(`/api/v1/notifications/${encodeURIComponent(nid)}/read`, { method: 'PATCH', credentials: 'include' }).catch(() => {});
+                    fetch(`/api/v1/notifications/${encodeURIComponent(nid)}/read`, { method: 'PATCH', credentials: 'include', keepalive: true }).catch(() => {});
                 }
             });
         });
@@ -479,10 +495,34 @@
             }
             refreshNotifications({ force: true });
         });
-        notifPopover.querySelector('#sentinel-notif-sweep').addEventListener('click', async () => {
-            await fetch('/api/v1/notifications/check-sla', { method: 'POST', credentials: 'include' }).catch(() => {});
-            refreshNotifications({ force: true });
-        });
+        const sweepBtn = notifPopover.querySelector('#sentinel-notif-sweep');
+        if (sweepBtn) {
+            const cachedRole = String(localStorage.getItem('role') || '').toUpperCase();
+            if (cachedRole && !['MLRO', 'ADMIN', 'TENANT_ADMIN', 'SUPER_ADMIN', 'SUPERADMIN'].includes(cachedRole)) {
+                sweepBtn.style.display = 'none';
+            }
+            sweepBtn.addEventListener('click', async () => {
+                try {
+                    const res = await fetch('/api/v1/notifications/check-sla', {
+                        method: 'POST',
+                        headers: { 'X-CSRF-Protection': '1' },
+                        credentials: 'include',
+                    });
+                    if (!res.ok) {
+                        const err = await res.json().catch(() => ({}));
+                        if (window.SentinelDialog && typeof window.SentinelDialog.toast === 'function') {
+                            window.SentinelDialog.toast(err.detail || `SLA sweep failed (HTTP ${res.status})`, { variant: 'error' });
+                        }
+                        return;
+                    }
+                    refreshNotifications({ force: true });
+                } catch (err) {
+                    if (window.SentinelDialog && typeof window.SentinelDialog.toast === 'function') {
+                        window.SentinelDialog.toast(err?.message || 'SLA sweep request failed.', { variant: 'error' });
+                    }
+                }
+            });
+        }
 
         refreshNotifications();
         if (window.SentinelQuery) {
@@ -516,6 +556,8 @@
         wsBanner.querySelector('#sentinel-ws-reconnect').addEventListener('click', () => {
             if (typeof window.initWebSocket === 'function') {
                 window.initWebSocket();
+            } else if (typeof window.setupWebSocket === 'function') {
+                window.setupWebSocket();
             } else {
                 window.location.reload();
             }

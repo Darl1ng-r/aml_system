@@ -1329,8 +1329,14 @@ async def read_network_graph(request: Request, account_id: str | None = None):
 @app.get("/dashboard/executive")
 @app.get("/executive")
 async def read_executive_dashboard(request: Request):
-    """Server-side cookie authentication guard for Executive Compliance Dashboard."""
-    return await _serve_authenticated_page(request, "static/executive-dashboard.html", active_nav="overview", header_class="header-nav")
+    """Server-side cookie authentication & RBAC guard for Executive Compliance Dashboard."""
+    return await _serve_authenticated_page(
+        request,
+        "static/executive-dashboard.html",
+        active_nav="overview",
+        header_class="header-nav",
+        required_roles=["ANALYST", "AUDITOR", "MLRO", "ADMIN", "GLOBAL_AUDITOR"],
+    )
 
 @app.get("/audit/logs")
 @app.get("/audit")

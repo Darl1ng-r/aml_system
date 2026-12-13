@@ -356,7 +356,7 @@ async def list_alerts_grouped_by_entity(
 @router.get("/{id}/graph")
 async def get_alert_graph(
     id: str,
-    current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST", "AUDITOR"])),
+    current_user: dict = Depends(RoleChecker(["L1_ANALYST", "ADMIN", "ANALYST", "AUDITOR"])),
     neo4j_driver=Depends(get_async_neo4j_driver),
     _rate_limit=Depends(RateLimiter(limit=60, window=60)),
 ):

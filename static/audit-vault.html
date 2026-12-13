@@ -19,7 +19,7 @@
       --border-focus: #141517;
       --text-main: #141517;
       --text-muted: #5C6068;
-      --text-dim: #8C919B;
+      --text-dim: #5C6068;
       --accent-cyan: #141517;
       --accent-blue: #141517;
       --accent-emerald: #1F7A4D;
@@ -211,10 +211,10 @@
       z-index: 100;
     }
     .diff-drawer {
-      width: 520px;
-      max-width: 90vw;
+      width: min(520px, calc(100vw - 24px));
+      max-width: 100vw;
       background: var(--bg-surface);
-      border-left: 1px solid var(--border-subtle);
+      border-inline-start: 1px solid var(--border-subtle);
       height: 100vh;
       padding: 1.5rem;
       display: flex;
@@ -223,7 +223,8 @@
       overflow-y: auto;
     }
     .diff-box {
-      background: #060910;
+      background: var(--bg-elevated);
+      color: var(--text-main);
       border: 1px solid var(--border-subtle);
       border-radius: 9px;
       padding: 1rem;
@@ -259,7 +260,7 @@
     <!-- @SENTINEL_TOPBAR -->
   <div class="sentinel-page-scroll">
 
-  <div class="main-content">
+  <main id="sentinel-main-content" class="main-content">
     <div style="display:flex; justify-content:space-between; align-items:center;">
       <div>
         <h1 style="font-size:1.4rem; font-weight:700;">Immutable Audit Log Vault</h1>
@@ -353,7 +354,7 @@
         </div>
       </div>
     </div>
-  </div>
+  </main>
 
   <!-- State Diff Slide-over Drawer -->
   <dialog class="drawer-overlay" id="drawerOverlay" aria-label="State Diff Drawer">

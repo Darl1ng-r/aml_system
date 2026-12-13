@@ -19,7 +19,7 @@
       --border-focus: #141517;
       --text-main: #141517;
       --text-muted: #5C6068;
-      --text-dim: #8C919B;
+      --text-dim: #5C6068;
       --accent-cyan: #141517;
       --accent-blue: #141517;
       --accent-emerald: #1F7A4D;
@@ -248,6 +248,17 @@
     }
     .badge-red { background: #FDF2F1; color: #A82E27; border: 1px solid rgba(193, 59, 51, 0.32); }
     .badge-amber { background: #FEF8EC; color: #9A5B0A; border: 1px solid rgba(184, 117, 20, 0.32); }
+    @media (max-width: 1180px) {
+      .kpi-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+    @media (max-width: 768px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .grid-2 { grid-template-columns: 1fr; }
+      .main-content { padding: 1.25rem 1rem; }
+    }
+    @media (max-width: 480px) {
+      .kpi-grid { grid-template-columns: 1fr; }
+    }
 
     .toast {
       position: fixed;
@@ -271,7 +282,7 @@
     <!-- @SENTINEL_TOPBAR -->
   <div class="sentinel-page-scroll">
 
-  <div class="main-content">
+  <main id="sentinel-main-content" class="main-content">
     <div>
       <h1 style="font-size:1.4rem; font-weight:700;">Compliance Command & Governance Center</h1>
       <p style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">Institutional SLA tracking, regulatory filing velocity, and supervisory oversight.</p>
@@ -370,7 +381,7 @@
       </div>
     </div>
 
-  </div>
+  </main>
 
   </div>
   <div id="toast" class="toast"></div>

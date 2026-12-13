@@ -470,6 +470,7 @@ function initWebSocket() {
 
         liveWebSocket.onopen = () => {
             wsReconnectAttempts = 0;
+            window._wsAuthRefreshTried = false;
             if (window.SentinelShell) window.SentinelShell.setConnectionState('connected');
             log('Established live WebSocket connection for event feeds.', 'success');
             if (wsHeartbeatTimer) clearInterval(wsHeartbeatTimer);
@@ -499,10 +500,24 @@ function initWebSocket() {
             }
         };
 
-        liveWebSocket.onclose = (ev) => {
+        liveWebSocket.onclose = async (ev) => {
             if (wsHeartbeatTimer) clearInterval(wsHeartbeatTimer);
-            // P2-06: Stop reconnecting on auth/policy denial codes (1008, 4401, 4403)
+            // P2-06: Attempt one silent token refresh on 1008 before halting reconnect
             if (ev && (ev.code === 1008 || ev.code === 4401 || ev.code === 4403)) {
+                if (ev.code === 1008 && !window._wsAuthRefreshTried) {
+                    window._wsAuthRefreshTried = true;
+                    try {
+                        const r = await fetch('/api/v1/auth/refresh', {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: { 'X-CSRF-Protection': '1' }
+                        });
+                        if (r.ok) {
+                            setTimeout(initWebSocket, 500);
+                            return;
+                        }
+                    } catch (_) { /* ignore */ }
+                }
                 if (window.SentinelShell) {
                     window.SentinelShell.setConnectionState('offline', 'Live stream closed: authentication required');
                 }
@@ -602,9 +617,22 @@ async function loadDashboardAnalytics(force = false) {
     }
 }
 
+function _chartThemeColors() {
+    const cs = getComputedStyle(document.documentElement);
+    const isDark = document.documentElement.dataset.theme === 'dark';
+    return {
+        inkSoft: cs.getPropertyValue('--ink-soft').trim() || (isDark ? '#C1C7D0' : '#4B4F5A'),
+        gridColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(20, 21, 23, 0.06)',
+        panel: cs.getPropertyValue('--panel').trim() || (isDark ? '#181C23' : '#FFFFFF'),
+        line: isDark ? '#60A5FA' : '#3d6b99',
+        fill: isDark ? 'rgba(96, 165, 250, 0.16)' : 'rgba(61, 107, 153, 0.15)',
+    };
+}
+
 function renderDailyTrendChart(labels, data) {
     const ctx = document.getElementById('alert-trend-chart');
     if (!ctx) return;
+    const tc = _chartThemeColors();
 
     if (trendChartInstance) {
         trendChartInstance.data.labels = labels;
@@ -620,13 +648,13 @@ function renderDailyTrendChart(labels, data) {
             datasets: [{
                 label: 'Daily Alert Count',
                 data: data,
-                borderColor: '#3d6b99',
-                backgroundColor: 'rgba(61, 107, 153, 0.15)',
+                borderColor: tc.line,
+                backgroundColor: tc.fill,
                 borderWidth: 3,
                 fill: true,
                 tension: 0.35,
                 pointRadius: 4,
-                pointBackgroundColor: '#3d6b99'
+                pointBackgroundColor: tc.line
             }]
         },
         options: {
@@ -634,8 +662,8 @@ function renderDailyTrendChart(labels, data) {
             maintainAspectRatio: false,
             plugins: { legend: { display: false } },
             scales: {
-                y: { beginAtZero: true, grid: { color: 'rgba(0, 0, 0, 0.05)' } },
-                x: { grid: { display: false } }
+                y: { beginAtZero: true, ticks: { color: tc.inkSoft }, grid: { color: tc.gridColor } },
+                x: { ticks: { color: tc.inkSoft }, grid: { display: false } }
             }
         }
     });
@@ -644,6 +672,7 @@ function renderDailyTrendChart(labels, data) {
 function renderCategoryChart(categories) {
     const ctx = document.getElementById('alert-category-chart');
     if (!ctx) return;
+    const tc = _chartThemeColors();
 
     const labels = categories.map(c => c.category.replaceAll('_', ' '));
     const counts = categories.map(c => c.count);
@@ -669,18 +698,36 @@ function renderCategoryChart(categories) {
                     '#8b5cf6'
                 ],
                 borderWidth: 2,
-                borderColor: '#ffffff'
+                borderColor: tc.panel
             }]
         },
         options: {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
-                legend: { position: 'right', labels: { boxWidth: 12, font: { size: 11 } } }
+                legend: { position: 'right', labels: { color: tc.inkSoft, boxWidth: 12, font: { size: 11 } } }
             }
         }
     });
 }
+
+window.addEventListener('sentinel:theme-change', () => {
+    const tc = _chartThemeColors();
+    if (trendChartInstance) {
+        trendChartInstance.data.datasets[0].borderColor = tc.line;
+        trendChartInstance.data.datasets[0].backgroundColor = tc.fill;
+        trendChartInstance.data.datasets[0].pointBackgroundColor = tc.line;
+        trendChartInstance.options.scales.y.ticks.color = tc.inkSoft;
+        trendChartInstance.options.scales.y.grid.color = tc.gridColor;
+        trendChartInstance.options.scales.x.ticks.color = tc.inkSoft;
+        trendChartInstance.update('none');
+    }
+    if (categoryChartInstance) {
+        categoryChartInstance.data.datasets[0].borderColor = tc.panel;
+        categoryChartInstance.options.plugins.legend.labels.color = tc.inkSoft;
+        categoryChartInstance.update('none');
+    }
+});
 
 function renderLeaderboard(analysts) {
     const tbody = document.getElementById('leaderboard-tbody');
@@ -688,7 +735,7 @@ function renderLeaderboard(analysts) {
     tbody.innerHTML = '';
 
     if (!analysts || analysts.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="4" style="text-align: center; color: var(--text-secondary);">No active analyst workloads recorded.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align: center; color: var(--ink-soft);">No active analyst workloads recorded.</td></tr>';
         return;
     }
 
@@ -830,10 +877,15 @@ function _applyLoadedAlerts(data, xTotalCount) {
     renderInbox(activeAlerts);
     renderQueueRail();
     if (activeAlerts.length > 0) {
-        const urlAlertId = new URLSearchParams(window.location.search).get('alert_id');
+        const urlParams = new URLSearchParams(window.location.search);
+        const urlAlertId = urlParams.get('alert_id');
+        const urlCaseId = urlParams.get('case_id');
         let currentId = activeAlerts[0].alert_id;
         if (urlAlertId && activeAlerts.some(a => a.alert_id === urlAlertId)) {
             currentId = urlAlertId;
+        } else if (urlCaseId && activeAlerts.some(a => String(a.active_case_id || '') === urlCaseId || a.alert_id === urlCaseId)) {
+            const matched = activeAlerts.find(a => String(a.active_case_id || '') === urlCaseId || a.alert_id === urlCaseId);
+            if (matched) currentId = matched.alert_id;
         } else if (activeAlertId && activeAlerts.some(a => a.alert_id === activeAlertId)) {
             currentId = activeAlertId;
         }
@@ -2115,6 +2167,11 @@ async function resolveCurrentCase(action) {
             return;
         }
 
+        alert.status = res.status || action;
+        if (window.SentinelQuery) {
+            window.SentinelQuery.invalidateQueries(['alerts']);
+            window.SentinelQuery.invalidateQueries(['metrics']);
+        }
         log(`Case #${shortId} closed: ${res.status || action}`, 'success');
         if (window.SentinelDialog && typeof window.SentinelDialog.toast === 'function') {
             window.SentinelDialog.toast(`Case #${shortId} updated (${res.status || action}).`, { variant: 'success' });
@@ -2351,13 +2408,13 @@ function renderSandboxVerdict(res, threshold) {
         badge.innerText = 'SANCTIONS BLOCKLIST HIT';
         badge.className = 'badge badge-red';
         verdictTitle.innerText = 'MANDATORY BLOCKLIST HIT IDENTIFIED (FREEZE FUNDS)';
-        verdictTitle.style.color = 'var(--accent-red)';
+        verdictTitle.style.color = 'var(--risk-high)';
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
-            <td><strong style="color: var(--accent-red); display: inline-flex; align-items: center;"><i data-lucide="ban" style="width:14px;height:14px;stroke-width:2.2;margin-right:5px;"></i> ${_esc(sanctionsHit.matched_entry?.name || '')}</strong></td>
+            <td><strong style="color: var(--risk-high); display: inline-flex; align-items: center;"><i data-lucide="ban" style="width:14px;height:14px;stroke-width:2.2;margin-right:5px;"></i> ${_esc(sanctionsHit.matched_entry?.name || '')}</strong></td>
             <td><span class="badge badge-red">${_esc(sanctionsHit.source_list || 'OFAC SDN List')}</span></td>
-            <td><strong style="color: var(--accent-red);">${Math.round(Number(sanctionsHit.score || 0) * 100)}%</strong></td>
+            <td><strong style="color: var(--risk-high);">${Math.round(Number(sanctionsHit.score || 0) * 100)}%</strong></td>
         `;
         tbody.appendChild(tr);
         log(`SANCTIONS BLOCKLIST HIT: ${sanctionsHit.matched_entry?.name || ''} matched ${sanctionsHit.source_list || ''}`, 'err');
@@ -2366,13 +2423,13 @@ function renderSandboxVerdict(res, threshold) {
         badge.innerText = 'PEP TIER MATCH (EDD REQUIRED)';
         badge.className = 'badge badge-orange';
         verdictTitle.innerText = `PEP TIER MATCH IDENTIFIED (${String(pepHit.pep_tier || '').replaceAll('_', ' ')})`;
-        verdictTitle.style.color = 'var(--accent-orange)';
+        verdictTitle.style.color = 'var(--risk-med)';
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
-            <td><strong style="display: inline-flex; align-items: center;"><i data-lucide="crown" style="width:14px;height:14px;stroke:var(--high);stroke-width:2;margin-right:5px;"></i> ${_esc(pepHit.matched_entry?.name || '')}</strong><br><small style="color: var(--text-secondary);">${_esc(pepHit.position || '')} (${_esc(pepHit.country || '')})</small></td>
+            <td><strong style="display: inline-flex; align-items: center;"><i data-lucide="crown" style="width:14px;height:14px;stroke:var(--high);stroke-width:2;margin-right:5px;"></i> ${_esc(pepHit.matched_entry?.name || '')}</strong><br><small style="color: var(--ink-soft);">${_esc(pepHit.position || '')} (${_esc(pepHit.country || '')})</small></td>
             <td><span class="badge badge-orange">${_esc(pepHit.pep_tier || '')}</span></td>
-            <td><strong style="color: var(--accent-orange);">${Math.round(Number(pepHit.score || 0) * 100)}%</strong></td>
+            <td><strong style="color: var(--risk-med);">${Math.round(Number(pepHit.score || 0) * 100)}%</strong></td>
         `;
         tbody.appendChild(tr);
         log(`PEP TIER MATCH: ${pepHit.matched_entry.name} (${pepHit.position}) requires Enhanced Due Diligence (EDD).`, 'warn');
@@ -2381,8 +2438,8 @@ function renderSandboxVerdict(res, threshold) {
         badge.innerText = 'CLEARED';
         badge.className = 'badge badge-green';
         verdictTitle.innerText = 'NO MATCHING SANCTIONS OR PEP PROFILES';
-        verdictTitle.style.color = '#10b981';
-        tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: var(--text-secondary);">No sanctioned profiles or PEP tier entities met the similarity threshold.</td></tr>';
+        verdictTitle.style.color = 'var(--risk-low)';
+        tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: var(--ink-soft);">No sanctioned profiles or PEP tier entities met the similarity threshold.</td></tr>';
         log('Identity screening cleared: No blocklist or PEP tier matches.', 'info');
     }
     if (window.lucide) lucide.createIcons();

@@ -102,9 +102,14 @@
 
     .rules-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
       gap: 20px;
       padding: 24px 32px;
+    }
+    @media (max-width: 768px) {
+      .rules-header { padding: 16px 16px 0; flex-direction: column; align-items: flex-start; gap: 12px; }
+      .rules-grid { padding: 16px; }
+      #rule-simulator-form + div, #simulator-section > div:last-child { grid-template-columns: 1fr !important; }
     }
 
     .rule-card {
@@ -189,7 +194,7 @@
     }
 
     .rule-param-group {
-      background: #F5F4F0;
+      background: var(--canvas-subtle);
       border: 1px solid var(--panel-edge);
       border-radius: var(--r-md);
       padding: 12px 14px;
@@ -218,7 +223,8 @@
       padding: 4px 8px;
       border-radius: var(--r-sm);
       border: 1px solid var(--panel-edge);
-      background: #FFFFFF;
+      background: var(--panel);
+      color: var(--ink);
       width: 120px;
       text-align: right;
     }
@@ -270,6 +276,7 @@
     <!-- Top Navigation -->
     <!-- @SENTINEL_TOPBAR -->
     <div class="sentinel-page-scroll">
+    <main id="sentinel-main-content">
 
     <!-- Header Section -->
     <div class="rules-header">
@@ -329,7 +336,7 @@
           </button>
         </form>
 
-        <div style="background:#F5F4F0; border:1px solid var(--panel-edge); border-radius:var(--r-md); padding:14px;">
+        <div style="background:var(--canvas-subtle); border:1px solid var(--panel-edge); border-radius:var(--r-md); padding:14px;">
           <div style="font-size:12px; font-weight:700; text-transform:uppercase; margin-bottom:8px;">Evaluation Result</div>
           <div id="sim-results" style="font-size:13px; font-family:var(--font-data); color:var(--ink);">
             <em>Click "Run Sandbox Test" to evaluate a synthetic transaction...</em>
@@ -338,6 +345,7 @@
       </div>
     </div>
 
+    </main>
     </div>
   </div>
 

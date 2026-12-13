@@ -148,7 +148,8 @@
       padding: 4px 8px;
       border-radius: var(--r-sm);
       border: 1px solid var(--panel-edge);
-      background: #FFFFFF;
+      background: var(--panel);
+      color: var(--ink);
       cursor: pointer;
     }
 
@@ -166,7 +167,7 @@
 
     .modal-card {
       background: var(--panel);
-      width: 460px;
+      width: min(460px, calc(100vw - 24px));
       border-radius: var(--r-lg);
       padding: 24px;
       border: 1px solid var(--panel-edge);
@@ -204,6 +205,7 @@
     <!-- Top Navigation -->
     <!-- @SENTINEL_TOPBAR -->
     <div class="sentinel-page-scroll">
+    <main id="sentinel-main-content">
 
     <!-- Header Section -->
     <div class="users-header">
@@ -245,6 +247,7 @@
       </div>
     </div>
 
+    </main>
     </div>
   </div>
 

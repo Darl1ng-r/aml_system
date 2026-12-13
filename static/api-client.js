@@ -360,7 +360,11 @@
                         return true;
                     }
                     if (r.status === 401 || r.status === 403) {
+                        clearClientSessionState();
                         broadcastAuthEvent({ type: 'AUTH_LOGOUT', ts: Date.now() });
+                        if (!window.location.pathname.startsWith('/login') && !window.location.pathname.startsWith('/rfi/')) {
+                            window.location.replace('/login');
+                        }
                     }
                     return false;
                 } catch (_) {

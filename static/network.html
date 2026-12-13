@@ -20,7 +20,7 @@
       --border-focus: #141517;
       --text-main: #141517;
       --text-muted: #5C6068;
-      --text-dim: #8C919B;
+      --text-dim: #5C6068;
       --accent-cyan: #141517;
       --accent-blue: #141517;
       --accent-emerald: #1F7A4D;
@@ -127,17 +127,19 @@
     .controls-bar {
       position: absolute;
       top: 16px;
-      left: 16px;
+      inset-inline-start: 16px;
       z-index: 10;
-      background: rgba(255, 255, 255, 0.94);
+      background: var(--bg-surface);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
       border: 1px solid var(--border-subtle);
       border-radius: 14px;
       padding: 8px 12px;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 0.65rem;
+      max-width: calc(100% - 32px);
       box-shadow: 0 10px 28px -8px rgba(20, 21, 23, 0.14);
     }
     .input-account {
@@ -173,16 +175,16 @@
       flex: 1;
       height: 100%;
       background:
-        linear-gradient(rgba(20, 21, 23, 0.045) 1px, transparent 1px) 0 0/24px 24px,
-        linear-gradient(90deg, rgba(20, 21, 23, 0.045) 1px, transparent 1px) 0 0/24px 24px,
-        #FAF9F6;
+        linear-gradient(var(--border-subtle) 1px, transparent 1px) 0 0/24px 24px,
+        linear-gradient(90deg, var(--border-subtle) 1px, transparent 1px) 0 0/24px 24px,
+        var(--bg-elevated);
     }
 
     /* Side Properties Drawer */
     .drawer {
-      width: 340px;
+      width: min(340px, 100%);
       background: var(--bg-surface);
-      border-left: 1px solid var(--border-subtle);
+      border-inline-start: 1px solid var(--border-subtle);
       padding: 1.25rem;
       display: flex;
       flex-direction: column;
@@ -220,20 +222,37 @@
     .legend {
       position: absolute;
       bottom: 16px;
-      left: 16px;
+      inset-inline-start: 16px;
       z-index: 10;
-      background: rgba(255, 255, 255, 0.94);
+      background: var(--bg-surface);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
       border: 1px solid var(--border-subtle);
       border-radius: 9999px;
       padding: 8px 16px;
       display: flex;
+      flex-wrap: wrap;
       gap: 1rem;
       font-size: 0.75rem;
       font-weight: 500;
       color: var(--text-muted);
+      max-width: calc(100% - 32px);
       box-shadow: 0 8px 24px -8px rgba(20, 21, 23, 0.12);
+    }
+    @media (max-width: 900px) {
+      .graph-layout {
+        flex-direction: column;
+        height: auto;
+        min-height: calc(100vh - 56px);
+      }
+      #networkCanvas {
+        min-height: 440px;
+      }
+      .drawer {
+        width: 100%;
+        border-inline-start: none;
+        border-top: 1px solid var(--border-subtle);
+      }
     }
     .legend-item { display: flex; align-items: center; gap: 0.4rem; }
     .legend-dot { width: 10px; height: 10px; border-radius: 50%; }
@@ -259,7 +278,8 @@
   <!-- Top Navigation Header -->
     <!-- @SENTINEL_TOPBAR -->
 
-  <div class="graph-layout">
+  <main id="sentinel-main-content" class="graph-layout">
+    <h1 style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">Network Topology &amp; Money-Flow Graph Explorer</h1>
     <!-- Floating Toolbar -->
     <div class="controls-bar">
       <label for="targetEntityInput" class="sr-only" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">Target Account or Entity ID</label>
@@ -342,7 +362,7 @@
       <div class="legend-item"><div class="legend-dot" style="background:#ef4444;"></div> Sanctions Hit / Shell</div>
       <div class="legend-item"><div class="legend-dot" style="background:#141517;"></div> Corporate / UBO Node</div>
     </div>
-  </div>
+  </main>
 
   <div id="toast" class="toast"></div>
 
@@ -382,19 +402,31 @@
       nodesDataSet = new vis.DataSet([]);
       edgesDataSet = new vis.DataSet([]);
 
+      const isDark = () => document.documentElement.dataset.theme === 'dark';
+      const graphColors = () => {
+        const dark = isDark();
+        return {
+          nodeText: dark ? '#F1F3F5' : '#141517',
+          nodeBg: dark ? 'rgba(24, 28, 35, 0.88)' : 'rgba(255, 255, 255, 0.88)',
+          edgeColor: dark ? '#64748B' : '#9CA1AB',
+          edgeText: dark ? '#C1C7D0' : '#3F434C',
+          edgeBg: dark ? 'rgba(24, 28, 35, 0.90)' : 'rgba(255, 255, 255, 0.90)',
+        };
+      };
+      const gc = graphColors();
       const data = { nodes: nodesDataSet, edges: edgesDataSet };
       const options = {
         nodes: {
           shape: 'dot',
           size: 16,
           margin: 8,
-          font: { color: '#141517', face: 'Inter', size: 12, background: 'rgba(255,255,255,0.88)', strokeWidth: 0 },
+          font: { color: gc.nodeText, face: 'Inter', size: 12, background: gc.nodeBg, strokeWidth: 0 },
           borderWidth: 2
         },
         edges: {
-          color: { color: '#9CA1AB', highlight: '#F5A623' },
+          color: { color: gc.edgeColor, highlight: '#F5A623' },
           arrows: { to: { enabled: true, scaleFactor: 0.6 } },
-          font: { size: 10, color: '#3F434C', background: 'rgba(255,255,255,0.90)', strokeWidth: 0, align: 'top' },
+          font: { size: 10, color: gc.edgeText, background: gc.edgeBg, strokeWidth: 0, align: 'top' },
           smooth: { type: 'curvedCW', roundness: 0.16 }
         },
         physics: {
@@ -411,6 +443,14 @@
       };
 
       network = new vis.Network(container, data, options);
+      window.addEventListener('sentinel:theme-change', () => {
+        if (!network) return;
+        const nc = graphColors();
+        network.setOptions({
+          nodes: { font: { color: nc.nodeText, background: nc.nodeBg } },
+          edges: { color: { color: nc.edgeColor, highlight: '#F5A623' }, font: { color: nc.edgeText, background: nc.edgeBg } },
+        });
+      });
 
       network.on('click', function(params) {
         if (params.nodes.length > 0) {
@@ -440,19 +480,6 @@
               if (!res.ok) throw new Error(`HTTP ${res.status}`);
               return res.json();
             });
-        if ((!data.nodes || data.nodes.length === 0) && entityId === 'auto') {
-          const fallbackUrl = `/api/v1/network/expand/ACCT-0a2e9dcd?hops=${hops}`;
-          const fb = window.SentinelQuery
-            ? await window.SentinelQuery.fetchJson(['network', 'expand', 'ACCT-0a2e9dcd', hops], fallbackUrl, {
-                abortKey: 'network-expand',
-                staleTime: 20000,
-              }).catch(() => null)
-            : await fetch(fallbackUrl, { credentials: 'include' }).then((r) => (r.ok ? r.json() : null));
-          if (fb) {
-            data = fb;
-            data.resolved_entity = 'ACCT-0a2e9dcd';
-          }
-        }
         const effectiveTarget = data.resolved_entity || entityId;
         if (inputEl && data.resolved_entity && !rawInput) {
           inputEl.value = data.resolved_entity;
@@ -492,6 +519,7 @@
           return;
         }
 
+        const isDarkTheme = document.documentElement.dataset.theme === 'dark';
         nodesDataSet.add(visNodes);
         edgesDataSet.add(rawEdges.map(e => ({
           from: e.source,
@@ -499,7 +527,12 @@
           amount: e.properties && e.properties.amount ? Number(e.properties.amount) : 0,
           edgeType: e.type || 'TRANSFERS_TO',
           label: e.properties && e.properties.amount ? `$${Number(e.properties.amount).toLocaleString()}` : (e.type || ''),
-          font: { size: 10, color: '#5C6068', background: 'rgba(255,255,255,0.88)', strokeWidth: 0 }
+          font: {
+            size: 10,
+            color: isDarkTheme ? '#C1C7D0' : '#5C6068',
+            background: isDarkTheme ? 'rgba(24, 28, 35, 0.88)' : 'rgba(255,255,255,0.88)',
+            strokeWidth: 0
+          }
         })));
 
         const banner = document.getElementById('demoModeBanner');

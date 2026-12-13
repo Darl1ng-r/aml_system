@@ -1,19 +1,19 @@
 {
   "version": 1,
-  "build_hash": "v-5654bfd70dcb",
-  "total_raw_bytes": 497340,
-  "total_min_bytes": 328135,
-  "saved_bytes": 169205,
+  "build_hash": "v-dc30d2f7370a",
+  "total_raw_bytes": 505513,
+  "total_min_bytes": 333374,
+  "saved_bytes": 172139,
   "assets": {
     "app.js": {
-      "dist": "dist/app.2716d08d.min.js",
-      "url": "/static/dist/app.2716d08d.min.js",
-      "hash": "2716d08d",
-      "sha256": "2716d08da01cb3867d31e4b8d048dd7d2923ca32d2c1ff70492e4a2613352f48",
-      "raw_bytes": 103798,
-      "min_bytes": 67004,
-      "brotli_bytes": 16870,
-      "gzip_bytes": 19603
+      "dist": "dist/app.9f1ed5b1.min.js",
+      "url": "/static/dist/app.9f1ed5b1.min.js",
+      "hash": "9f1ed5b1",
+      "sha256": "9f1ed5b11d7b35346f0d661c1e30a6fd6774c30713e56687d3990f9bb8b307fc",
+      "raw_bytes": 106625,
+      "min_bytes": 68815,
+      "brotli_bytes": 17283,
+      "gzip_bytes": 20076
     },
     "sentinel-i18n.js": {
       "dist": "dist/sentinel-i18n.371854a6.min.js",
@@ -26,14 +26,14 @@
       "gzip_bytes": 9370
     },
     "api-client.js": {
-      "dist": "dist/api-client.cdbf81ec.min.js",
-      "url": "/static/dist/api-client.cdbf81ec.min.js",
-      "hash": "cdbf81ec",
-      "sha256": "cdbf81ec5c6e69fac0eecfa50827c2f2902e3158c0398c7f7622b468c5f614d5",
-      "raw_bytes": 35681,
-      "min_bytes": 15915,
-      "brotli_bytes": 5143,
-      "gzip_bytes": 5863
+      "dist": "dist/api-client.743d9658.min.js",
+      "url": "/static/dist/api-client.743d9658.min.js",
+      "hash": "743d9658",
+      "sha256": "743d9658e9cf9a5bba3b50107e3651f1ada755d998d1670b2daa2dcc4d3a6d4d",
+      "raw_bytes": 35948,
+      "min_bytes": 16050,
+      "brotli_bytes": 5146,
+      "gzip_bytes": 5864
     },
     "sentinel-query.js": {
       "dist": "dist/sentinel-query.964a0ed2.min.js",
@@ -46,14 +46,14 @@
       "gzip_bytes": 2974
     },
     "sentinel-shell.js": {
-      "dist": "dist/sentinel-shell.55b4a7d2.min.js",
-      "url": "/static/dist/sentinel-shell.55b4a7d2.min.js",
-      "hash": "55b4a7d2",
-      "sha256": "55b4a7d2c96b005d9fe72a8e5aeb1a8bb2307b3dbe5914e55ac219deb751b2bf",
-      "raw_bytes": 36764,
-      "min_bytes": 21693,
-      "brotli_bytes": 5808,
-      "gzip_bytes": 6678
+      "dist": "dist/sentinel-shell.14930017.min.js",
+      "url": "/static/dist/sentinel-shell.14930017.min.js",
+      "hash": "14930017",
+      "sha256": "14930017bfa9ecb9719835fcd0309b32abcaed0bc8553143362f4bbb3f0be9be",
+      "raw_bytes": 38939,
+      "min_bytes": 22712,
+      "brotli_bytes": 6078,
+      "gzip_bytes": 6990
     },
     "sentinel-ux.js": {
       "dist": "dist/sentinel-ux.dbc1d7bd.min.js",
@@ -96,14 +96,14 @@
       "gzip_bytes": 4206
     },
     "login.js": {
-      "dist": "dist/login.4c3eba3c.min.js",
-      "url": "/static/dist/login.4c3eba3c.min.js",
-      "hash": "4c3eba3c",
-      "sha256": "4c3eba3ca9b3561242a5fe2caaf777822ebf580637fca3f9b31ef92fa2e896ff",
-      "raw_bytes": 26413,
-      "min_bytes": 12435,
-      "brotli_bytes": 3112,
-      "gzip_bytes": 3684
+      "dist": "dist/login.153aa847.min.js",
+      "url": "/static/dist/login.153aa847.min.js",
+      "hash": "153aa847",
+      "sha256": "153aa847f701d22e6b993b4cd502b49d46a3ff31608273c2ce5e33ffc361dfad",
+      "raw_bytes": 26986,
+      "min_bytes": 12745,
+      "brotli_bytes": 3205,
+      "gzip_bytes": 3801
     },
     "lucide.min.js": {
       "dist": "dist/lucide.55e2cc1d.min.js",
@@ -116,14 +116,14 @@
       "gzip_bytes": 3033
     },
     "style.css": {
-      "dist": "dist/style.01846cc1.min.css",
-      "url": "/static/dist/style.01846cc1.min.css",
-      "hash": "01846cc1",
-      "sha256": "01846cc11d83512b0936afbd6dce6f7735a03678c8824c588e0b857487c7da9e",
-      "raw_bytes": 65640,
-      "min_bytes": 48393,
-      "brotli_bytes": 8645,
-      "gzip_bytes": 9757
+      "dist": "dist/style.f4d6a1b4.min.css",
+      "url": "/static/dist/style.f4d6a1b4.min.css",
+      "hash": "f4d6a1b4",
+      "sha256": "f4d6a1b4b20ebab5e597c9ac5a80db6924cebf45b62941a13ae95928cf386489",
+      "raw_bytes": 67971,
+      "min_bytes": 50357,
+      "brotli_bytes": 8728,
+      "gzip_bytes": 9892
     },
     "landing.css": {
       "dist": "dist/landing.465a2bad.min.css",

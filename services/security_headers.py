@@ -164,12 +164,21 @@ class SecurityHeadersMiddleware:
         headers: MutableHeaders,
         path: str,
         state: dict,
+        *,
+        status_code: int | None = None,
     ) -> None:
         csp_nonce = state.get("csp_nonce")
         nonce_applied = bool(state.get("csp_nonce_applied", False))
 
+        # RFC 9110 §15.4.5: Do not overwrite a cached 200 HTML response's nonce-enforced CSP
+        # with un-nonced DEFAULT_CSP on a 304 Not Modified revalidation response.
+        is_html_304_without_nonce = (
+            status_code == 304 and not nonce_applied and not _is_api_or_machine_path(path)
+        )
         existing_csp = (headers.get("content-security-policy") or "").strip().lower()
-        if not (existing_csp.startswith("default-src 'none'") and "sandbox" in existing_csp):
+        if not is_html_304_without_nonce and not (
+            existing_csp.startswith("default-src 'none'") and "sandbox" in existing_csp
+        ):
             headers["Content-Security-Policy"] = self._effective_csp(
                 path,
                 csp_nonce=csp_nonce,
@@ -247,7 +256,7 @@ class SecurityHeadersMiddleware:
         async def send_with_security_headers(message: Message) -> None:
             if message.get("type") == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                self._apply_headers(headers, path, state)
+                self._apply_headers(headers, path, state, status_code=message.get("status"))
             await send(message)
 
         await self.app(scope, receive, send_with_security_headers)
@@ -259,5 +268,5 @@ class SecurityHeadersMiddleware:
             request.state.csp_nonce = secrets.token_urlsafe(16)
         response = await call_next(request)
         state_dict = getattr(request.state, "_state", {})
-        self._apply_headers(response.headers, path, state_dict)
+        self._apply_headers(response.headers, path, state_dict, status_code=response.status_code)
         return response

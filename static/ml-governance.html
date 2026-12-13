@@ -20,7 +20,7 @@
       --border-focus: #141517;
       --text-main: #141517;
       --text-muted: #5C6068;
-      --text-dim: #8C919B;
+      --text-dim: #5C6068;
       --accent-cyan: #141517;
       --accent-blue: #141517;
       --accent-emerald: #1F7A4D;
@@ -201,7 +201,7 @@
     .wf-track {
       flex: 1;
       height: 22px;
-      background: #060910;
+      background: var(--bg-elevated);
       border: 1px solid var(--border-subtle);
       border-radius: 4px;
       position: relative;
@@ -227,7 +227,7 @@
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 6px;
-      background: #060910;
+      background: var(--bg-elevated);
       padding: 10px;
       border-radius: 9px;
       border: 1px solid var(--border-subtle);
@@ -239,6 +239,11 @@
       text-align: center;
     }
     .matrix-cell-val { font-size: 1.1rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; }
+    @media (max-width: 960px) {
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .main-container { padding: 1.25rem 1rem; }
+      .wf-label { width: 120px; }
+    }
 
     .toast {
       position: fixed;
@@ -262,7 +267,7 @@
     <!-- @SENTINEL_TOPBAR -->
   <div class="sentinel-page-scroll">
 
-  <div class="main-container">
+  <main id="sentinel-main-content" class="main-container">
 
     <!-- Top Header & Action Row -->
     <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -334,7 +339,7 @@
           <!-- Waterfall bars injected via JS -->
         </div>
 
-        <div id="narrativeBox" style="background:#060910; border:1px solid var(--border-subtle); border-radius: 8px; padding:0.85rem; font-size:0.75rem; color:#7dd3fc; line-height:1.45;">
+        <div id="narrativeBox" style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius: 8px; padding:0.85rem; font-size:0.75rem; color:var(--text-main); line-height:1.45;">
           Loading feature attribution model...
         </div>
       </div>
@@ -343,21 +348,21 @@
       <div class="card">
         <div class="card-title">
           <span>Model Performance &amp; Concept Drift</span>
-          <span style="font-size:0.7rem; color:var(--accent-emerald); font-family:'JetBrains Mono',monospace;" id="driftBadge">NO_DRIFT (PSI: 0.041)</span>
+          <span style="font-size:0.7rem; color:var(--text-muted); font-family:'JetBrains Mono',monospace;" id="driftBadge">—</span>
         </div>
 
         <div class="grid-3">
           <div class="kpi-tile" style="padding:0.6rem;">
             <div class="kpi-label">Precision</div>
-            <div class="kpi-value" style="font-size:1.1rem; color:#16653E;" id="valPrecision">91.2%</div>
+            <div class="kpi-value" style="font-size:1.1rem; color:#16653E;" id="valPrecision">—</div>
           </div>
           <div class="kpi-tile" style="padding:0.6rem;">
             <div class="kpi-label">Recall</div>
-            <div class="kpi-value" style="font-size:1.1rem; color:#9A5B0A;" id="valRecall">92.8%</div>
+            <div class="kpi-value" style="font-size:1.1rem; color:#9A5B0A;" id="valRecall">—</div>
           </div>
           <div class="kpi-tile" style="padding:0.6rem;">
             <div class="kpi-label">ROC-AUC</div>
-            <div class="kpi-value" style="font-size:1.1rem; color:#6D28D9;" id="valAuc">0.967</div>
+            <div class="kpi-value" style="font-size:1.1rem; color:#6D28D9;" id="valAuc">—</div>
           </div>
         </div>
 
@@ -366,19 +371,19 @@
         <div class="matrix-box">
           <div class="matrix-cell">
             <div style="font-size:0.65rem; color:var(--text-dim);">TRUE NEGATIVE</div>
-            <div class="matrix-cell-val" style="color:#16653E;" id="cmTn">2,450</div>
+            <div class="matrix-cell-val" style="color:#16653E;" id="cmTn">—</div>
           </div>
           <div class="matrix-cell">
             <div style="font-size:0.65rem; color:var(--text-dim);">FALSE POSITIVE</div>
-            <div class="matrix-cell-val" style="color:#A82E27;" id="cmFp">112</div>
+            <div class="matrix-cell-val" style="color:#A82E27;" id="cmFp">—</div>
           </div>
           <div class="matrix-cell">
             <div style="font-size:0.65rem; color:var(--text-dim);">FALSE NEGATIVE</div>
-            <div class="matrix-cell-val" style="color:#A82E27;" id="cmFn">28</div>
+            <div class="matrix-cell-val" style="color:#A82E27;" id="cmFn">—</div>
           </div>
           <div class="matrix-cell">
             <div style="font-size:0.65rem; color:var(--text-dim);">TRUE POSITIVE</div>
-            <div class="matrix-cell-val" style="color:#9A5B0A;" id="cmTp">384</div>
+            <div class="matrix-cell-val" style="color:#9A5B0A;" id="cmTp">—</div>
           </div>
         </div>
 
@@ -389,7 +394,7 @@
 
     </div>
 
-  </div>
+  </main>
 
   </div>
   <div class="toast" id="toast"></div>
@@ -402,39 +407,49 @@
       setTimeout(() => { t.style.display = 'none'; }, 3000);
     }
 
+    const _escMl = (v) => window.escapeHtml ? window.escapeHtml(v) : String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
     async function loadFeedbackStats() {
       try {
         const res = await fetch('/api/v1/ml/feedback-stats', { credentials: 'include' });
-        if (!res.ok) return;
+        if (!res.ok) {
+          showToast(`Feedback stats unavailable (HTTP ${res.status})`);
+          return;
+        }
         const d = await res.json();
         document.getElementById('kpiTotalSamples').innerText = d.total_labeled_samples || 0;
         document.getElementById('kpiFalsePositives').innerText = d.false_positives_learned || 0;
         document.getElementById('kpiFpRate').innerText = d.false_positive_reduction_rate || '0.0%';
       } catch (err) {
+        showToast('Failed to load feedback stats.');
         console.debug('Failed to fetch feedback stats:', err);
       }
     }
 
     async function loadModelInventory() {
+      const container = document.getElementById('modelsGrid');
       try {
         const res = await fetch('/api/v1/ml/models', { credentials: 'include' });
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (container) container.innerHTML = `<div style="grid-column:1/-1; color:var(--accent-crimson); font-size:0.82rem;">Model inventory unavailable (HTTP ${res.status}).</div>`;
+          return;
+        }
         const d = await res.json();
-        const container = document.getElementById('modelsGrid');
         container.innerHTML = (d.models || []).map(m => `
           <div style="background:var(--bg-card); border:1px solid var(--border-subtle); border-radius: 9px; padding:0.9rem;">
             <div style="display:flex; justify-content:space-between; align-items:center;">
-              <span style="font-weight:600; font-size:0.85rem; color:var(--text-main);">${m.name}</span>
-              <span style="font-size:0.65rem; font-family:'JetBrains Mono',monospace; color:var(--accent-emerald);">${m.status}</span>
+              <span style="font-weight:600; font-size:0.85rem; color:var(--text-main);">${_escMl(m.name)}</span>
+              <span style="font-size:0.65rem; font-family:'JetBrains Mono',monospace; color:var(--accent-emerald);">${_escMl(m.status)}</span>
             </div>
-            <div style="font-size:0.7rem; color:var(--text-muted); margin-top:4px;">Type: ${m.type}</div>
+            <div style="font-size:0.7rem; color:var(--text-muted); margin-top:4px;">Type: ${_escMl(m.type)}</div>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.6rem; font-family:'JetBrains Mono',monospace; font-size:0.75rem;">
-              <span style="color:var(--text-dim);">Accuracy: ${(m.accuracy * 100).toFixed(1)}%</span>
-              <span style="color:var(--accent-blue);">${m.learning_mode}</span>
+              <span style="color:var(--text-dim);">Accuracy: ${(Number(m.accuracy || 0) * 100).toFixed(1)}%</span>
+              <span style="color:var(--accent-blue);">${_escMl(m.learning_mode)}</span>
             </div>
           </div>
         `).join('');
       } catch (err) {
+        if (container) container.innerHTML = `<div style="grid-column:1/-1; color:var(--accent-crimson); font-size:0.82rem;">Error loading model inventory.</div>`;
         console.debug('Failed to load models:', err);
       }
     }
@@ -484,7 +499,7 @@
           const widthPct = Math.min(100, Math.abs(s.impact) * 100);
           return `
             <div class="waterfall-row">
-              <div class="wf-label">${s.feature}</div>
+              <div class="wf-label">${_escMl(s.feature)}</div>
               <div class="wf-track">
                 <div class="wf-bar ${isPos ? 'pos' : 'neg'}" style="left:${leftPct}%; width:${widthPct}%;"></div>
               </div>
@@ -508,7 +523,11 @@
     async function loadReports() {
       try {
         const res = await fetch('/api/v1/ml/reports', { credentials: 'include' });
-        if (!res.ok) return;
+        if (!res.ok) {
+          const driftEl = document.getElementById('driftBadge');
+          if (driftEl) driftEl.innerText = `UNAVAILABLE (HTTP ${res.status})`;
+          return;
+        }
         const d = await res.json();
 
         document.getElementById('valPrecision').innerText = `${(d.performance_metrics.precision * 100).toFixed(1)}%`;

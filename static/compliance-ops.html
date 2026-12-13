@@ -19,7 +19,7 @@
       --border-focus: #141517;
       --text-main: #141517;
       --text-muted: #5C6068;
-      --text-dim: #8C919B;
+      --text-dim: #5C6068;
       --accent-cyan: #141517;
       --accent-blue: #141517;
       --accent-emerald: #1F7A4D;
@@ -67,7 +67,7 @@
     .tab-btn.active { background: #141517; color: #FFFFFF; border-color: #141517; }
     .panel { display: none; }
     .panel.active { display: block; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 1rem; margin-bottom: 1rem; }
     .card {
       background: var(--bg-panel);
       border: 1px solid var(--border-subtle);
@@ -139,7 +139,7 @@
     <!-- @SENTINEL_TOPBAR -->
   <div class="sentinel-page-scroll">
 
-  <div class="container">
+  <main id="sentinel-main-content" class="container">
     <div class="header-row">
       <div>
         <h1 style="font-size:1.35rem; font-weight:700;">Compliance Operations Hub</h1>
@@ -282,7 +282,7 @@
           </div>
           <pre id="dsarOutput" class="json-box">Enter an account number to export data subject records.</pre>
         </div>
-        <div class="card">
+        <div class="card" data-role="MLRO,ADMIN">
           <div class="card-title">Place / Release Regulatory Legal Hold</div>
           <form onsubmit="createLegalHold(event)" class="form-grid" style="margin-bottom:1rem;">
             <div><label for="lhAccountId">Account UUID</label><input id="lhAccountId" required placeholder="UUID"></div>
@@ -514,12 +514,37 @@
         </table>
       </div>
     </section>
-  </div>
+  </main>
 
   </div>
   <div id="toast" class="toast"></div>
 <script>
-    const DEFAULT_TENANT = '00000000-0000-0000-0000-000000000001';
+    let currentTenantId = null;
+    let currentUserRole = String(localStorage.getItem('role') || '').toUpperCase();
+
+    async function hydrateOpsSessionContext() {
+      try {
+        const me = window.SentinelQuery
+          ? await window.SentinelQuery.fetchJson(['auth', 'me'], '/api/v1/auth/me', { staleTime: 60000 })
+          : await apiJson('/api/v1/auth/me');
+        if (me) {
+          if (me.tenant_id) currentTenantId = String(me.tenant_id);
+          if (me.role) currentUserRole = String(me.role).toUpperCase();
+        }
+      } catch (_) { /* ignore */ }
+      applyOpsRoleVisibility();
+    }
+
+    function applyOpsRoleVisibility() {
+      const role = currentUserRole;
+      if (!role || role === 'SUPER_ADMIN' || role === 'SUPERADMIN') return;
+      document.querySelectorAll('[data-role]').forEach((el) => {
+        const allowed = String(el.getAttribute('data-role') || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
+        if (allowed.length && !allowed.includes(role)) {
+          el.style.display = 'none';
+        }
+      });
+    }
 
     function showToast(msg) {
       const t = document.getElementById('toast');
@@ -776,16 +801,17 @@
     async function onboardIndividual(e) {
       e.preventDefault();
       try {
+        const payload = {
+          name: document.getElementById('indName').value.trim(),
+          account_number: document.getElementById('indAcc').value.trim(),
+          swift_bic: document.getElementById('indBic').value.trim().toUpperCase() || null,
+          date_of_birth: document.getElementById('indDob').value.trim() || null
+        };
+        if (currentTenantId) payload.tenant_id = currentTenantId;
         await apiJson('/api/v1/onboard/accounts/individual', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            tenant_id: DEFAULT_TENANT,
-            name: document.getElementById('indName').value.trim(),
-            account_number: document.getElementById('indAcc').value.trim(),
-            swift_bic: document.getElementById('indBic').value.trim().toUpperCase() || null,
-            date_of_birth: document.getElementById('indDob').value.trim() || null
-          })
+          body: JSON.stringify(payload)
         });
         showToast('Individual account onboarded.');
         loadAccounts();
@@ -795,17 +821,18 @@
     async function onboardCorporate(e) {
       e.preventDefault();
       try {
+        const payload = {
+          company_name: document.getElementById('corpName').value.trim(),
+          registration_number: document.getElementById('corpReg').value.trim(),
+          account_number: document.getElementById('corpAcc').value.trim(),
+          swift_bic: document.getElementById('corpBic').value.trim().toUpperCase() || null,
+          ubos: []
+        };
+        if (currentTenantId) payload.tenant_id = currentTenantId;
         await apiJson('/api/v1/onboard/accounts/corporate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            tenant_id: DEFAULT_TENANT,
-            company_name: document.getElementById('corpName').value.trim(),
-            registration_number: document.getElementById('corpReg').value.trim(),
-            account_number: document.getElementById('corpAcc').value.trim(),
-            swift_bic: document.getElementById('corpBic').value.trim().toUpperCase() || null,
-            ubos: []
-          })
+          body: JSON.stringify(payload)
         });
         showToast('Corporate entity onboarded.');
         loadAccounts();
@@ -1104,11 +1131,12 @@
             <td>${esc(s.requested_by)}</td>
             <td class="mono">${esc((s.expires_at || '').slice(0, 10))}</td>
             <td style="display:flex; gap:6px; flex-wrap:wrap;">
-              ${s.status === 'PENDING_APPROVAL' ? `<button class="btn btn-emerald" style="padding:4px 10px; font-size:0.75rem;" onclick="approveSnooze('${esc(s.id)}')">Approve</button>` : ''}
-              ${s.status !== 'REVOKED' ? `<button class="btn btn-danger" style="padding:4px 10px; font-size:0.75rem;" onclick="revokeSnooze('${esc(s.id)}')">Revoke</button>` : 'Revoked'}
+              ${s.status === 'PENDING_APPROVAL' ? `<button class="btn btn-emerald" data-role="MLRO,ADMIN" style="padding:4px 10px; font-size:0.75rem;" onclick="approveSnooze('${esc(s.id)}')">Approve</button>` : ''}
+              ${s.status !== 'REVOKED' ? `<button class="btn btn-danger" data-role="MLRO,ADMIN" style="padding:4px 10px; font-size:0.75rem;" onclick="revokeSnooze('${esc(s.id)}')">Revoke</button>` : 'Revoked'}
             </td>
           </tr>
         `).join('');
+        applyOpsRoleVisibility();
       } catch (err) { tbody.innerHTML = `<tr><td colspan="6" style="color:var(--accent-crimson);">${esc(err.message)}</td></tr>`; }
     }
 
@@ -1166,11 +1194,12 @@
             <td>${esc(w.requested_by || w.cleared_by || '-')}</td>
             <td>${esc(w.approved_by || '-')}</td>
             <td style="display:flex; gap:6px; flex-wrap:wrap;">
-              ${w.status === 'PENDING_APPROVAL' ? `<button class="btn btn-emerald" style="padding:4px 10px; font-size:0.75rem;" onclick="approveWhitelist('${esc(w.id)}')">Approve</button>` : ''}
-              ${w.status !== 'REVOKED' ? `<button class="btn btn-danger" style="padding:4px 10px; font-size:0.75rem;" onclick="revokeWhitelist('${esc(w.id)}')">Revoke</button>` : 'Revoked'}
+              ${w.status === 'PENDING_APPROVAL' ? `<button class="btn btn-emerald" data-role="MLRO,ADMIN" style="padding:4px 10px; font-size:0.75rem;" onclick="approveWhitelist('${esc(w.id)}')">Approve</button>` : ''}
+              ${w.status !== 'REVOKED' ? `<button class="btn btn-danger" data-role="MLRO,ADMIN" style="padding:4px 10px; font-size:0.75rem;" onclick="revokeWhitelist('${esc(w.id)}')">Revoke</button>` : 'Revoked'}
             </td>
           </tr>
         `).join('');
+        applyOpsRoleVisibility();
       } catch (err) { tbody.innerHTML = `<tr><td colspan="6" style="color:var(--accent-crimson);">${esc(err.message)}</td></tr>`; }
     }
 
@@ -1355,7 +1384,18 @@
       }
     }
 
-    window.addEventListener('DOMContentLoaded', loadCases);
+    window.addEventListener('DOMContentLoaded', async () => {
+      await hydrateOpsSessionContext();
+      await loadCases();
+      const urlCaseId = new URLSearchParams(window.location.search).get('case_id');
+      if (urlCaseId && _casesCache.length) {
+        const match = _casesCache.find(c => String(c.id) === urlCaseId);
+        if (match) {
+          setCaseFilter('ALL');
+          showToast(`Selected case: ${match.case_number || match.title || urlCaseId.slice(0, 8)}`);
+        }
+      }
+    });
   </script>
 </body>
 </html>

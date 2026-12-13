@@ -277,7 +277,7 @@ export interface Schemas {
     company_name: string;
     registration_number: string;
     swift_bic?: string | null;
-    tenant_id: string;
+    tenant_id?: string | null;
     ubos?: Schemas['UboDetail'][];
   };
   CustomASTDryRunPayload: {
@@ -502,7 +502,7 @@ export interface Schemas {
     date_of_birth?: string | null;
     name: string;
     swift_bic?: string | null;
-    tenant_id: string;
+    tenant_id?: string | null;
   };
   InvoiceGenerateRequest: {
     tax_rate_pct?: number;
@@ -1301,6 +1301,7 @@ export type ApiEndpoints = {
   "/audit": "GET";
   "/audit/logs": "GET";
   "/audit/model-reports": "GET";
+  "/compliance-ops": "GET";
   "/compliance/ops": "GET";
   "/customers": "GET";
   "/customers/{id}": "GET";

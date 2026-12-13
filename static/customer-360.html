@@ -16,11 +16,11 @@
       --border-focus: #141517;
       --text-main: #141517;
       --text-muted: #5C6068;
-      --text-dim: #6B6F7A;
+      --text-dim: #5C6068;
       --accent-cyan: #141517;
       --accent-blue: #141517;
       --accent-emerald: #4C7A5E;
-      --accent-amber: #F5A623;
+      --accent-amber: #9A5B0A;
       --accent-crimson: #C1443B;
       --accent-purple: #141517;
     }
@@ -123,8 +123,8 @@
       overflow: hidden;
     }
     .customer-sidebar {
-      background: #F5F4F0;
-      border-right: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      border-inline-end: 1px solid var(--border-subtle);
       display: flex;
       flex-direction: column;
       height: 100%;
@@ -135,7 +135,7 @@
     }
     .search-input {
       width: 100%;
-      background: #FFFFFF;
+      background: var(--bg-surface);
       border: 1px solid var(--border-subtle);
       border-radius: 6px;
       padding: 8px 12px;
@@ -154,8 +154,8 @@
       transition: background 0.15s;
     }
     .customer-item:hover, .customer-item.active {
-      background: #E7EDF4;
-      border-left: 3px solid var(--accent-blue);
+      background: var(--active-bg);
+      border-inline-start: 3px solid var(--accent-blue);
     }
     .customer-name { font-weight: 600; font-size: 0.85rem; color: var(--text-main); }
     .customer-sub { font-size: 0.725rem; color: var(--text-dim); margin-top: 2px; font-family: 'JetBrains Mono', monospace; }
@@ -353,6 +353,21 @@
       background: rgba(255, 255, 255, 0.08);
       animation: pulseSkeleton 1.4s ease-in-out infinite;
     }
+    @media (max-width: 960px) {
+      .dossier-layout {
+        grid-template-columns: 1fr;
+        height: auto;
+        overflow: visible;
+      }
+      .customer-sidebar {
+        border-inline-end: none;
+        border-bottom: 1px solid var(--border-subtle);
+        max-height: 280px;
+      }
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
   </style>
   <script src="/static/ui-dialogs.js?v=20261121-w4"></script>
 </head>
@@ -362,7 +377,7 @@
     <!-- @SENTINEL_TOPBAR -->
   <div class="sentinel-page-scroll">
 
-  <div class="dossier-layout">
+  <main id="sentinel-main-content" class="dossier-layout">
     <!-- Customer List Sidebar -->
     <div class="customer-sidebar">
       <div class="search-box">
@@ -383,7 +398,7 @@
           <div class="hero-avatar" id="dossierAvatar">JS</div>
           <div>
             <div style="display:flex; align-items:center; gap:0.6rem;">
-              <h2 style="font-size:1.25rem; font-weight:700;" id="dossierName">Acme International Holdings Ltd</h2>
+              <h1 style="font-size:1.25rem; font-weight:700; margin:0;" id="dossierName">Acme International Holdings Ltd</h1>
               <span class="status-pill pill-amber" id="dossierRiskTier">HIGH RISK</span>
               <span class="status-pill pill-green" id="dossierStatus">ACTIVE</span>
             </div>
@@ -517,7 +532,7 @@
       </div>
 
     </div>
-  </div>
+  </main>
 
   </div>
   <div id="toast" class="toast"></div>
@@ -537,9 +552,10 @@
     async function initCustomerDossier() {
       applyRoleBasedVisibility();
 
-      // Parse ID from URL path or query parameter
+      // Parse ID or account number from URL path or query parameter
       const urlParams = new URLSearchParams(window.location.search);
       const queryId = urlParams.get('id') || urlParams.get('account_id');
+      const queryAccount = urlParams.get('account');
       const pathSegments = window.location.pathname.split('/');
       if (pathSegments.length >= 3 && pathSegments[1] === 'customers' && pathSegments[2]) {
         activeCustomerId = pathSegments[2];
@@ -547,7 +563,15 @@
         activeCustomerId = queryId;
       }
 
-      await loadCustomerList();
+      if (queryAccount && !activeCustomerId) {
+        const searchInput = document.getElementById('customerSearch');
+        if (searchInput) searchInput.value = queryAccount;
+        await loadCustomerList(queryAccount);
+        const exact = customerListCache.find(c => String(c.account_number || '').toLowerCase() === queryAccount.toLowerCase());
+        if (exact) activeCustomerId = exact.id;
+      } else {
+        await loadCustomerList();
+      }
       if (activeCustomerId) {
         await loadDossier(activeCustomerId);
       } else if (customerListCache.length > 0) {
@@ -847,8 +871,18 @@
 
     async function requestEdd() {
       if (!activeCustomerId) return;
-      const trigger = await window.SentinelDialog.prompt('Enter EDD trigger reason (e.g., PEP_HIT, HIGH_RISK_JURISDICTION, UNUSUAL_ACTIVITY):', 'UNUSUAL_ACTIVITY', { title: 'Request Enhanced Due Diligence' });
-      if (!trigger || !trigger.trim()) return;
+      const ALLOWED_TRIGGERS = ['MANUAL_ESCALATION', 'SUSPICIOUS_TURNOVER', 'PEP_HIT', 'HIGH_RISK_JURISDICTION'];
+      const triggerRaw = await window.SentinelDialog.prompt(
+        'Enter EDD trigger reason (MANUAL_ESCALATION, SUSPICIOUS_TURNOVER, PEP_HIT, HIGH_RISK_JURISDICTION):',
+        'MANUAL_ESCALATION',
+        { title: 'Request Enhanced Due Diligence' }
+      );
+      if (!triggerRaw || !triggerRaw.trim()) return;
+      const trigger = triggerRaw.trim().toUpperCase();
+      if (!ALLOWED_TRIGGERS.includes(trigger)) {
+        showToast(`Invalid EDD trigger "${trigger}". Allowed: ${ALLOWED_TRIGGERS.join(', ')}`);
+        return;
+      }
       const sow = (await window.SentinelDialog.prompt('Documented Source of Wealth (optional):', '', { title: 'Source of Wealth' })) || '';
       const sof = (await window.SentinelDialog.prompt('Documented Source of Funds (optional):', '', { title: 'Source of Funds' })) || '';
       try {
@@ -858,7 +892,7 @@
           credentials: 'include',
           body: JSON.stringify({
             account_id: activeCustomerId,
-            trigger_reason: trigger.trim(),
+            trigger_reason: trigger,
             source_of_wealth: sow.trim() || 'Pending customer disclosure',
             source_of_funds: sof.trim() || 'Pending customer disclosure'
           })

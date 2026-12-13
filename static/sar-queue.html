@@ -19,7 +19,7 @@
       --border-focus: #141517;
       --text-main: #141517;
       --text-muted: #5C6068;
-      --text-dim: #8C919B;
+      --text-dim: #5C6068;
       --accent-cyan: #141517;
       --accent-blue: #141517;
       --accent-emerald: #1F7A4D;
@@ -245,7 +245,7 @@
       background: var(--bg-surface);
       border: 1px solid var(--border-subtle);
       border-radius: 14px;
-      width: 520px;
+      width: min(520px, calc(100vw - 24px));
       max-width: 95vw;
       padding: 1.5rem;
       box-shadow: 0 16px 36px rgba(0,0,0,0.6);
@@ -282,7 +282,7 @@
     <!-- @SENTINEL_TOPBAR -->
   <div class="sentinel-page-scroll">
 
-  <div class="main-content">
+  <main id="sentinel-main-content" class="main-content">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.25rem;">
       <div>
         <h1 style="font-size:1.4rem; font-weight:700;">Regulatory SAR Filing Queue</h1>
@@ -343,7 +343,7 @@
         </tbody>
       </table>
     </div>
-  </div>
+  </main>
 
   <!-- Review Determination Modal -->
   <div class="modal-overlay" id="reviewModal">

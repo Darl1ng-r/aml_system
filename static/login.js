@@ -18,6 +18,13 @@
     let currentMfaTicket = null;
     let usernameDebounceTimer = null;
 
+    function getDefaultLandingRoute(role) {
+        const r = String(role || '').toUpperCase();
+        if (r === 'L1_ANALYST') return '/alerts/triage';
+        if (r === 'QA_REVIEWER') return '/compliance/ops';
+        return '/dashboard';
+    }
+
     // ── Helper: Format Server & Network Errors ────────────────────────────────
     function formatError(detail, fallback = 'Authentication failed.') {
         if (!detail) return fallback;
@@ -278,7 +285,7 @@
             sessionStorage.setItem('auth_active', 'true');
 
             setTimeout(() => {
-                window.location.href = '/dashboard';
+                window.location.href = getDefaultLandingRoute(data.role);
             }, 500);
 
         } catch (err) {
@@ -379,7 +386,7 @@
             sessionStorage.setItem('auth_active', 'true');
 
             setTimeout(() => {
-                window.location.href = '/dashboard';
+                window.location.href = getDefaultLandingRoute(data.role);
             }, 800);
 
         } catch (err) {
@@ -437,7 +444,7 @@
             sessionStorage.setItem('auth_active', 'true');
 
             setTimeout(() => {
-                window.location.href = '/dashboard';
+                window.location.href = getDefaultLandingRoute(data.role);
             }, 500);
 
         } catch (err) {
@@ -471,8 +478,11 @@
             const headers = { 'X-CSRF-Protection': '1' };
             const res = await fetch('/api/v1/auth/me', { headers: headers, credentials: 'include' });
             if (res.ok) {
+                const me = await res.json().catch(() => ({}));
+                if (me.username) localStorage.setItem('username', me.username);
+                if (me.role) localStorage.setItem('role', me.role);
                 sessionStorage.setItem('auth_active', 'true');
-                window.location.href = '/dashboard';
+                window.location.href = getDefaultLandingRoute(me.role || localStorage.getItem('role'));
             } else {
                 localStorage.removeItem('auth_session_active');
                 localStorage.removeItem('jwt_token');

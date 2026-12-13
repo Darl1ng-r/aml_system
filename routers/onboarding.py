@@ -45,7 +45,7 @@ IDENTIFIER_REGEX = r"^[A-Za-z0-9_-]+$"
 
 
 class IndividualOnboard(StrictBaseModel):
-    tenant_id: str = Field(..., min_length=1, max_length=50)
+    tenant_id: str | None = Field(None, min_length=1, max_length=50)
     account_number: str = Field(..., min_length=3, max_length=50, pattern=IDENTIFIER_REGEX)
     swift_bic: str | None = Field(None, min_length=8, max_length=11, pattern=r"^[A-Z0-9]{8,11}$")
     name: str = Field(..., min_length=1, max_length=200)
@@ -53,8 +53,8 @@ class IndividualOnboard(StrictBaseModel):
 
     @field_validator("name", "tenant_id", "account_number", mode="before")
     @classmethod
-    def sanitize_individual_fields(cls, v: str) -> str:
-        return sanitize_text(v)
+    def sanitize_individual_fields(cls, v: str | None) -> str | None:
+        return sanitize_text(v) if v is not None else None
 
 
 class UboDetail(StrictBaseModel):
@@ -69,7 +69,7 @@ class UboDetail(StrictBaseModel):
 
 
 class CorporateOnboard(StrictBaseModel):
-    tenant_id: str = Field(..., min_length=1, max_length=50)
+    tenant_id: str | None = Field(None, min_length=1, max_length=50)
     company_name: str = Field(..., min_length=1, max_length=200)
     registration_number: str = Field(..., min_length=1, max_length=50, pattern=IDENTIFIER_REGEX)
     account_number: str = Field(..., min_length=3, max_length=50, pattern=IDENTIFIER_REGEX)
@@ -78,8 +78,8 @@ class CorporateOnboard(StrictBaseModel):
 
     @field_validator("company_name", "registration_number", "tenant_id", "account_number", mode="before")
     @classmethod
-    def sanitize_corporate_fields(cls, v: str) -> str:
-        return sanitize_text(v)
+    def sanitize_corporate_fields(cls, v: str | None) -> str | None:
+        return sanitize_text(v) if v is not None else None
 
     @model_validator(mode="after")
     def validate_total_ubo_ownership(self) -> "CorporateOnboard":
@@ -98,7 +98,9 @@ async def onboard_individual(
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
-    authorized_tenant_id = enforce_tenant_data_scope(current_user, payload.tenant_id)
+    authorized_tenant_id = enforce_tenant_data_scope(
+        current_user, payload.tenant_id or current_user.get("tenant_id")
+    )
 
     dob_val = None
     if payload.date_of_birth:
@@ -294,7 +296,9 @@ async def onboard_corporate(
     current_user: dict = Depends(RoleChecker(["ADMIN", "ANALYST"])),
     _rate_limit=Depends(RateLimiter(limit=20, window=60)),
 ):
-    authorized_tenant_id = enforce_tenant_data_scope(current_user, payload.tenant_id)
+    authorized_tenant_id = enforce_tenant_data_scope(
+        current_user, payload.tenant_id or current_user.get("tenant_id")
+    )
 
     async def _execute_corporate_onboard() -> dict[str, Any]:
         corp_risk_score, corp_screening_failed = await _screen_corporate_and_ubos(

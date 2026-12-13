@@ -19,7 +19,7 @@
       --border-focus: #141517;
       --text-main: #141517;
       --text-muted: #5C6068;
-      --text-dim: #8C919B;
+      --text-dim: #5C6068;
       --accent-cyan: #141517;
       --accent-blue: #141517;
       --accent-emerald: #1F7A4D;
@@ -190,6 +190,10 @@
     }
     .btn-primary { background: #141517; border-color: #141517; color: #FFFFFF; }
     .btn-primary:hover { background: #1d4ed8; }
+    @media (max-width: 768px) {
+      .form-grid { grid-template-columns: 1fr; }
+      .main-container { padding: 1.25rem 1rem; }
+    }
 
     .toast {
       position: fixed;
@@ -213,7 +217,7 @@
     <!-- @SENTINEL_TOPBAR -->
   <div class="sentinel-page-scroll">
 
-  <div class="main-container">
+  <main id="sentinel-main-content" class="main-container">
 
     <div style="display:flex; justify-content:space-between; align-items:center;">
       <div>
@@ -311,7 +315,7 @@
       </div>
     </div>
 
-  </div>
+  </main>
 
   </div>
   <div class="toast" id="toast"></div>

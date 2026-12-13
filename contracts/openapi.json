@@ -1815,10 +1815,17 @@
             "title": "Swift Bic"
           },
           "tenant_id": {
-            "maxLength": 50,
-            "minLength": 1,
-            "title": "Tenant Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 50,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
           },
           "ubos": {
             "items": {
@@ -1830,7 +1837,6 @@
           }
         },
         "required": [
-          "tenant_id",
           "company_name",
           "registration_number",
           "account_number"
@@ -3221,14 +3227,20 @@
             "title": "Swift Bic"
           },
           "tenant_id": {
-            "maxLength": 50,
-            "minLength": 1,
-            "title": "Tenant Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 50,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
           }
         },
         "required": [
-          "tenant_id",
           "account_number",
           "name"
         ],
@@ -20575,6 +20587,23 @@
         "summary": "Read Ml Governance"
       }
     },
+    "/compliance-ops": {
+      "get": {
+        "description": "Server-side cookie authentication guard for Compliance Operations Hub.",
+        "operationId": "read_compliance_ops_compliance_ops_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read Compliance Ops"
+      }
+    },
     "/compliance/ops": {
       "get": {
         "description": "Server-side cookie authentication guard for Compliance Operations Hub.",
@@ -20701,7 +20730,7 @@
     },
     "/dashboard/executive": {
       "get": {
-        "description": "Server-side cookie authentication guard for Executive Compliance Dashboard.",
+        "description": "Server-side cookie authentication & RBAC guard for Executive Compliance Dashboard.",
         "operationId": "read_executive_dashboard_dashboard_executive_get",
         "responses": {
           "200": {
@@ -20718,7 +20747,7 @@
     },
     "/executive": {
       "get": {
-        "description": "Server-side cookie authentication guard for Executive Compliance Dashboard.",
+        "description": "Server-side cookie authentication & RBAC guard for Executive Compliance Dashboard.",
         "operationId": "read_executive_dashboard_executive_get",
         "responses": {
           "200": {

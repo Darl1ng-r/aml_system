@@ -56,7 +56,7 @@ async def global_search(
                     "title": r["owner_name"] or r["account_number"],
                     "subtitle": f"{r['account_number']} · {r['status'] or 'ACTIVE'}",
                     "badge": f"Risk {round(float(r['risk_score'] or 0.0) * 100)}%",
-                    "url": f"/customers?account={r['account_number']}",
+                    "url": f"/customers?id={r['id']}&account={r['account_number']}",
                 }
                 for r in rows
             ]
@@ -79,7 +79,7 @@ async def global_search(
                     "title": f"{r['case_number']} — {r['title']}",
                     "subtitle": f"{r['status']} · {r['priority']}",
                     "badge": r["priority"] or "MEDIUM",
-                    "url": f"/dashboard?case_id={r['id']}",
+                    "url": f"/compliance/ops?case_id={r['id']}",
                 }
                 for r in rows
             ]
