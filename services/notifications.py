@@ -262,7 +262,7 @@ async def run_sla_escalation_sweep(
                     f"Case {cid[:8]} exceeded its active {SLA_HOURS_BY_THREAT.get(prio, 72)}h SLA window "
                     f"(excluding {int(c.get('sla_paused_seconds') or 0)}s paused for customer RFI)."
                 ),
-                link_url=f"/compliance-ops?case_id={cid}",
+                link_url=f"/compliance/ops?case_id={cid}",
                 resource_type="CASE",
                 resource_id=cid,
             )

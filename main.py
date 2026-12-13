@@ -1375,6 +1375,7 @@ async def read_risk_appetite(request: Request):
 
 
 @app.get("/compliance/ops")
+@app.get("/compliance-ops")
 @app.get("/ops")
 async def read_compliance_ops(request: Request):
     """Server-side cookie authentication guard for Compliance Operations Hub."""

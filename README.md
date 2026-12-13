@@ -7,11 +7,27 @@
 [![Redis](https://img.shields.io/badge/Redis-7.x-DC382D.svg)](https://redis.io/)
 [![Elasticsearch](https://img.shields.io/badge/Elasticsearch-8.11%2B-005571.svg)](https://www.elastic.co/)
 [![Redpanda](https://img.shields.io/badge/Redpanda-Kafka-EE255C.svg)](https://redpanda.com/)
-[![Tests](https://img.shields.io/badge/Tests-850%20Passing-success.svg)](https://docs.pytest.org/)
+[![Tests](https://img.shields.io/badge/Tests-967%2B%20Passing-success.svg)](https://docs.pytest.org/)
 [![Launch Gates](https://img.shields.io/badge/Pre--Launch%20Gates-11%2F11%20Passing-brightgreen.svg)](#testing--quality-assurance)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-An enterprise-grade, open-source Anti-Money Laundering (AML) transaction monitoring, investigation, and regulatory compliance platform. Built for financial institutions and fintechs, AML Sentinel combines real-time deterministic rule evaluation, **XGBoost + SHAP** machine learning risk scoring, Neo4j graph intelligence, multi-tenant **PostgreSQL `FORCE ROW LEVEL SECURITY`**, CQRS + WORM Event Sourcing + Durable Sagas, and automated FinCEN XML v2.0 / goAML regulatory filing.
+An enterprise-grade, open-source Anti-Money Laundering (AML) transaction monitoring, investigation, and regulatory compliance platform. Built for financial institutions and fintechs, AML Sentinel combines real-time deterministic & custom JSON-AST rule evaluation, calibrated **XGBoost + SHAP** and **Isolation Forest** ML risk scoring, PostgreSQL `pg_trgm` sanctions/PEP screening, multi-tenant **PostgreSQL `FORCE ROW LEVEL SECURITY`**, CQRS + WORM Event Sourcing + Durable Sagas, Four-Eyes governance workflows, and official **FinCEN `EFilingBatchXML` (`SARX`/`CTRX`)** & **goAML 5.0** regulatory filing.
+
+> [!TIP]
+> **Minimal Local Footprint:** Runs out-of-the-box locally on just **PostgreSQL 15 + Redis 7** (`docker-compose.local.yml`) with native `pg_trgm` fuzzy sanctions screening and SQL graph fallback — Neo4j, Elasticsearch, and Redpanda are optional enterprise scale-out backends.
+
+---
+
+## Platform Preview
+
+### Investigations Workbench & Real-Time Risk Scoring
+![AML Sentinel Investigations Workbench](docs/screenshots/dashboard.png)
+
+### Interactive Money-Flow & Mule Network Graph
+![AML Sentinel Network Graph Visualizer](docs/screenshots/network.png)
+
+### Compliance Operations Hub (Cases, Rule Snoozes, Triage Inboxes & Custom AST Rules)
+![AML Sentinel Compliance Operations Hub](docs/screenshots/compliance_ops.png)
 
 ---
 
@@ -56,12 +72,12 @@ flowchart TD
 | Component | Technology | Role in System |
 | :--- | :--- | :--- |
 | **API Engine** | FastAPI `0.165+` (Python `3.11+`, Pydantic v2) | Pure-ASGI async REST gateway, strict DTO validation, OpenAPI contracts |
-| **Relational DB** | PostgreSQL `15+` (50 Alembic revisions) | Multi-tenant ledger, `99/99` `FORCE RLS` tables, WORM audit & event stores |
-| **ML Risk Engine** | XGBoost + SHAP (SHA-256 verified artifact) | Real-time risk scoring with regulatory feature attributions & safe fallback |
-| **Graph DB** | Neo4j `5.15+` (Bolt Protocol) | UBO corporate hierarchy, circular loops (SCC), mule fan-in/fan-out |
-| **In-Memory Store** | Redis `7.x` (isolated State & Cache pools) | Sliding-window structuring, atomic Lua API quotas, distributed locks |
-| **Search Engine** | Elasticsearch `8.11+` | Fuzzy matching across OFAC, UN, EU, UK, and PEP watchlists |
-| **Message Broker** | Redpanda (Kafka-compatible) | Decoupled event streaming & `SKIP LOCKED` transactional outbox relay |
+| **Relational DB** | PostgreSQL `15+` (53 Alembic revisions) | Multi-tenant ledger, `106+` `FORCE RLS` tables, `pg_trgm` sanctions screening, WORM audit & event stores |
+| **ML Risk Engine** | XGBoost + SHAP + Isolation Forest (SHA-256 verified) | Calibrated risk scoring with per-feature SHAP attributions, cross-pod anomaly detection & safe fallback |
+| **Graph DB** | Neo4j `5.15+` *(optional — SQL fallback built in)* | UBO corporate hierarchy, circular loops (SCC), mule fan-in/fan-out |
+| **In-Memory Store** | Redis `7.x` (isolated State & Cache pools) | Sliding-window structuring, atomic Lua API quotas, distributed `423 Locked` edit locks |
+| **Search Engine** | PostgreSQL `pg_trgm` + Elasticsearch `8.11+` *(optional)* | Fuzzy matching across OFAC, UN, EU, UK, and PEP watchlists |
+| **Message Broker** | Redpanda / Kafka *(optional for local quick start)* | Decoupled event streaming & `SKIP LOCKED` transactional outbox relay |
 | **Observability** | OpenTelemetry, Prometheus, Jaeger, Sentry | Distributed tracing, SLO burn-rate metrics, PII-scrubbed JSON logging |
 | **Security & IAM** | RS256 JWKS rotation, Argon2id, KMS `enc:v3:` | Standalone IAM microservice, TOTP MFA, RBAC/ABAC, ClamAV upload quarantine |
 | **Frontend UI** | Vanilla JS, HTML5, CSS + TypeScript Contracts | WCAG 2.1 AA, Dark Mode, 4 locales (incl. `ar-SA` RTL), hashed bundles (`src/api/schema.d.ts`) |
@@ -71,17 +87,17 @@ flowchart TD
 ## Key Capabilities
 
 ### 1. Real-Time Detection & ML Scoring
-* **Deterministic Rule Engine (`rules_config.json`):** Large transaction monitoring, 24-hour sliding-window structuring (smurfing), velocity Z-score anomalies, rapid pass-through movement ($\ge 90\%$ within 10 minutes), dormant account awakening, and high-risk corridor / SWIFT BIC screening.
-* **XGBoost + SHAP Explainability:** Calibrated risk scoring with per-feature SHAP attributions, backed by pre-deserialization SHA-256 integrity verification (`models/aml_model.joblib.sha256`) and a deterministic logistic regression fallback.
-* **Graph Intelligence (Neo4j):** Tarjan's Strongly Connected Components (circular fund loops), mule fan-in/fan-out detection, Brandes' Betweenness Centrality, and corporate UBO ownership tracing.
+* **Deterministic + Custom AST Rule Engine:** Large transaction monitoring, 24-hour sliding-window structuring (smurfing), velocity Z-score anomalies, rapid pass-through movement ($\ge 90\%$ within 10 minutes), dormant account awakening, Travel Rule threshold checks, high-risk corridor / SWIFT BIC screening, plus a **tenant-scoped JSON-AST Custom Rule Builder** with shadow backtesting.
+* **XGBoost + SHAP & Isolation Forest:** Platt-calibrated risk scoring with per-feature SHAP attributions, backed by pre-deserialization SHA-256 integrity verification (`models/aml_model.joblib.sha256`), cross-pod JSON Isolation Forest state, and a deterministic logistic regression fallback.
+* **Graph Intelligence (Neo4j + SQL Fallback):** Tarjan's Strongly Connected Components (circular fund loops), mule fan-in/fan-out detection, Brandes' Betweenness Centrality, hypernode-capped taint propagation, and corporate UBO ownership tracing.
 
-### 2. Case Management & Regulatory Filing
+### 2. Case Management, Governance & Regulatory Filing
 * **Strict Domain State Machine & Event Sourcing:** Immutable WORM `domain_events`, `EventSnapshot` O(1)+delta replay, point-in-time `as_of` time-travel replay, and optimistic concurrency (`409 Conflict`).
-* **Durable Orchestrated Sagas:** Multi-step compliance workflows (e.g., `HighRiskAccountFreezeSaga`) with atomic `Idempotency-Key` deduplication and automatic reverse-order compensating rollbacks.
-* **Four-Eyes Maker-Checker & E-Filing:** Dual-authorization SAR/CTR review, distributed edit locks, FinCEN XML v2.0 & goAML export, and tamper-evident examiner packets.
+* **Compliance Governance & Workflow Platform:** Four-Eyes Maker-Checker **Rule Snoozing & Whitelisting**, configurable **Triage Inboxes & Least-Loaded Auto-Routing**, distributed `423 Locked` edit locks, and RFI-aware SLA escalation sweeps.
+* **Regulatory E-Filing & Grounded AI Copilot:** Official **FinCEN `EFilingBatchXML` (`SARX`/`CTRX`)** & **goAML 5.0 XML** compilers, PII-tokenized grounded LLM SAR narrative copilot, and tamper-evident examiner packets.
 
 ### 3. Enterprise Control Plane & Zero-Trust Security
-* **Multi-Tenant Isolation:** **99/99** tenant-scoped PostgreSQL tables protected with `ENABLE` + `FORCE ROW LEVEL SECURITY` under least-privilege `aml_app` (`NOSUPERUSER NOBYPASSRLS`).
+* **Multi-Tenant Isolation:** **106+** tenant-scoped PostgreSQL tables protected with `ENABLE` + `FORCE ROW LEVEL SECURITY` under least-privilege `aml_app` (`NOSUPERUSER NOBYPASSRLS`).
 * **Enterprise Platform Controls:** Feature flags with deterministic rollout bucketing, A/B experiments with two-proportion z-test significance, organization/tenant lifecycle management, Decimal subscription billing & proration, usage/API quotas, dead-letter webhook replay, and a timeout-sandboxed plugin registry.
 * **Defense-in-Depth:** Pure-ASGI security headers (`X-Frame-Options: DENY`, `CSP`, HSTS), Login-CSRF & `X-CSRF-Protection` middleware, SSRF validation, XXE-hardened `defusedxml` parsing, ClamAV + magic-byte + Pillow recompression upload pipeline, and WORM SHA-256 hash-chained `audit_log`.
 
@@ -169,6 +185,7 @@ ADMIN_BOOTSTRAP_PASSWORD="ChangeMe_LocalAdmin2026!" python scripts/demo_traffic.
 | **Graph Visualizer** | `http://localhost:8000/network` | Interactive Neo4j graph exploring SCC loops & UBO hierarchies |
 | **SAR Filing Queue** | `http://localhost:8000/sar/queue` | MLRO regulatory submission queue |
 | **FinCEN SAR Editor** | `http://localhost:8000/sar/editor` | FinCEN XML v2.0 draft editor and schema validator |
+| **Compliance Operations Hub** | `http://localhost:8000/compliance/ops` | Cases, CTRs, RFIs, Four-Eyes Rule Snoozes, Triage Inboxes & Custom AST Rules |
 | **Rule Builder & Tuner** | `http://localhost:8000/admin/rules` | Live rule threshold management & shadow/backtest simulations |
 | **User & RBAC Admin** | `http://localhost:8000/admin/users` | Role management, MFA policy, and session revocation |
 | **Audit Vault** | `http://localhost:8000/audit` | Cryptographic WORM audit trail & hash-chain verification |
@@ -180,7 +197,7 @@ ADMIN_BOOTSTRAP_PASSWORD="ChangeMe_LocalAdmin2026!" python scripts/demo_traffic.
 
 ## Testing & Quality Assurance
 
-The repository ships with **850 automated tests** and **11 executable pre-launch verification gates**:
+The repository ships with **967+ automated tests** and **11 executable pre-launch verification gates**:
 
 ```bash
 # Run the complete test suite
