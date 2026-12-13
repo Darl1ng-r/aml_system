@@ -38,8 +38,7 @@
     function injectStyles() {
         // Styles live natively in style.css for zero-flicker Frame 0 painting; only inject fallback if missing.
         if (document.getElementById('sentinel-shell-styles')) return;
-        const probe = document.querySelector('.sentinel-shell-btn');
-        if (probe && window.getComputedStyle(probe).display === 'inline-flex') return;
+        if (document.querySelector('link[href*="style"]')) return;
         const style = document.createElement('style');
         style.id = 'sentinel-shell-styles';
         style.textContent = `

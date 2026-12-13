@@ -28,47 +28,16 @@ let activeAlerts = [...mockAlerts];
 
 
 // Startup Sequence
-window.addEventListener('load', () => {
+function _bootCockpitApp() {
     log('System Initializing: Compliance Case Management Console v1.0.0', 'info');
-    initTheme();
     void initAuth();
     initWebSocket();
     void loadDashboardAnalytics();
-});
-
-function initTheme() {
-    const currentTheme = document.documentElement.dataset.theme || 'light';
-    updateThemeToggleButton(currentTheme);
 }
-
-function toggleTheme() {
-    const currentTheme = document.documentElement.dataset.theme || 'light';
-    const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = newTheme;
-    localStorage.setItem('theme', newTheme);
-    updateThemeToggleButton(newTheme);
-    log(`Switched interface theme to: ${newTheme.toUpperCase()} MODE`, 'info');
-}
-
-function updateThemeToggleButton(theme) {
-    const btn = document.getElementById('theme-toggle-btn');
-    const navIcon = document.getElementById('theme-nav-icon');
-    const label = document.getElementById('theme-toggle-label');
-    const isDark = (theme === 'dark');
-
-    if (btn) {
-        btn.innerHTML = `<i data-lucide="${isDark ? 'sun' : 'moon'}"></i>`;
-        btn.title = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
-    }
-    if (navIcon) {
-        navIcon.innerHTML = `<i data-lucide="${isDark ? 'sun' : 'moon'}"></i>`;
-    }
-    if (label) {
-        label.textContent = isDark ? 'Light Mode' : 'Dark Mode';
-    }
-    if (window.lucide) {
-        lucide.createIcons();
-    }
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', _bootCockpitApp);
+} else {
+    _bootCockpitApp();
 }
 
 // ── Power Analyst Keyboard Shortcuts Engine ───────────────────────────────────
@@ -212,28 +181,49 @@ function renderQueueRail() {
     const container = document.getElementById('queue-rail-items');
     if (!container) return;
 
-    container.innerHTML = '';
     const activeCases = activeAlerts.filter(a => a.status === 'NEW' || a.status === 'OPEN' || a.status === 'ESCALATED');
     const casesToRender = activeCases.length > 0 ? activeCases : activeAlerts;
 
-    casesToRender.forEach((alert) => {
-        const item = document.createElement('div');
-        const isCurrent = alert.alert_id === activeAlertId;
-        item.className = `queue-item ${isCurrent ? 'current' : ''}`;
-        item.dataset.id = alert.alert_id;
-        item.onclick = () => selectCase(alert.alert_id);
-        item.title = alert.title || `Case ${alert.alert_id}`;
+    const existingItems = container.children;
+    let canPatchInPlace = existingItems.length === casesToRender.length;
+    if (canPatchInPlace) {
+        for (let i = 0; i < casesToRender.length; i++) {
+            const alert = casesToRender[i];
+            const el = existingItems[i];
+            if (!el.classList.contains('queue-item') || el.dataset.id !== alert.alert_id || el.dataset.risk !== getAlertRiskClass(alert)) {
+                canPatchInPlace = false;
+                break;
+            }
+        }
+    }
 
-        const riskClass = getAlertRiskClass(alert);
+    if (canPatchInPlace) {
+        for (let i = 0; i < casesToRender.length; i++) {
+            const alert = casesToRender[i];
+            existingItems[i].classList.toggle('current', alert.alert_id === activeAlertId);
+        }
+    } else {
+        const frag = document.createDocumentFragment();
+        casesToRender.forEach((alert) => {
+            const item = document.createElement('div');
+            const isCurrent = alert.alert_id === activeAlertId;
+            const riskClass = getAlertRiskClass(alert);
+            item.className = `queue-item ${isCurrent ? 'current' : ''}`;
+            item.dataset.id = alert.alert_id;
+            item.dataset.risk = riskClass;
+            item.onclick = () => selectCase(alert.alert_id);
+            item.title = alert.title || `Case ${alert.alert_id}`;
 
-        const shortId = alert.short_id || (alert.alert_id.includes('-') ? alert.alert_id.split('-').pop() : alert.alert_id.slice(-4));
+            const shortId = alert.short_id || (alert.alert_id.includes('-') ? alert.alert_id.split('-').pop() : alert.alert_id.slice(-4));
 
-        item.innerHTML = `
-            <span class="risk-dot ${riskClass}"></span>
-            <span class="qid">${shortId}</span>
-        `;
-        container.appendChild(item);
-    });
+            item.innerHTML = `
+                <span class="risk-dot ${riskClass}"></span>
+                <span class="qid">${shortId}</span>
+            `;
+            frag.appendChild(item);
+        });
+        container.replaceChildren(frag);
+    }
 
     const currentIndex = casesToRender.findIndex(a => a.alert_id === activeAlertId);
     const posEl = document.getElementById('queue-position-display');
@@ -551,6 +541,8 @@ function initWebSocket() {
     }
 }
 
+let _logScrollScheduled = false;
+
 function log(msg, type = 'info') {
     const feed = document.getElementById('log-feed');
     if (!feed) return;
@@ -572,7 +564,13 @@ function log(msg, type = 'info') {
     while (feed.children.length > 200) {
         feed.firstChild?.remove();
     }
-    feed.scrollTop = feed.scrollHeight;
+    if (!_logScrollScheduled) {
+        _logScrollScheduled = true;
+        requestAnimationFrame(() => {
+            _logScrollScheduled = false;
+            feed.scrollTop = feed.scrollHeight;
+        });
+    }
 }
 
 function switchTab(tabId, btn) {
@@ -1179,6 +1177,7 @@ function filterInboxTable() {
 let caseLockHeartbeat = null;
 let currentCaseLockToken = null;
 let currentLockedCaseId = null;
+let caseLockReqSeq = 0;
 
 function _setCaseEditingDisabled(disabled) {
     ['btn-approve-case', 'btn-escalate-case', 'btn-block-case', 'inbox-justification', 'mobile-inbox-justification']
@@ -1218,8 +1217,10 @@ function _handleCaseLockConflict(data, banner, textEl, timerEl, forceBtn) {
     }
 }
 
-function _handleCaseLockAcquired(data, banner, textEl, timerEl, forceBtn, caseId) {
-    currentCaseLockToken = data.lock?.lock_token;
+function _handleCaseLockAcquired(data, banner, textEl, timerEl, forceBtn, caseId, reqSeq) {
+    const lockToken = data.lock?.lock_token;
+    if (reqSeq !== caseLockReqSeq || !lockToken) return;
+    currentCaseLockToken = lockToken;
     currentLockedCaseId = caseId;
     _setCaseEditingDisabled(false);
     // Keep normal edit-lock acquisition silent; only display banner on conflict or lock revocation
@@ -1227,13 +1228,18 @@ function _handleCaseLockAcquired(data, banner, textEl, timerEl, forceBtn, caseId
     if (forceBtn) forceBtn.style.display = 'none';
 
     caseLockHeartbeat = setInterval(async () => {
+        if (currentLockedCaseId !== caseId || currentCaseLockToken !== lockToken) {
+            clearInterval(caseLockHeartbeat);
+            return;
+        }
         try {
             const hbRes = await fetch(`${BASE_URL}/api/v1/locks/ALERT/${caseId}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-                body: JSON.stringify({ lock_token: currentCaseLockToken, ttl_seconds: 300 })
+                body: JSON.stringify({ lock_token: lockToken, ttl_seconds: 300 })
             });
-            if (!hbRes.ok) {
+            if (currentLockedCaseId !== caseId || currentCaseLockToken !== lockToken) return;
+            if (hbRes.status === 401 || hbRes.status === 404 || hbRes.status === 409 || !hbRes.ok) {
                 clearInterval(caseLockHeartbeat);
                 caseLockHeartbeat = null;
                 currentCaseLockToken = null;
@@ -1255,6 +1261,7 @@ function _handleCaseLockAcquired(data, banner, textEl, timerEl, forceBtn, caseId
 }
 
 async function acquireCaseLock(caseId) {
+    const reqSeq = ++caseLockReqSeq;
     if (caseLockHeartbeat) {
         clearInterval(caseLockHeartbeat);
         caseLockHeartbeat = null;
@@ -1279,20 +1286,37 @@ async function acquireCaseLock(caseId) {
             headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
             body: JSON.stringify({ ttl_seconds: 300 })
         });
+        if (reqSeq !== caseLockReqSeq) {
+            if (res.ok) {
+                fetch(`${BASE_URL}/api/v1/locks/ALERT/${caseId}`, {
+                    method: 'DELETE',
+                    headers: getAuthHeaders()
+                }).catch(() => {});
+            }
+            return;
+        }
 
         if (res.status === 409) {
             const data = await res.json();
+            if (reqSeq !== caseLockReqSeq) return;
             _handleCaseLockConflict(data, banner, textEl, timerEl, forceBtn);
         } else if (res.ok) {
             const data = await res.json();
-            _handleCaseLockAcquired(data, banner, textEl, timerEl, forceBtn, caseId);
+            if (reqSeq !== caseLockReqSeq) {
+                fetch(`${BASE_URL}/api/v1/locks/ALERT/${caseId}`, {
+                    method: 'DELETE',
+                    headers: getAuthHeaders()
+                }).catch(() => {});
+                return;
+            }
+            _handleCaseLockAcquired(data, banner, textEl, timerEl, forceBtn, caseId, reqSeq);
         }
     } catch (e) {
         console.warn('Case lock acquisition error:', e);
     }
 }
 
-window.addEventListener('beforeunload', () => {
+window.addEventListener('pagehide', () => {
     if (currentLockedCaseId && currentCaseLockToken) {
         fetch(`${BASE_URL}/api/v1/locks/ALERT/${currentLockedCaseId}`, {
             method: 'DELETE',
@@ -1446,8 +1470,20 @@ function _updateTriggeredRulesAndShap(alert, firedRulesCount) {
         });
     }
 
+function renderActiveAlertRawJson(alertObj) {
     const rawPre = document.getElementById('evidence-raw-json');
-    if (rawPre) rawPre.innerText = JSON.stringify(alert, null, 2);
+    if (!rawPre) return;
+    const target = alertObj || (typeof activeAlerts !== 'undefined' ? activeAlerts.find(a => a.alert_id === activeAlertId) : null);
+    rawPre.textContent = target ? JSON.stringify(target, null, 2) : '';
+}
+
+const rawPanel = document.getElementById('tab-content-raw');
+if (rawPanel && rawPanel.style.display !== 'none') {
+    renderActiveAlertRawJson(alert);
+} else {
+    const rawPre = document.getElementById('evidence-raw-json');
+    if (rawPre) rawPre.textContent = '';
+}
 }
 
 function _renderEntityKyc(entity) {
@@ -1655,7 +1691,9 @@ async function fetchAndRenderAlertDetails(id, alert, signal = undefined) {
         _renderPriorAlertsDetails(details.prior_alerts || []);
 
         if (details.linked_entities) {
-            alert.linked_entities = details.linked_entities;
+            activeAlerts = activeAlerts.map(a =>
+                a.alert_id === alert.alert_id ? { ...a, linked_entities: details.linked_entities } : a
+            );
             _renderLinkedEntitiesList(details.linked_entities);
         }
     } catch (e) {
@@ -1759,15 +1797,21 @@ async function loadGraphData(alertId, alert) {
 
 // ── Interactive Vis.js Force-Directed Graph Rendering ─────────────────────────
 let _visRetryCount = 0;
+let _visPendingByTarget = {};
+let _visThemeListenerBound = false;
 let visFullNetworkInstance = null;
 function renderVisNetworkGraph(graphData, alert, targetContainerId = 'vis-graph-container') {
     const container = document.getElementById(targetContainerId);
     if (!container) return;
+    _visPendingByTarget[targetContainerId] = { graphData, alert };
 
     if (typeof vis === 'undefined' || !vis.DataSet || !vis.Network) {
         if (_visRetryCount < 10) {
             _visRetryCount++;
-            setTimeout(() => renderVisNetworkGraph(graphData, alert, targetContainerId), 200);
+            setTimeout(() => {
+                const pending = _visPendingByTarget[targetContainerId];
+                if (pending) renderVisNetworkGraph(pending.graphData, pending.alert, targetContainerId);
+            }, 200);
             return;
         }
         // Fallback: Render informative SVG state when external library fails or is delayed
@@ -1782,14 +1826,14 @@ function renderVisNetworkGraph(graphData, alert, targetContainerId = 'vis-graph-
                 </svg>
                 <div style="font-weight:600; color:var(--ink); margin-bottom:4px;">Network Topology Canvas Standby</div>
                 <div style="font-size:11px; max-width:280px; margin-bottom:10px;">Graph rendering engine connecting or delayed by network filter.</div>
-                <button class="topbar-btn" onclick="_visRetryCount=0; renderVisNetworkGraph(window._lastGraphData || {}, null, '${targetContainerId}');" style="border:1px solid var(--panel-edge); padding:4px 10px; border-radius:4px; font-size:11px; cursor:pointer;">
+                <button class="topbar-btn" onclick="_visRetryCount=0; const p=(window._visPendingByTarget||{})['${targetContainerId}']; renderVisNetworkGraph(p?.graphData || window._lastGraphData || {}, p?.alert || null, '${targetContainerId}');" style="border:1px solid var(--panel-edge); padding:4px 10px; border-radius:4px; font-size:11px; cursor:pointer;">
                     Retry Connection
                 </button>
             </div>
         `;
-        if (window.lucide) lucide.createIcons();
         return;
     }
+    window._visPendingByTarget = _visPendingByTarget;
     _visRetryCount = 0;
     window._lastGraphData = graphData;
 
@@ -1834,18 +1878,23 @@ function renderVisNetworkGraph(graphData, alert, targetContainerId = 'vis-graph-
             size = 20;
         }
 
+        const isDarkTheme = document.documentElement.dataset.theme === 'dark';
+        const nodeFontColor = isDarkTheme ? '#e2e8f0' : '#1e293b';
+        const nodeBorderColor = isDarkTheme ? '#0f172a' : '#ffffff';
         return {
             id: n.id,
             label: n.label.length > 15 ? n.label.substring(0, 12) + '...' : n.label,
             title: `${n.type}: ${n.label}`,
-            color: { background: color, border: '#ffffff', highlight: { background: '#f59e0b', border: '#ffffff' } },
+            color: { background: color, border: nodeBorderColor, highlight: { background: '#f59e0b', border: nodeBorderColor } },
             shape: shape,
             size: size,
-            font: { color: '#1e293b', size: 11, face: 'Plus Jakarta Sans' },
+            font: { color: nodeFontColor, size: 11, face: 'Inter, system-ui, sans-serif' },
             nodeData: n
         };
     });
 
+    const isDarkTheme = document.documentElement.dataset.theme === 'dark';
+    const edgeFontColor = isDarkTheme ? '#94a3b8' : '#475569';
     const visEdges = rawEdges.map(e => {
         let color = '#94a3b8';
         let width = 2;
@@ -1868,7 +1917,7 @@ function renderVisNetworkGraph(graphData, alert, targetContainerId = 'vis-graph-
             width: width,
             dashes: dashes,
             arrows: { to: { enabled: true, scaleFactor: 0.6 } },
-            font: { size: 9, align: 'middle' }
+            font: { size: 9, align: 'middle', color: edgeFontColor, face: 'Inter, system-ui, sans-serif' }
         };
     });
 
@@ -1880,10 +1929,22 @@ function renderVisNetworkGraph(graphData, alert, targetContainerId = 'vis-graph-
     const options = {
         physics: {
             barnesHut: { gravitationalConstant: -3000, centralGravity: 0.3, springLength: 95 },
-            stabilization: { iterations: 150 }
+            stabilization: { iterations: 80 }
         },
         interaction: { hover: true, zoomView: true, dragView: true }
     };
+
+    if (!_visThemeListenerBound) {
+        _visThemeListenerBound = true;
+        window.addEventListener('sentinel:theme-change', () => {
+            Object.entries(_visPendingByTarget).forEach(([cid, pending]) => {
+                const el = document.getElementById(cid);
+                if (el && el.offsetParent !== null && pending?.graphData) {
+                    renderVisNetworkGraph(pending.graphData, pending.alert, cid);
+                }
+            });
+        });
+    }
 
     let activeInstance;
     if (targetContainerId === 'vis-graph-full-container') {
@@ -2038,8 +2099,8 @@ function setActionButtonsLoading(targetBtns, loadingText = 'Processing...') {
         originalContents.set(btn, btn.innerHTML);
         btn.innerHTML = `<i data-lucide="loader-2" class="spin" style="width:14px;height:14px;"></i> <span>${_esc(loadingText)}</span>`;
         btn.classList.add('btn-loading');
+        if (window.lucide) lucide.createIcons({ root: btn });
     });
-    if (window.lucide) lucide.createIcons();
 
     actionBtns.forEach(b => {
         b.disabled = true;
@@ -2053,8 +2114,8 @@ function setActionButtonsLoading(targetBtns, loadingText = 'Processing...') {
                 btn.innerHTML = originalContents.get(btn);
             }
             btn.classList.remove('btn-loading');
+            if (window.lucide) lucide.createIcons({ root: btn });
         });
-        if (window.lucide) lucide.createIcons();
         actionBtns.forEach(b => {
             b.disabled = false;
             b.style.opacity = '1';
@@ -2149,10 +2210,11 @@ async function resolveCurrentCase(action) {
 
     const restoreActionButtons = setActionButtonsLoading(targetBtns, 'Processing...');
 
+    const targetId = alert.alert_id;
     const prevStatus = alert.status;
     try {
         if (mockMode) {
-            alert.status = action;
+            activeAlerts = activeAlerts.map(a => a.alert_id === targetId ? { ...a, status: action } : a);
             log(`Case #${shortId} successfully resolved: ${action}`, 'success');
             clearCaseJustificationInputs();
             renderQueueRail();
@@ -2161,33 +2223,34 @@ async function resolveCurrentCase(action) {
         }
 
         // Optimistic UI update with instant queue feedback + atomic rollback on server error
-        alert.status = action;
+        activeAlerts = activeAlerts.map(a => a.alert_id === targetId ? { ...a, status: action } : a);
         renderQueueRail();
         if (window.SentinelUX && typeof window.SentinelUX.announce === 'function') {
             window.SentinelUX.announce(`Saving resolution for Case #${shortId}…`, 'polite');
         }
 
-        const res = await submitCaseResolutionApi(activeAlertId, action, justification);
+        const res = await submitCaseResolutionApi(targetId, action, justification);
         if (!res) {
-            alert.status = prevStatus;
+            activeAlerts = activeAlerts.map(a => a.alert_id === targetId ? { ...a, status: prevStatus } : a);
             renderQueueRail();
             return;
         }
 
-        alert.status = res.status || action;
+        const nextStatus = res.status || action;
+        activeAlerts = activeAlerts.map(a => a.alert_id === targetId ? { ...a, status: nextStatus } : a);
         if (window.SentinelQuery) {
             window.SentinelQuery.invalidateQueries(['alerts']);
             window.SentinelQuery.invalidateQueries(['metrics']);
         }
-        log(`Case #${shortId} closed: ${res.status || action}`, 'success');
+        log(`Case #${shortId} closed: ${nextStatus}`, 'success');
         if (window.SentinelDialog && typeof window.SentinelDialog.toast === 'function') {
-            window.SentinelDialog.toast(`Case #${shortId} updated (${res.status || action}).`, { variant: 'success' });
+            window.SentinelDialog.toast(`Case #${shortId} updated (${nextStatus}).`, { variant: 'success' });
         }
         clearCaseJustificationInputs();
         renderQueueRail();
         navigateQueue(1);
     } catch (e) {
-        alert.status = prevStatus;
+        activeAlerts = activeAlerts.map(a => a.alert_id === alert.alert_id ? { ...a, status: prevStatus } : a);
         renderQueueRail();
         const friendly = window.SentinelApi ? window.SentinelApi.formatError(e) : (e.message || 'Unable to save case resolution.');
         log(`Failed to resolve case #${shortId} on server: ${friendly}`, 'err');
@@ -2517,7 +2580,7 @@ function renderSTRBatches(batches) {
         }
         tbody.appendChild(tr);
     });
-    if (window.lucide) lucide.createIcons();
+    if (window.lucide) lucide.createIcons({ root: tbody });
 }
 
 async function generateSTRBatchPackage() {

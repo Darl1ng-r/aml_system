@@ -762,9 +762,6 @@
           id: a.id || a.alert_id,
           alert_id: a.alert_id || a.id
         }));
-        if (window.SentinelQuery) {
-          window.SentinelQuery.setQueryData(['alerts', 'triage'], allAlerts);
-        }
         updateKPIs();
         renderAlertsTable();
       } catch (err) {
@@ -792,8 +789,26 @@
       document.getElementById('kpi-triaged-today').innerText = closed;
     }
 
+    const _triageTimeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+    const _triageCurrencyFmt = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2 });
+
+    function updateSelectedRowHighlight(alertId) {
+      const tbody = document.getElementById('alerts-table-body');
+      if (!tbody) return;
+      tbody.querySelectorAll('tr.selected').forEach(r => r.classList.remove('selected'));
+      if (!alertId) return;
+      for (const row of tbody.children) {
+        if (row.dataset.alertId === alertId) {
+          row.classList.add('selected');
+          break;
+        }
+      }
+    }
+
     function renderAlertsTable() {
       const tbody = document.getElementById('alerts-table-body');
+      const activeRow = document.activeElement?.closest('#alerts-table-body tr');
+      const focusedAlertId = activeRow ? activeRow.dataset.alertId : null;
       let filtered = allAlerts.filter(a => {
         const threat = (a.threat_level || 'LOW').toUpperCase();
         const st = (a.status || 'OPEN').toUpperCase();
@@ -851,13 +866,13 @@
           scoreClass = 'med';
         }
         const isSelected = selectedAlert && selectedAlert.id === a.id;
-        const dateStr = a.created_at ? new Date(a.created_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '--';
+        const dateStr = a.created_at ? _triageTimeFmt.format(new Date(a.created_at)) : '--';
 
         const isChecked = selectedAlertIds.has(a.id);
         const safeId = esc(a.id);
         const shortId = esc(String(a.id || '').substring(0, 8));
         return `
-          <tr class="${isSelected ? 'selected' : ''}" tabindex="0" onclick="selectAlert('${safeId}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectAlert('${safeId}');}">
+          <tr class="${isSelected ? 'selected' : ''}" data-alert-id="${safeId}" tabindex="0" onclick="selectAlert('${safeId}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectAlert('${safeId}');}">
             <td><input type="checkbox" class="triage-row-cb" data-alert-id="${safeId}" aria-label="Select alert #${shortId}" ${isChecked ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleAlertSelection('${safeId}', this.checked)"></td>
             <td style="font-family:var(--font-data); font-weight:600;">#${shortId}</td>
             <td><span class="rule-tag">${esc(a.rule_name || 'MONITORING_HIT')}</span></td>
@@ -865,7 +880,7 @@
               <div style="font-weight:600;">${esc(ownerName)}</div>
               <div style="font-size:11px; color:var(--ink-soft); font-family:var(--font-data);">${esc(subjectAcct)}</div>
             </td>
-            <td style="font-family:var(--font-data); font-weight:600;">$${Number(amountVal).toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
+            <td style="font-family:var(--font-data); font-weight:600;">$${_triageCurrencyFmt.format(Number(amountVal))}</td>
             <td><span class="score-badge ${sevClass}">● ${esc(a.threat_level || 'LOW')}</span></td>
             <td><span class="score-badge ${scoreClass}">${score}%</span></td>
             <td><span style="font-size:11px; font-weight:600; text-transform:uppercase;">${esc(a.status || 'OPEN')}</span></td>
@@ -876,7 +891,15 @@
         `;
       }).join('');
 
-      if (window.lucide) lucide.createIcons();
+      if (focusedAlertId) {
+        for (const row of tbody.children) {
+          if (row.dataset.alertId === focusedAlertId) {
+            row.focus({ preventScroll: true });
+            break;
+          }
+        }
+      }
+      if (window.lucide) lucide.createIcons({ root: tbody });
     }
 
     function updateBulkBar() {
@@ -1098,7 +1121,7 @@
 
       selectedAlert = allAlerts.find(a => a.id === alertId);
       if (!selectedAlert) return;
-      renderAlertsTable();
+      updateSelectedRowHighlight(alertId);
 
       // Clear existing lock heartbeat
       if (lockHeartbeatInterval) {
@@ -1286,7 +1309,7 @@
         </div>
       `;
 
-      if (window.lucide) lucide.createIcons();
+      if (window.lucide && drawerEl) lucide.createIcons({ root: drawerEl });
     }
 
     function applyOptimisticAlertPatch(alertId, patchFields) {

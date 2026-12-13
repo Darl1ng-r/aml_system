@@ -212,12 +212,14 @@ async function buildTreeShakenLucide() {
 
     const existingAttrs = {};
     for (const attr of Array.from(el.attributes || [])) {
-      existingAttrs[attr.name] = attr.value;
+      if (attr.name !== nameAttr) {
+        existingAttrs[attr.name] = attr.value;
+      }
     }
     const a11yAttrs = hasA11yAttr(existingAttrs) ? {} : { "aria-hidden": "true" };
     const mergedAttrs = {
       ...DEFAULT_ATTRS,
-      [nameAttr]: name,
+      "data-lucide-rendered": name,
       ...a11yAttrs,
       ...attrs,
       ...existingAttrs,

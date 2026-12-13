@@ -1,29 +1,29 @@
 {
   "version": 1,
-  "build_hash": "v-777c730feb25",
-  "total_raw_bytes": 505782,
-  "total_min_bytes": 333503,
-  "saved_bytes": 172279,
+  "build_hash": "v-7a80754409bb",
+  "total_raw_bytes": 498217,
+  "total_min_bytes": 328971,
+  "saved_bytes": 169246,
   "assets": {
     "app.js": {
-      "dist": "dist/app.c2142348.min.js",
-      "url": "/static/dist/app.c2142348.min.js",
-      "hash": "c2142348",
-      "sha256": "c2142348fc33b916931f3cb110e50dffbb14f21c5014158113ad7fabb6e73d54",
-      "raw_bytes": 106894,
-      "min_bytes": 68944,
-      "brotli_bytes": 17338,
-      "gzip_bytes": 20132
+      "dist": "dist/app.32c38dd2.min.js",
+      "url": "/static/dist/app.32c38dd2.min.js",
+      "hash": "32c38dd2",
+      "sha256": "32c38dd2463e3354b21e6d57346e127fc603f5680798119263b48a437d31fbe5",
+      "raw_bytes": 110350,
+      "min_bytes": 70681,
+      "brotli_bytes": 17775,
+      "gzip_bytes": 20661
     },
     "sentinel-i18n.js": {
-      "dist": "dist/sentinel-i18n.371854a6.min.js",
-      "url": "/static/dist/sentinel-i18n.371854a6.min.js",
-      "hash": "371854a6",
-      "sha256": "371854a672a9c2cb9ddbd51ab0140dd0e9ef571e06095c0c2de37d8ab77df880",
-      "raw_bytes": 38680,
-      "min_bytes": 35732,
-      "brotli_bytes": 8158,
-      "gzip_bytes": 9370
+      "dist": "dist/sentinel-i18n.7a487b18.min.js",
+      "url": "/static/dist/sentinel-i18n.7a487b18.min.js",
+      "hash": "7a487b18",
+      "sha256": "7a487b18749e592c480b554dec46cd6beed0738976a241bb486c06b37ee6f188",
+      "raw_bytes": 39442,
+      "min_bytes": 36052,
+      "brotli_bytes": 8288,
+      "gzip_bytes": 9528
     },
     "api-client.js": {
       "dist": "dist/api-client.743d9658.min.js",
@@ -36,24 +36,24 @@
       "gzip_bytes": 5864
     },
     "sentinel-query.js": {
-      "dist": "dist/sentinel-query.964a0ed2.min.js",
-      "url": "/static/dist/sentinel-query.964a0ed2.min.js",
-      "hash": "964a0ed2",
-      "sha256": "964a0ed25b8021ae0b7e5b24cf25c02ccd95bb421130c73b4560b3158d276460",
-      "raw_bytes": 19565,
-      "min_bytes": 7604,
-      "brotli_bytes": 2700,
-      "gzip_bytes": 2974
+      "dist": "dist/sentinel-query.c9cb09b1.min.js",
+      "url": "/static/dist/sentinel-query.c9cb09b1.min.js",
+      "hash": "c9cb09b1",
+      "sha256": "c9cb09b171f81f2817848d651618807607d95fbb076cd71c06f5c78a7539a72d",
+      "raw_bytes": 20989,
+      "min_bytes": 8108,
+      "brotli_bytes": 2862,
+      "gzip_bytes": 3164
     },
     "sentinel-shell.js": {
-      "dist": "dist/sentinel-shell.14930017.min.js",
-      "url": "/static/dist/sentinel-shell.14930017.min.js",
-      "hash": "14930017",
-      "sha256": "14930017bfa9ecb9719835fcd0309b32abcaed0bc8553143362f4bbb3f0be9be",
-      "raw_bytes": 38939,
-      "min_bytes": 22712,
-      "brotli_bytes": 6078,
-      "gzip_bytes": 6990
+      "dist": "dist/sentinel-shell.9653f5eb.min.js",
+      "url": "/static/dist/sentinel-shell.9653f5eb.min.js",
+      "hash": "9653f5eb",
+      "sha256": "9653f5ebd4d212ac903ce6b94e83f2c83a7857192a1dc93fec5b49cd81ecb517",
+      "raw_bytes": 38850,
+      "min_bytes": 22641,
+      "brotli_bytes": 6069,
+      "gzip_bytes": 6978
     },
     "sentinel-ux.js": {
       "dist": "dist/sentinel-ux.dbc1d7bd.min.js",
@@ -86,14 +86,14 @@
       "gzip_bytes": 3108
     },
     "landing.js": {
-      "dist": "dist/landing.ca78028c.min.js",
-      "url": "/static/dist/landing.ca78028c.min.js",
-      "hash": "ca78028c",
-      "sha256": "ca78028c981adb4def0680dbfb7cbebaeaa6bcfecec5ce45be78fc3c2aefa52d",
-      "raw_bytes": 19780,
-      "min_bytes": 10612,
-      "brotli_bytes": 3564,
-      "gzip_bytes": 4206
+      "dist": "dist/landing.8d2c917d.min.js",
+      "url": "/static/dist/landing.8d2c917d.min.js",
+      "hash": "8d2c917d",
+      "sha256": "8d2c917d1f920496af89532ee19f9a1b7734ced60e9111072c702912214757ea",
+      "raw_bytes": 6629,
+      "min_bytes": 3557,
+      "brotli_bytes": 1109,
+      "gzip_bytes": 1334
     },
     "login.js": {
       "dist": "dist/login.153aa847.min.js",
@@ -106,14 +106,14 @@
       "gzip_bytes": 3801
     },
     "lucide.min.js": {
-      "dist": "dist/lucide.55e2cc1d.min.js",
-      "url": "/static/dist/lucide.55e2cc1d.min.js",
-      "hash": "55e2cc1d",
-      "sha256": "55e2cc1d97457ccc86dc27bfc32a70be456ff630a056b910db02ab064ccdf04c",
-      "raw_bytes": 8409,
-      "min_bytes": 8327,
-      "brotli_bytes": 2667,
-      "gzip_bytes": 3033
+      "dist": "dist/lucide.699f1553.min.js",
+      "url": "/static/dist/lucide.699f1553.min.js",
+      "hash": "699f1553",
+      "sha256": "699f155368deb77c0a147f16ed3894267740ed4f757a5ffed6b3902a311afd10",
+      "raw_bytes": 8442,
+      "min_bytes": 8360,
+      "brotli_bytes": 2679,
+      "gzip_bytes": 3051
     },
     "style.css": {
       "dist": "dist/style.f4d6a1b4.min.css",

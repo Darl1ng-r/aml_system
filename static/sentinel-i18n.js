@@ -529,18 +529,34 @@
         return currentTimeZone;
     }
 
-    // ── Intl Localization Formatters ──────────────────────────────────────────
+    // ── Intl Localization Formatters (memoized in bounded Map) ───────────────
+    const _fmtCache = new Map();
+    function getCachedFormatter(kind, loc, opts, factory) {
+        const key = `${kind}:${loc}:${JSON.stringify(opts || {})}`;
+        let fmt = _fmtCache.get(key);
+        if (!fmt) {
+            fmt = factory();
+            if (_fmtCache.size >= 64) {
+                const oldest = _fmtCache.keys().next().value;
+                if (oldest !== undefined) _fmtCache.delete(oldest);
+            }
+            _fmtCache.set(key, fmt);
+        }
+        return fmt;
+    }
+
     function formatCurrency(amount, currency = null, opts = {}) {
         const num = Number(amount);
         if (!Number.isFinite(num)) return '—';
         const loc = opts.locale ? resolveSupportedLocale(opts.locale) : currentLocale;
         const curr = String(currency || getLocaleMeta(loc).defaultCurrency || 'USD').toUpperCase();
+        const fmtOpts = Object.assign({
+            style: 'currency',
+            currency: curr,
+            currencyDisplay: 'symbol',
+        }, opts);
         try {
-            return new Intl.NumberFormat(loc, Object.assign({
-                style: 'currency',
-                currency: curr,
-                currencyDisplay: 'symbol',
-            }, opts)).format(num);
+            return getCachedFormatter('curr', loc, fmtOpts, () => new Intl.NumberFormat(loc, fmtOpts)).format(num);
         } catch (_) {
             return `${num.toFixed(2)} ${curr}`;
         }
@@ -551,7 +567,7 @@
         if (!Number.isFinite(num)) return '—';
         const loc = opts.locale ? resolveSupportedLocale(opts.locale) : currentLocale;
         try {
-            return new Intl.NumberFormat(loc, opts).format(num);
+            return getCachedFormatter('num', loc, opts, () => new Intl.NumberFormat(loc, opts)).format(num);
         } catch (_) {
             return String(num);
         }
@@ -565,7 +581,7 @@
         const cleanOpts = Object.assign({ style: 'percent', maximumFractionDigits: 1 }, opts);
         delete cleanOpts.alreadyPercent;
         try {
-            return new Intl.NumberFormat(loc, cleanOpts).format(fraction);
+            return getCachedFormatter('pct', loc, cleanOpts, () => new Intl.NumberFormat(loc, cleanOpts)).format(fraction);
         } catch (_) {
             return `${(fraction * 100).toFixed(1)}%`;
         }
@@ -585,7 +601,7 @@
         const tz = opts.timeZone || (currentTimeZone === 'UTC' ? 'UTC' : undefined);
         const fmtOpts = Object.assign({ dateStyle: 'medium' }, tz ? { timeZone: tz } : {}, opts);
         try {
-            return new Intl.DateTimeFormat(loc, fmtOpts).format(d);
+            return getCachedFormatter('date', loc, fmtOpts, () => new Intl.DateTimeFormat(loc, fmtOpts)).format(d);
         } catch (_) {
             return d.toISOString().slice(0, 10);
         }
@@ -598,7 +614,7 @@
         const tz = opts.timeZone || (currentTimeZone === 'UTC' ? 'UTC' : undefined);
         const fmtOpts = Object.assign({ dateStyle: 'medium', timeStyle: 'short' }, tz ? { timeZone: tz } : {}, opts);
         try {
-            return new Intl.DateTimeFormat(loc, fmtOpts).format(d);
+            return getCachedFormatter('dt', loc, fmtOpts, () => new Intl.DateTimeFormat(loc, fmtOpts)).format(d);
         } catch (_) {
             return d.toISOString();
         }
@@ -622,7 +638,7 @@
         const chosen = units.find((u) => absSec >= u.secs) || units[units.length - 1];
         const value = Math.round(diffSec / chosen.secs);
         try {
-            return new Intl.RelativeTimeFormat(loc, { numeric: 'auto' }).format(value, chosen.unit);
+            return getCachedFormatter('rel', loc, { numeric: 'auto' }, () => new Intl.RelativeTimeFormat(loc, { numeric: 'auto' })).format(value, chosen.unit);
         } catch (_) {
             return `${value} ${chosen.unit}`;
         }

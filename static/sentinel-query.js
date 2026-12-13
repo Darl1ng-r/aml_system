@@ -23,12 +23,14 @@
     const cache = new Map();
     // Map<serializedKey, Promise>
     const inflight = new Map();
-    // Map<abortKey, AbortController>
+    // Map<abortKey, { controller: AbortController, sKey: string }>
     const abortLanes = new Map();
     // Map<serializedKey, Set<function>>
     const subscribers = new Map();
     // Set<{ prefix: string[], callback: function }>
     const invalidationListeners = new Set();
+    // Map<serializedKey, number>
+    const mutationVersions = new Map();
 
     let cacheChannel = null;
     let hiddenSince = null;
@@ -44,7 +46,11 @@
     function keyStartsWith(candidateArr, prefixArr) {
         if (prefixArr.length > candidateArr.length) return false;
         for (let i = 0; i < prefixArr.length; i++) {
-            if (JSON.stringify(candidateArr[i]) !== JSON.stringify(prefixArr[i])) {
+            const a = candidateArr[i];
+            const b = prefixArr[i];
+            if (a === b) continue;
+            if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+            if (JSON.stringify(a) !== JSON.stringify(b)) {
                 return false;
             }
         }
@@ -136,14 +142,14 @@
         }
     });
 
-    function abortLane(abortKey) {
+    function abortLane(abortKey, sKey) {
         if (!abortKey) return null;
         const prev = abortLanes.get(abortKey);
-        if (prev) {
-            try { prev.abort(new DOMException('Superseded by newer request', 'AbortError')); } catch (_) { /* ignore */ }
+        if (prev && prev.controller) {
+            try { prev.controller.abort(new DOMException('Superseded by newer request', 'AbortError')); } catch (_) { /* ignore */ }
         }
         const next = new AbortController();
-        abortLanes.set(abortKey, next);
+        abortLanes.set(abortKey, { controller: next, sKey });
         return next;
     }
 
@@ -166,24 +172,27 @@
             return existing.data;
         }
 
-        // Coalesce concurrent identical requests (unless a dedicated abortLane explicitly cancels superseded queries)
-        if (!abortKey && !force && inflight.has(sKey)) {
+        // Coalesce concurrent identical requests (even when abortKey matches the same sKey)
+        const existingLane = abortKey ? abortLanes.get(abortKey) : null;
+        if (!force && inflight.has(sKey) && (!abortKey || !existingLane || existingLane.sKey === sKey)) {
             return inflight.get(sKey);
         }
 
-        const controller = abortLane(abortKey);
+        const controller = abortLane(abortKey, sKey);
         const signal = options.signal || (controller ? controller.signal : undefined);
 
         const promise = Promise.resolve()
             .then(() => queryFn({ signal, etag: existing ? existing.etag : null, cachedData: existing ? existing.data : undefined }))
             .then((result) => {
                 // Support both raw data returns and `{ data, etag, notModified }` envelopes
+                const wasNotModified = Boolean(result && typeof result === 'object' && result.__sentinelEnvelope === true && result.notModified && existing);
                 let nextData = result;
                 let nextEtag = existing ? existing.etag : null;
                 if (result && typeof result === 'object' && result.__sentinelEnvelope === true) {
-                    nextData = result.notModified && existing ? existing.data : result.data;
+                    nextData = wasNotModified ? existing.data : result.data;
                     nextEtag = result.etag || nextEtag;
                 }
+                const dataChanged = !wasNotModified && (!existing || !Object.is(existing.data, nextData));
                 const entry = {
                     key: keyArr,
                     data: nextData,
@@ -192,21 +201,22 @@
                     invalidated: false,
                 };
                 touchLru(sKey, entry);
-                notifySubscribers(sKey, entry);
+                if (dataChanged) {
+                    notifySubscribers(sKey, entry);
+                }
                 return entry.data;
             })
             .finally(() => {
                 if (inflight.get(sKey) === promise) {
                     inflight.delete(sKey);
                 }
-                if (abortKey && controller && abortLanes.get(abortKey) === controller) {
+                const activeLane = abortKey ? abortLanes.get(abortKey) : null;
+                if (abortKey && controller && activeLane && activeLane.controller === controller) {
                     abortLanes.delete(abortKey);
                 }
             });
 
-        if (!abortKey) {
-            inflight.set(sKey, promise);
-        }
+        inflight.set(sKey, promise);
         return promise;
     }
 
@@ -306,8 +316,12 @@
         broadcast = true,
     }) {
         const snapshots = new Map();
+        const opVersions = new Map();
         if (optimisticKey && typeof optimisticUpdater === 'function') {
             const sKey = serializeKey(optimisticKey);
+            const nextVer = (mutationVersions.get(sKey) || 0) + 1;
+            mutationVersions.set(sKey, nextVer);
+            opVersions.set(sKey, nextVer);
             const prev = cache.get(sKey);
             snapshots.set(sKey, prev ? { key: prev.key, data: cloneSnapshot(prev.data), etag: prev.etag } : null);
             setQueryData(optimisticKey, optimisticUpdater);
@@ -335,8 +349,13 @@
             }
             return result;
         } catch (err) {
-            // Roll back optimistic cache snapshot cleanly on rejection
+            // Roll back optimistic cache snapshot cleanly on rejection unless superseded by newer mutation
             snapshots.forEach((snap, sKey) => {
+                if (opVersions.get(sKey) !== mutationVersions.get(sKey)) {
+                    const current = cache.get(sKey);
+                    if (current) current.invalidated = true;
+                    return;
+                }
                 if (snap === null) {
                     cache.delete(sKey);
                     notifySubscribers(sKey, null);
@@ -377,9 +396,9 @@
     }
 
     function cancelQueries(abortKey) {
-        const ctrl = abortLanes.get(abortKey);
-        if (ctrl) {
-            try { ctrl.abort(new DOMException('Cancelled', 'AbortError')); } catch (_) { /* ignore */ }
+        const entry = abortLanes.get(abortKey);
+        if (entry && entry.controller) {
+            try { entry.controller.abort(new DOMException('Cancelled', 'AbortError')); } catch (_) { /* ignore */ }
             abortLanes.delete(abortKey);
         }
     }
@@ -387,8 +406,11 @@
     function clear() {
         cache.clear();
         inflight.clear();
-        abortLanes.forEach((ctrl) => {
-            try { ctrl.abort(new DOMException('Cache cleared', 'AbortError')); } catch (_) { /* ignore */ }
+        mutationVersions.clear();
+        abortLanes.forEach((entry) => {
+            if (entry && entry.controller) {
+                try { entry.controller.abort(new DOMException('Cache cleared', 'AbortError')); } catch (_) { /* ignore */ }
+            }
         });
         abortLanes.clear();
     }

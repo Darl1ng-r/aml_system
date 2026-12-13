@@ -97,8 +97,12 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Cache-first for immutable hashed static assets & self-hosted fonts
+    // Cache-first for immutable hashed static assets, self-hosted fonts & versioned (?v=) JS/CSS bundles
+    const isVersionedBundle = url.pathname.startsWith('/static/')
+        && (url.pathname.endsWith('.css') || url.pathname.endsWith('.js'))
+        && url.searchParams.has('v');
     const isStaticAsset = IMMUTABLE_STATIC_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))
+        || isVersionedBundle
         || url.pathname === '/static/lucide.min.js';
 
     if (isStaticAsset) {

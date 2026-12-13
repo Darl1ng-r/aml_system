@@ -1107,7 +1107,7 @@ def _build_head_assets_snippet() -> str:
     return (
         f'{bootstrap_inline}\n'
         f'  <link rel="stylesheet" href="/static/style.css?v={SENTINEL_ASSET_VERSION}">\n'
-        f'  <script src="/static/sentinel-i18n.js?v={SENTINEL_ASSET_VERSION}"></script>\n'
+        f'  <script src="/static/sentinel-i18n.js?v={SENTINEL_ASSET_VERSION}" defer></script>\n'
         f'  <script src="/static/api-client.js?v={SENTINEL_ASSET_VERSION}"></script>\n'
         f'  <script src="/static/sentinel-query.js?v={SENTINEL_ASSET_VERSION}"></script>\n'
         f'  <script src="/static/sentinel-shell.js?v={SENTINEL_ASSET_VERSION}" defer></script>\n'
