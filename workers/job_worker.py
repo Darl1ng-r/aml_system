@@ -83,7 +83,7 @@ def _decode_job_payload(raw_value: Any) -> tuple[dict | None, str | None]:
         if not isinstance(parsed, dict):
             return None, f"Expected JSON object payload, got {type(parsed).__name__}"
         return parsed, None
-    except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as exc:
+    except (TypeError, ValueError) as exc:
         return None, f"Malformed JSON poison-pill payload: {type(exc).__name__}: {exc}"
 
 

@@ -256,7 +256,7 @@ def resolve_ubo_ownership_tree_pure(
                         mat[i][j] -= w
 
                 for col in range(n_corp):
-                    piv_row = max(range(col, n_corp), key=lambda r: abs(mat[r][col]))
+                    piv_row = max(range(col, n_corp), key=lambda r, c=col: abs(mat[r][c]))
                     if abs(mat[piv_row][col]) <= _SOLVER_TOL:
                         ownership_loop_unresolved = True
                         break
